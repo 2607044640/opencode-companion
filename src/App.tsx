@@ -34,6 +34,7 @@ import {
   markHumanInitiated,
   markSessionRead,
   handleSessionCompletion,
+  isWindowFocused,
   UNREAD_UPDATE_EVENT,
 } from './utils/session-unread'
 import { ScheduledTasksModal } from './components/tasks/ScheduledTasksModal'
@@ -106,6 +107,7 @@ export default function App() {
   const [unreadSessionIds, setUnreadSessionIds] = useState<string[]>(() => getUnreadSessionIds())
   // Active busy sessions tracking across the workspace
   const [busySessionIds, setBusySessionIds] = useState<string[]>([])
+  const activeSessionIdRef = useRef<string | null>(null)
 
   useEffect(() => {
     const handleUnreadUpdate = () => {
@@ -122,18 +124,38 @@ export default function App() {
     const handleOpenTopology = () => setIsSubagentTopologyOpen(true)
     window.addEventListener('opencode-open-subagent-topology', handleOpenTopology)
 
+    // Automatically mark the currently viewed session as read when window regains focus
+    const handleFocusOrVisible = () => {
+      const curActiveId = activeSessionIdRef.current
+      if (curActiveId && isWindowFocused()) {
+        markSessionRead(curActiveId)
+      }
+    }
+    window.addEventListener('focus', handleFocusOrVisible)
+    const handleVis = () => {
+      if (document.visibilityState === 'visible') {
+        handleFocusOrVisible()
+      }
+    }
+    document.addEventListener('visibilitychange', handleVis)
+
     return () => {
       window.removeEventListener(UNREAD_UPDATE_EVENT, handleUnreadUpdate)
       window.removeEventListener('storage', handleStorage)
       window.removeEventListener('opencode-open-subagent-topology', handleOpenTopology)
+      window.removeEventListener('focus', handleFocusOrVisible)
+      document.removeEventListener('visibilitychange', handleVis)
     }
   }, [])
 
-  // Listen for AI completion on any session via SSE (only marks unread if initiated by human)
+  // Listen for AI completion on any session via SSE (only marks unread if initiated by human and not actively viewed)
   useEffect(() => {
     const onIdle = (data: { sessionID?: string }) => {
       if (data?.sessionID) {
-        handleSessionCompletion(data.sessionID)
+        handleSessionCompletion(data.sessionID, {
+          activeSessionId: activeSessionIdRef.current,
+          isWindowFocused: isWindowFocused(),
+        })
         setBusySessionIds((prev) => prev.filter((id) => id !== data.sessionID))
       }
     }
@@ -143,7 +165,10 @@ export default function App() {
       if (data.status?.type === 'busy' || data.status?.type === 'retry') {
         setBusySessionIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
       } else if (data.status?.type === 'idle') {
-        handleSessionCompletion(id)
+        handleSessionCompletion(id, {
+          activeSessionId: activeSessionIdRef.current,
+          isWindowFocused: isWindowFocused(),
+        })
         setBusySessionIds((prev) => prev.filter((x) => x !== id))
       }
     }
@@ -605,10 +630,17 @@ export default function App() {
   }, [handleHistoryBack, handleHistoryForward])
 
   useEffect(() => {
-    if (activeSessionId) {
+    activeSessionIdRef.current = activeSessionId
+    if (activeSessionId && isWindowFocused()) {
       markSessionRead(activeSessionId)
     }
   }, [activeSessionId])
+
+  useEffect(() => {
+    if (sessionStatus.type === 'idle' && activeSessionId && isWindowFocused()) {
+      markSessionRead(activeSessionId)
+    }
+  }, [sessionStatus.type, activeSessionId])
 
   useEffect(() => {
     const baseTitle = activeSession?.title || 'OpenCode Companion'

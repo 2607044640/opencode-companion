@@ -11,6 +11,8 @@ import {
   isHumanInitiated,
   clearHumanInitiated,
   handleSessionCompletion,
+  isUserActivelyViewingSession,
+  isWindowFocused,
   UNREAD_SESSIONS_STORAGE_KEY,
   HUMAN_PENDING_STORAGE_KEY,
 } from './session-unread'
@@ -134,6 +136,76 @@ describe('Session Unread Utilities (session-unread.ts)', () => {
       // Unread list remains empty!
       assert.deepEqual(getUnreadSessionIds(localStorage), [])
       assert.equal(isSessionUnread('session-vetting-1', []), false)
+    })
+
+    it('DOES NOT mark unread when user is actively viewing this session in a focused window', () => {
+      const localStorage = createMockStorage()
+      const sessionStorage = createMockStorage()
+
+      // User initiates prompt on session-focus-1
+      markHumanInitiated('session-focus-1', sessionStorage)
+      assert.equal(isHumanInitiated('session-focus-1', sessionStorage), true)
+
+      // AI completes, but user is currently looking at session-focus-1 and window is focused!
+      const wasMarked = handleSessionCompletion('session-focus-1', {
+        activeSessionId: 'session-focus-1',
+        isWindowFocused: true,
+        storage: localStorage,
+        sessionStorage,
+      })
+
+      // Should NOT be marked unread (no blue indicator on current focused view)!
+      assert.equal(wasMarked, false)
+      assert.deepEqual(getUnreadSessionIds(localStorage), [])
+      assert.equal(isSessionUnread('session-focus-1', []), false)
+      // Human pending flag should still be cleared
+      assert.equal(isHumanInitiated('session-focus-1', sessionStorage), false)
+    })
+
+    it('marks unread when active session matches but window is unfocused (user in another app)', () => {
+      const localStorage = createMockStorage()
+      const sessionStorage = createMockStorage()
+
+      markHumanInitiated('session-blur-1', sessionStorage)
+
+      // User was on session-blur-1, but minimized or switched to VS Code (isWindowFocused === false)
+      const wasMarked = handleSessionCompletion('session-blur-1', {
+        activeSessionId: 'session-blur-1',
+        isWindowFocused: false,
+        storage: localStorage,
+        sessionStorage,
+      })
+
+      assert.equal(wasMarked, true)
+      assert.deepEqual(getUnreadSessionIds(localStorage), ['session-blur-1'])
+      assert.equal(isSessionUnread('session-blur-1', ['session-blur-1']), true)
+    })
+
+    it('marks unread when user is on a different session tab even if window is focused', () => {
+      const localStorage = createMockStorage()
+      const sessionStorage = createMockStorage()
+
+      markHumanInitiated('session-background-1', sessionStorage)
+
+      // User switched to session-other-tab, window is focused
+      const wasMarked = handleSessionCompletion('session-background-1', {
+        activeSessionId: 'session-other-tab',
+        isWindowFocused: true,
+        storage: localStorage,
+        sessionStorage,
+      })
+
+      assert.equal(wasMarked, true)
+      assert.deepEqual(getUnreadSessionIds(localStorage), ['session-background-1'])
+      assert.equal(isSessionUnread('session-background-1', ['session-background-1']), true)
+    })
+
+    it('isUserActivelyViewingSession evaluates active session and focus accurately', () => {
+      assert.equal(isUserActivelyViewingSession('s1', 's1', true), true)
+      assert.equal(isUserActivelyViewingSession('s1', 's1', false), false)
+      assert.equal(isUserActivelyViewingSession('s1', 's2', true), false)
+      assert.equal(isUserActivelyViewingSession('s1', null, true), false)
+      assert.equal(isUserActivelyViewingSession('', 's1', true), false)
     })
   })
 })

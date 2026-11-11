@@ -157,18 +157,67 @@ export function isSessionUnread(sessionId: string, unreadIds: string[]): boolean
   return unreadIds.includes(sessionId)
 }
 
+export interface SessionCompletionOptions {
+  activeSessionId?: string | null
+  isWindowFocused?: boolean
+  storage?: Storage
+  sessionStorage?: Storage
+}
+
 /**
- * Handles session status / idle transitions.
- * If the session was initiated by human and is now transitioning to idle,
- * marks the session as UNREAD (blue marker).
+ * Checks if the browser / PWA window is currently visible and has OS focus.
+ */
+export function isWindowFocused(): boolean {
+  if (typeof document === 'undefined') return true
+  const isVisible = typeof document.visibilityState === 'undefined' || document.visibilityState === 'visible'
+  const hasFocus = typeof document.hasFocus === 'function' ? document.hasFocus() : true
+  return isVisible && hasFocus
+}
+
+/**
+ * Determines whether the user is actively viewing a specific session right now.
+ * True when the given session is the currently active tab AND the window is focused.
+ */
+export function isUserActivelyViewingSession(
+  sessionId: string,
+  activeSessionId?: string | null,
+  focused?: boolean
+): boolean {
+  if (!sessionId || !activeSessionId) return false
+  if (sessionId !== activeSessionId) return false
+  const winFocused = typeof focused === 'boolean' ? focused : isWindowFocused()
+  return winFocused
+}
+
+/**
+ * Handles session status / idle transitions when AI completes.
+ * If the session was initiated by human:
+ * - If the user is actively viewing this session in a focused window, clears unread (no blue dot).
+ * - Otherwise (user switched tabs or window is blurred), marks the session as UNREAD (blue dot).
  * Returns true if unread status was newly marked.
  */
 export function handleSessionCompletion(
   sessionId: string,
-  storage?: Storage,
-  sessionStorage?: Storage
+  optionsOrStorage?: SessionCompletionOptions | Storage,
+  sessionStorageParam?: Storage
 ): boolean {
   if (!sessionId) return false
+
+  let storage: Storage | undefined
+  let sessionStorage: Storage | undefined
+  let activeSessionId: string | null | undefined
+  let windowFocused: boolean | undefined
+
+  if (optionsOrStorage && typeof (optionsOrStorage as Storage).getItem === 'function') {
+    storage = optionsOrStorage as Storage
+    sessionStorage = sessionStorageParam
+  } else if (optionsOrStorage && typeof optionsOrStorage === 'object') {
+    const opts = optionsOrStorage as SessionCompletionOptions
+    storage = opts.storage
+    sessionStorage = opts.sessionStorage ?? sessionStorageParam
+    activeSessionId = opts.activeSessionId
+    windowFocused = opts.isWindowFocused
+  }
 
   // Only trigger if human initiated the prompt!
   // Prevents automated AI runs (e.g. /RelayAPIVetting or scripts) from triggering unread dots.
@@ -179,7 +228,14 @@ export function handleSessionCompletion(
   // Clear human-pending flag now that AI has finished
   clearHumanInitiated(sessionId, sessionStorage)
 
-  // Mark session as unread with the blue indicator
+  // If user is actively viewing this exact session in a focused window, do not mark unread!
+  const activelyViewing = isUserActivelyViewingSession(sessionId, activeSessionId, windowFocused)
+  if (activelyViewing) {
+    markSessionRead(sessionId, storage)
+    return false
+  }
+
+  // Otherwise, user is on another tab or window is unfocused: mark session as unread with the blue indicator
   markSessionUnread(sessionId, storage)
   return true
 }

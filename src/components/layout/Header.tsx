@@ -12,6 +12,7 @@ import { resolveSessionProject } from '../../utils/session-workspace'
 import { getStoredTabTitles } from '../../utils/tab-persistence'
 import { AntigravityRunningIndicator, SessionUnreadDot } from '../common/SessionStatusIndicator'
 import { reorderTabIds, calculateDropPosition, type DropPosition } from '../../utils/tab-reorder'
+import { isWindowFocused } from '../../utils/session-unread'
 
 interface HeaderProps {
   projects?: Project[]
@@ -255,7 +256,10 @@ export function Header({
             const isEditing = !isDraft && editingTabId === tabId
             const sessionIdToCopy = isDraft ? 'draft' : (session?.id || tabId)
             const isCopied = copiedTabId === tabId
-            const isUnread = !isDraft && Boolean(unreadSessionIds?.includes(tabId))
+            const isUnread =
+              !isDraft &&
+              Boolean(unreadSessionIds?.includes(tabId)) &&
+              !(isActive && isWindowFocused())
             const isRunning = !isDraft && Boolean(busySessionIds?.includes(tabId))
 
             const handleCommitTitle = () => {
