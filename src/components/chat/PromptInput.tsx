@@ -69,6 +69,7 @@ import {
   parseSlashCommandInput,
   formatSlashCommandPrompt,
 } from '../../utils/slash-commands'
+import { RevertRecorderNotice } from './RevertRecorderNotice'
 
 export interface DraftInjection {
   text: string
@@ -1163,6 +1164,8 @@ export function PromptInput({
           onDelete={onDeleteQueued}
         />
       )}
+
+      <RevertRecorderNotice />
 
       <div
         ref={containerBoxRef}

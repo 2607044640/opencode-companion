@@ -3,7 +3,7 @@ import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { skillScan, resolveSkillWorkspace } from './skill-discovery.mjs'
 import { openInVSCode, openInExplorer } from './vscode-launcher.mjs'
-import { createSnapshotStore } from './revert-snapshots.mjs'
+import { handleRevertApi } from './host-revert.mjs'
 
 const PROJECTS_ROOT = process.env.PROJECTS_ROOT || '/workspace/projects/'
 const PROJECTS_JAIL_ROOT = '/home/developer/projects'
@@ -368,96 +368,6 @@ function runGitCheckpoint(directory, title, summary) {
   }
 
   return { ok: true, committed: true, files: paths, message }
-}
-
-export function runGitRevert(directory, mode = 'revert') {
-  const jailDir = resolveHostDirectory(directory)
-  const diskPath = resolveRollbackDiskPath(jailDir || directory)
-  const cwd = diskPath || jailDir
-  if (!cwd) {
-    return { ok: false, status: 400, error: 'directory is not an allowed project path' }
-  }
-  if (!fs.existsSync(cwd)) {
-    return { ok: false, status: 404, error: 'directory does not exist' }
-  }
-  try {
-    const args = mode === 'reset' ? ['reset', 'HEAD~1', '--soft'] : ['revert', 'HEAD', '--no-edit']
-    const out = git(cwd, args)
-    return { ok: true, output: out }
-  } catch (err) {
-    return { ok: false, status: 500, error: gitErrorMessage(err) }
-  }
-}
-
-function collectWorkspaceSymlinkRoots(roots) {
-  const extraWinRoots = []
-  function scanDirSymlinks(dirPath) {
-    try {
-      const entries = fs.readdirSync(dirPath, { withFileTypes: true })
-      for (const ent of entries) {
-        if (ent.isSymbolicLink() || ent.isDirectory()) {
-          const full = path.join(dirPath, ent.name)
-          extraWinRoots.push(full)
-          try {
-            const real = fs.realpathSync(full)
-            if (real && real !== full) {
-              extraWinRoots.push(real)
-            }
-          } catch {}
-        }
-      }
-    } catch {}
-  }
-
-  for (const { win } of roots) {
-    extraWinRoots.push(win)
-    scanDirSymlinks(win)
-    scanDirSymlinks(path.join(win, '.agents'))
-    scanDirSymlinks(path.join(win, '.agents', 'skills'))
-    scanDirSymlinks(path.join(win, '.claude'))
-    scanDirSymlinks(path.join(win, '.claude', 'skills'))
-  }
-  return [...new Set(extraWinRoots)]
-}
-
-function runExternalRollback(actions) {
-  // Browser-supplied file contents and inferred deletes are never authoritative.
-  if (!Array.isArray(actions) || !actions.length || actions.some((action) => action?.kind !== 'snapshot' || typeof action.session !== 'string' || typeof action.call !== 'string')) {
-    return { ok: false, error: 'Full pre-mutation snapshot references are required' }
-  }
-  if (new Set(actions.map((action) => action.session)).size !== 1) return { ok: false, error: 'Mixed snapshot sessions are not allowed' }
-  const roots = discoverWorkspaceRoots()
-  const desktop = process.platform === 'win32' && process.env.USERPROFILE ? path.join(process.env.USERPROFILE, 'Desktop') : '/mnt/desktop'
-  const desktopAi = process.platform === 'win32' ? path.join(desktop, 'AI') : '/mnt/desktop/AI'
-  const extraWinRoots = collectWorkspaceSymlinkRoots(roots)
-  const store = createSnapshotStore({
-    allowedRoots: [
-      ...extraWinRoots,
-      PROJECTS_ROOT,
-      ...(process.platform === 'win32'
-        ? []
-        : ['AISpace', 'ObsidianNote', 'ObsidianDev', 'APISpace', 'AICore', 'NullSpace', 'ObsidianPublish'].map((name) => `${PROJECTS_JAIL_ROOT}/${name}`)),
-      desktop,
-      desktopAi,
-    ],
-    resolvePath: (raw) => {
-      if (raw.startsWith('/mnt/desktop/')) {
-        const rel = raw.slice('/mnt/desktop/'.length)
-        const directDesktop = path.resolve(desktop, rel)
-        if (fs.existsSync(directDesktop)) return directDesktop
-        const aiDesktop = path.resolve(desktopAi, rel)
-        if (fs.existsSync(aiDesktop)) return aiDesktop
-        return directDesktop
-      }
-      if (process.platform !== 'win32' && raw.startsWith(PROJECTS_JAIL_ROOT + '/')) return path.resolve(raw)
-      return resolveRollbackDiskPath(raw)
-    },
-  })
-  try {
-    return store.restore(actions[0].session, actions.map((action) => action.call))
-  } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) }
-  }
 }
 
 export const ROUTING_SSOT_PATHS = [
@@ -952,14 +862,17 @@ export function readFileFromWorkspace(rawPath, options = {}) {
 }
 
 export async function handleHostApi(req, res) {
+  if (await handleRevertApi(req, res)) return true
   const rawUrl = req.url || ''
   const queryAt = rawUrl.indexOf('?')
   const url = queryAt >= 0 ? rawUrl.slice(0, queryAt) : rawUrl
   const query = new URLSearchParams(queryAt >= 0 ? rawUrl.slice(queryAt + 1) : '')
+  if (url === '/api/git-revert' || url === '/api/external-file-rollback') {
+    sendJson(res, 410, { ok: false, error: { code: 'LEGACY_ENDPOINT_RETIRED' } })
+    return true
+  }
   if (
     url !== '/api/git-checkpoint' &&
-    url !== '/api/git-revert' &&
-    url !== '/api/external-file-rollback' &&
     url !== '/api/routing-config' &&
     url !== '/api/skills' &&
     url !== '/api/model-profiles' &&
@@ -1044,11 +957,6 @@ export async function handleHostApi(req, res) {
       sendJson(res, 200, runGitCheckpoint(body.directory, body.title, body.summary))
       return true
     }
-    if (url === '/api/git-revert') {
-      const result = runGitRevert(body.directory, body.mode)
-      sendJson(res, result.ok ? 200 : result.status || 400, result)
-      return true
-    }
     if (url === '/api/open-external') {
       const { filePath, target, line } = body
       if (target === 'vscode') {
@@ -1064,10 +972,7 @@ export async function handleHostApi(req, res) {
       sendJson(res, 400, { ok: false, error: 'target must be "vscode" or "explorer"' })
       return true
     }
-    console.log(`[Revert:HostApi] Received POST /api/external-file-rollback: ${body.actions?.length || 0} action(s)`)
-    const result = runExternalRollback(body.actions)
-    console.log(`[Revert:HostApi] Returning result:`, JSON.stringify(result))
-    sendJson(res, result.ok ? 200 : 409, result)
+    sendJson(res, 404, { ok: false, error: 'not found' })
     return true
   } catch (err) {
     console.error(`[Revert:HostApi] Request handling error:`, err)

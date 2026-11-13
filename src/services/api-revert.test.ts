@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { normalizeSession, api } from './api'
 
 describe('Session Revert Normalization & Contract', () => {
-  test('conversation-only stage falls back to standard revert when stage endpoint is unavailable', async () => {
+  test('conversation-only failure never falls back to disk-mutating native revert', async () => {
     const original = globalThis.fetch
     const requests: string[] = []
     globalThis.fetch = async (input) => {
@@ -14,11 +14,9 @@ describe('Session Revert Normalization & Contract', () => {
       return new Response(JSON.stringify({ id: 'ses_1', revert: { messageID: 'msg_1' } }), { status: 200 })
     }
     try {
-      const res = await api.revertSession('ses_1', 'msg_1', { files: false })
-      assert.equal(res.id, 'ses_1')
-      assert.equal(requests.length, 2)
+      await assert.rejects(api.revertSession('ses_1', 'msg_1', { files: false }))
+      assert.equal(requests.length, 1)
       assert.ok(requests[0].endsWith('/revert/stage'))
-      assert.ok(requests[1].endsWith('/revert'))
     } finally { globalThis.fetch = original }
   })
   test('normalizeSession handles session with active revert state', () => {

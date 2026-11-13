@@ -3,24 +3,23 @@ import { AlertTriangle, Sparkles, MessageSquare, Loader2, Cpu, RotateCcw, ArrowD
 import type { Message, SessionStatusPayload, Session, Project } from '../../types/opencode'
 import { MessageBubble, getAgentBadge } from './MessageBubble'
 import { NewProjectModal } from './NewProjectModal'
-import { ConfirmUndoModal, type ConfirmUndoFileDiff } from './ConfirmUndoModal'
+import { ConfirmUndoModal } from './ConfirmUndoModal'
 import { extractDraftFromMessage } from '../../utils/draft'
 import { TimelineQuickJump } from './TimelineQuickJump'
 import { TimelineZoomWidget } from './TimelineZoomWidget'
 import { SelectionCopyFeedback } from './SelectionCopyFeedback'
 import { FindInPageBar } from './FindInPageBar'
-import { api } from '../../services/api'
 import { findJumpTargetIndex, findNextJumpTargetIndex } from './quick-jump'
 import { usePreferences } from '../../utils/preferences'
 import { useTimelineZoom } from '../../utils/timeline-zoom'
 import { getShortcuts, createDoubleTapTracker, isEditableTarget, matchesShortcut, hasActiveOverlay } from '../../utils/shortcuts'
 import { groupTimelineMessages } from '../../utils/timeline-grouping'
 import { isPendingSession } from '../../utils/session-workspace'
-import { computeClientSideDiffs, mergeRevertDiffs } from '../../utils/client-side-diffs'
 import { isAbortError } from '../../services/api'
 import { useI18n } from '../../utils/i18n'
 import { findCenterDialogueElement } from '../../utils/center-dialogue-finder'
-import type { RevertMode, PromptAttachment, AutoRecoveryState } from '../../hooks/useChatStream'
+import { previewRevert, type RevertConflictPolicy, type RevertMode, type RevertPlan } from '../../services/revert-api'
+import type { PromptAttachment, AutoRecoveryState } from '../../hooks/useChatStream'
 
 interface GeneratingBubbleProps {
   agent?: string
@@ -112,7 +111,13 @@ interface ChatTimelineProps {
   onPromptSuggestion?: (text: string) => void
   isZenMode?: boolean
   activeSession?: Session | null
-  onRevertToMessage?: (messageId: string, options?: { mode?: RevertMode }) => Promise<any>
+  onRevertToMessage?: (messageId: string, options?: {
+    mode?: RevertMode
+    planId?: string
+    sessionIds?: string[]
+    since?: number
+    onConflict?: RevertConflictPolicy
+  }) => Promise<any>
   onUnrevert?: () => Promise<any>
   onDraftInject?: (draft: { text: string; attachments?: PromptAttachment[]; timestamp: number }) => void
   onQuote?: (text: string) => void
@@ -161,7 +166,7 @@ export function ChatTimeline({
   const lastTargetIndexRef = useRef<number | null>(null)
   const lastTargetTimeRef = useRef<number>(0)
   const { prefs } = usePreferences()
-  const { isZh } = useI18n()
+  const { isZh, tr } = useI18n()
   const { zoomLevel, zoomIn, zoomOut, resetZoom } = useTimelineZoom()
   const [isNewProjectOpen, setIsNewProjectOpen] = useState(false)
 
@@ -266,9 +271,12 @@ export function ChatTimeline({
 
   const [isConfirmUndoOpen, setIsConfirmUndoOpen] = useState(false)
   const [confirmTargetMessageId, setConfirmTargetMessageId] = useState<string | null>(null)
-  const [confirmDiffFiles, setConfirmDiffFiles] = useState<ConfirmUndoFileDiff[]>([])
+  const [revertPlan, setRevertPlan] = useState<RevertPlan | null>(null)
   const [loadingDiff, setLoadingDiff] = useState(false)
   const [revertError, setRevertError] = useState<string | null>(null)
+  const [previewFailed, setPreviewFailed] = useState(false)
+  const [recoveryAvailable, setRecoveryAvailable] = useState(false)
+  const [recoveryLoading, setRecoveryLoading] = useState(false)
 
   const handleInitiateRevert = useCallback(
     async (messageId: string) => {
@@ -276,43 +284,31 @@ export function ChatTimeline({
       setConfirmTargetMessageId(messageId)
       setIsConfirmUndoOpen(true)
       setLoadingDiff(true)
-      setConfirmDiffFiles([])
+      setRevertPlan(null)
       setRevertError(null)
+      setPreviewFailed(false)
+      setRecoveryAvailable(false)
 
       try {
-        const clientDiffs = computeClientSideDiffs(messages, messageId)
-        console.log(`[Revert:UI] Computed client-side diffs:`, clientDiffs)
-        let daemonDiffs: ConfirmUndoFileDiff[] = []
-        if (activeSession?.id) {
-          const diffs = await api.getSessionDiff(activeSession.id, messageId).catch((e) => {
-            console.warn('[Revert:UI] daemon getSessionDiff failed (will rely on client diffs):', e)
-            return []
-          })
-          if (Array.isArray(diffs) && diffs.length > 0) {
-            daemonDiffs = diffs.map((d) => ({
-              file: d.file.replace(/\\/g, '/').split('/').pop() || d.file,
-              status: d.status,
-              additions: d.additions || 0,
-              deletions: d.deletions || 0,
-            }))
-            console.log(`[Revert:UI] Daemon diffs received:`, daemonDiffs)
-          }
+        const target = messages.find((message) => message.info.id === messageId)
+        if (!activeSession?.id || !target || !Number.isFinite(target.info.time.created)) {
+          throw new Error('PREVIEW_UNAVAILABLE')
         }
-        const merged = mergeRevertDiffs(daemonDiffs, clientDiffs)
-        console.log(`[Revert:UI] Final merged diffs for modal:`, merged)
-        setConfirmDiffFiles(merged)
-      } catch (err) {
-        console.error('[Revert:UI] Failed to get diff for revert:', err)
-        setConfirmDiffFiles(computeClientSideDiffs(messages, messageId))
+        const plan = await previewRevert(activeSession.id, target.info.time.created)
+        setRevertPlan(plan)
+      } catch {
+        setRevertPlan(null)
+        setPreviewFailed(true)
+        setRevertError(tr('主机回退预览不可用。', 'Host revert preview is unavailable.', 'Host-Rollback-Vorschau nicht verfügbar.'))
       } finally {
         setLoadingDiff(false)
       }
     },
-    [activeSession, messages]
+    [activeSession, messages, tr]
   )
 
   const handleExecuteRevert = useCallback(
-    async (mode: RevertMode) => {
+    async (mode: RevertMode, onConflict: RevertConflictPolicy) => {
       if (!confirmTargetMessageId || !onRevertToMessage) {
         console.warn('[Revert:UI] handleExecuteRevert aborted: missing confirmTargetMessageId or onRevertToMessage')
         return
@@ -331,7 +327,12 @@ export function ChatTimeline({
         })
       }
 
-      const res = await onRevertToMessage(confirmTargetMessageId, { mode })
+      const res = await onRevertToMessage(confirmTargetMessageId, {
+        mode,
+        ...(mode !== 'conversation_only' && mode !== 'summarize' && revertPlan
+          ? { planId: revertPlan.planId, sessionIds: revertPlan.sessionIds, since: revertPlan.since, onConflict }
+          : {}),
+      })
       console.log('[Revert:UI] onRevertToMessage completed with result:', res)
 
       if (res?.ok !== false) {
@@ -340,13 +341,39 @@ export function ChatTimeline({
         setConfirmTargetMessageId(null)
         setRevertError(null)
       } else {
-        const err = res?.error || 'Revert failed'
-        console.error(`[Revert:UI] Revert execution failed: ${err}`)
-        setRevertError(err)
+        if (res?.recoveryAvailable) setRecoveryAvailable(true)
+        const code = res?.code || res?.error
+        if (code === 'PLAN_STALE') setPreviewFailed(true)
+        const errorText = code === 'PLAN_STALE'
+          ? tr('预览已过期，文件未应用。请关闭后重新预览。', 'The preview is stale; no files were applied. Close and preview again.', 'Die Vorschau ist veraltet; es wurden keine Dateien angewendet. Schließen und erneut vorschauen.')
+          : code === 'CONVERSATION_FAILED_AFTER_FILES'
+            ? tr('文件已恢复，但对话回退失败。可使用“撤销回退”恢复文件。', 'Files were restored, but conversation rollback failed. Use “Undo revert” to restore the files.', 'Dateien wurden wiederhergestellt, aber der Chat-Rollback ist fehlgeschlagen. Mit „Rollback rückgängig“ lassen sich die Dateien wiederherstellen.')
+            : tr('回退失败。', 'Revert failed.', 'Zurücksetzen fehlgeschlagen.')
+        setRevertError(errorText)
       }
     },
-    [confirmTargetMessageId, onRevertToMessage, messages, onDraftInject]
+    [confirmTargetMessageId, onRevertToMessage, messages, onDraftInject, revertPlan, tr]
   )
+
+  const handleRecoverFiles = useCallback(async () => {
+    if (!_onUnrevert) return
+    setRecoveryLoading(true)
+    try {
+      const result = await _onUnrevert()
+      if (result?.ok) {
+        setRecoveryAvailable(false)
+        setIsConfirmUndoOpen(false)
+        setConfirmTargetMessageId(null)
+        setRevertError(null)
+      } else {
+        setRevertError(tr('无法恢复文件。', 'Could not restore files.', 'Dateien konnten nicht wiederhergestellt werden.'))
+      }
+    } catch {
+      setRevertError(tr('无法恢复文件。', 'Could not restore files.', 'Dateien konnten nicht wiederhergestellt werden.'))
+    } finally {
+      setRecoveryLoading(false)
+    }
+  }, [_onUnrevert, tr])
 
 
   const revertState = activeSession?.revert
@@ -1074,6 +1101,8 @@ export function ChatTimeline({
             setIsConfirmUndoOpen(false)
             setConfirmTargetMessageId(null)
             setRevertError(null)
+            setPreviewFailed(false)
+            setRecoveryAvailable(false)
           }
         }}
         onConfirm={handleExecuteRevert}
@@ -1087,10 +1116,14 @@ export function ChatTimeline({
               : undefined
             : undefined
         }
-        files={confirmDiffFiles}
+        plan={revertPlan}
         loading={loadingDiff}
         isReverting={isReverting}
         error={revertError}
+        previewFailed={previewFailed}
+        recoveryAvailable={recoveryAvailable}
+        recoveryLoading={recoveryLoading}
+        onRecover={handleRecoverFiles}
       />
 
       {/* Floating Scroll to Bottom Button (Antigravity Style: Centered circular button with down arrow) */}

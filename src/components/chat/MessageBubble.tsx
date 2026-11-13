@@ -48,6 +48,7 @@ import {
 import { cleanRawPath } from '../../utils/path-resolver'
 import { findBestMatchingFileInGroups, normalizeFilePath } from '../../utils/file-matcher'
 import { recordCopiedUserInput } from '../../utils/copied-user-input'
+import { RevertTurnSummary } from './RevertTurnSummary'
 
 interface MessageBubbleProps {
   message: Message
@@ -945,6 +946,8 @@ function UserMessageBubble({
           </div>
         )}
       </div>
+
+      <RevertTurnSummary sessionId={message.info.sessionID} userMessageId={message.info.id} />
 
       {/* User Message Footer (Matches official Antigravity screenshot): Time / Copy / Undo */}
       <div className="flex items-center justify-end gap-2 mt-1.5 text-[11px] text-zinc-400 select-none pr-1">

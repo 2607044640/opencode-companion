@@ -31,7 +31,7 @@ import {
 } from './empty-idle-fuse'
 import { sanitizeMessageRepetition } from '../utils/repetition-fuse'
 import { maybeCommitGitCheckpoint } from '../utils/maybe-git-checkpoint'
-import type { RevertMode as EngineRevertMode } from '../utils/revert-engine'
+import { sealRevertTurn, type RevertMode as EngineRevertMode } from '../services/revert-api'
 import {
   buildPromptParts,
   buildOptimisticMessage,
@@ -456,6 +456,15 @@ export function useChatStream(
     ) => {
       const latest = targetMsgs[targetMsgs.length - 1]
       const turnMsgId = latest?.info.id || '__empty__'
+      const userTurn = [...targetMsgs].reverse().find(message => message.info.role === 'user')
+      if (userTurn && lastCleanTurnMsgIdRef.current !== turnMsgId) {
+        void sealRevertTurn({ sessionId: activeId, userMessageId: userTurn.info.id,
+          since: userTurn.info.time.created, until: Date.now() }).then(() => {
+          window.dispatchEvent(new CustomEvent('opencode-revert-turn-sealed', { detail: { sessionId: activeId } }))
+        }).catch(error => {
+          console.warn('[Revert:Seal]', error instanceof Error ? error.message : 'STORE_FAILURE')
+        })
+      }
       if (mergedOpts.commitCheckpointOnCleanAssistant) {
         const fuseKind =
           precomputedFuseKind ?? classifyEmptyIdleFuse({ lastMessage: latest, userAborted: false }).kind

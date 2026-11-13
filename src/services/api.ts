@@ -987,8 +987,7 @@ export const api = {
   },
 
   /**
-   * Revert a specific message in a session, atomically undoing its effects,
-   * restoring filesystem snapshots, and setting session revert boundary.
+   * Stage a conversation boundary. File changes are owned by the host revert service.
    */
   async revertSession(
     sessionID: string,
@@ -997,28 +996,15 @@ export const api = {
   ): Promise<Session> {
     const opts: RevertSessionOptions = typeof options === 'string' ? { partID: options } : options || {}
 
-    // When files: false is specified, try modern v2 stage endpoint first if available; fall back to standard revert
-    if (opts.files === false) {
-      try {
-        const rawV2 = await request<any>(`/api/session/${sessionID}/revert/stage`, {
-          method: 'POST',
-          body: JSON.stringify({ messageID, files: false }),
-        })
-        const data = rawV2?.data || rawV2
-        if (data?.revert) {
-          return normalizeSession(data)
-        }
-        return normalizeSession(await request<any>(`/session/${sessionID}`))
-      } catch (err) {
-        console.warn('v2 revert/stage unsupported or failed, falling back to standard revert:', err)
-      }
-    }
-
-    const raw = await request<any>(`/session/${sessionID}/revert`, {
+    // Disk restoration belongs exclusively to the Host journal service.
+    if (opts.files === true) throw new Error('Native filesystem revert is disabled')
+    const rawV2 = await request<any>(`/api/session/${sessionID}/revert/stage`, {
       method: 'POST',
-      body: JSON.stringify({ messageID, ...(opts.partID ? { partID: opts.partID } : {}) }),
+      body: JSON.stringify({ messageID, files: false }),
     })
-    return normalizeSession(raw)
+    const data = rawV2?.data || rawV2
+    if (data?.revert) return normalizeSession(data)
+    return normalizeSession(await request<any>(`/session/${sessionID}`))
   },
 
   /**

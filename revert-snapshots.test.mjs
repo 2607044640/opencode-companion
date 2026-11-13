@@ -140,7 +140,7 @@ test('host API rejects legacy contents instead of reporting skipped actions as s
   let payload
   const res = { statusCode: 0, setHeader() {}, end(data) { payload = JSON.parse(data) } }
   await handleHostApi(req, res)
-  assert.equal(res.statusCode, 409)
+  assert.equal(res.statusCode, 410)
   assert.equal(payload.ok, false)
-  assert.match(payload.error, /snapshot/i)
+  assert.equal(payload.error.code, 'LEGACY_ENDPOINT_RETIRED')
 })

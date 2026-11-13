@@ -12,7 +12,6 @@ import {
   resolveRoutingConfig,
   resolveModelProfiles,
   readFileFromWorkspace,
-  runGitRevert,
   handleHostApi,
 } from './host-api.mjs'
 
@@ -374,33 +373,28 @@ describe('host-api readFileFromWorkspace and GET /api/file-content smart resolut
     assert.equal(res.statusCode, 405)
   })
 
-  test('runGitRevert and POST /api/git-revert reject disallowed or shell-injected directories', async () => {
-    const direct = runGitRevert('/tmp/evil; echo pwned')
-    assert.equal(direct.ok, false)
-    assert.equal(direct.status, 400)
-    assert.match(direct.error, /not an allowed project path/i)
-
-    let bodyData = ''
-    const payloadStr = JSON.stringify({ directory: 'C:/Windows/System32', mode: 'revert' })
-    const req: any = {
-      url: '/api/git-revert',
-      method: 'POST',
-      on: (event: string, handler: any) => {
-        if (event === 'data') handler(Buffer.from(payloadStr))
-        else if (event === 'end') handler()
-      },
+  test('retired rollback endpoints return 410 without reading request bodies', async () => {
+    for (const url of ['/api/git-revert', '/api/external-file-rollback']) {
+      let bodyRead = false
+      let bodyData = ''
+      const req: any = {
+        url,
+        method: 'POST',
+        on: () => { bodyRead = true },
+      }
+      const res: any = {
+        statusCode: 0,
+        setHeader: () => {},
+        end: (data: string) => { bodyData = data },
+      }
+      const handled = await handleHostApi(req, res)
+      assert.equal(handled, true)
+      assert.equal(res.statusCode, 410)
+      assert.equal(bodyRead, false)
+      assert.deepEqual(JSON.parse(bodyData), {
+        ok: false,
+        error: { code: 'LEGACY_ENDPOINT_RETIRED' },
+      })
     }
-    const res: any = {
-      statusCode: 0,
-      setHeader: () => {},
-      end: (data: string) => {
-        bodyData = data
-      },
-    }
-    const handled = await handleHostApi(req, res)
-    assert.equal(handled, true)
-    assert.equal(res.statusCode, 400)
-    const parsed = JSON.parse(bodyData)
-    assert.equal(parsed.ok, false)
   })
 })

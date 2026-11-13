@@ -19,6 +19,7 @@ import { useScheduledTasksRunner } from './hooks/useScheduledTasksRunner'
 import { useSideQuestion } from './hooks/useSideQuestion'
 import { SideQuestionCard } from './components/chat/SideQuestionCard'
 import { api } from './services/api'
+import { previewRevert } from './services/revert-api'
 import {
   resolveActiveMapDirectory,
   resolveDraftSessionLaunch,
@@ -445,7 +446,13 @@ export default function App() {
       if (decision.action === 'unrevert') {
         await unrevert()
       } else {
-        await revertToMessage(decision.targetBoundaryId)
+        const restored = await unrevert()
+        if (!restored?.ok) return
+        const target = messages.find(message => message.info.id === decision.targetBoundaryId)
+        if (!target) return
+        const plan = await previewRevert(activeSessionId, target.info.time.created)
+        await revertToMessage(decision.targetBoundaryId, { mode: 'both', planId: plan.planId,
+          sessionIds: plan.sessionIds, since: plan.since })
       }
     },
     [activeSessionId, activeSession?.revert?.messageID, messages, unrevert, revertToMessage]

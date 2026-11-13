@@ -16,6 +16,7 @@ Load `docs/modules/<file>.md` only when changing that subsystem. Do not concaten
 
 | Module | Document | Responsibilities & when to read |
 | :--- | :--- | :--- |
+| Revert | [docs/modules/revert.md](docs/modules/revert.md) | Journal recorder, byte restoration, Host preview/apply/redo and activation status. |
 | SessionManagement | [docs/modules/session-management.md](docs/modules/session-management.md) | Lifecycle, draft tabs, canonical project binding, 2-letter tab badges, revert dock, archive/pin. Daemon owns SQLite; companion never reads `opencode.db`. |
 | DialogueBlueprint | [docs/modules/dialogue-blueprint.md](docs/modules/dialogue-blueprint.md) | React Flow canvas, Dagre, laser cutter, lazy connect, multi-token canvas search, right-click action menu, decoupled branch/new/connect, undo vs SSE persist. |
 | StreamingChat | [docs/modules/streaming-chat.md](docs/modules/streaming-chat.md) | SSE `/global/event`, delta concat, error fuse, tool cards, floating/drawer diffs, hunk folding, GFM markdown tables. |

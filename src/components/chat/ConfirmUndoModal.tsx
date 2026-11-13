@@ -13,8 +13,7 @@ import {
 } from 'lucide-react'
 import { useI18n } from '../../utils/i18n'
 import { FileTypeIcon } from '../common/FileTypeIcon'
-import type { RevertMode } from '../../hooks/useChatStream'
-import { classifyRevertBadge } from '../../utils/revert-engine'
+import type { RevertMode, RevertConflictPolicy, RevertPlan } from '../../services/revert-api'
 
 export interface ConfirmUndoFileDiff {
   file: string
@@ -26,13 +25,17 @@ export interface ConfirmUndoFileDiff {
 export interface ConfirmUndoModalProps {
   isOpen: boolean
   onClose: () => void
-  onConfirm: (mode: RevertMode) => void
+  onConfirm: (mode: RevertMode, onConflict: RevertConflictPolicy) => void
   targetMessageId?: string
   targetMessageTime?: string
-  files: ConfirmUndoFileDiff[]
+  plan: RevertPlan | null
   loading?: boolean
   isReverting?: boolean
   error?: string | null
+  previewFailed?: boolean
+  recoveryAvailable?: boolean
+  recoveryLoading?: boolean
+  onRecover?: () => void
 }
 
 interface ModeOption {
@@ -48,14 +51,19 @@ export function ConfirmUndoModal({
   onClose,
   onConfirm,
   targetMessageTime,
-  files,
+  plan,
   loading = false,
   isReverting = false,
   error = null,
+  previewFailed = false,
+  recoveryAvailable = false,
+  recoveryLoading = false,
+  onRecover,
 }: ConfirmUndoModalProps) {
-  const { t } = useI18n()
+  const { t, tr } = useI18n()
   const modalRef = useRef<HTMLDivElement>(null)
   const [selectedModeIndex, setSelectedModeIndex] = useState<number>(0)
+  const [onConflict, setOnConflict] = useState<RevertConflictPolicy>('abort')
   const [isPending, setIsPending] = useState(false)
   const pendingRef = useRef(false)
   const wasReverting = useRef(false)
@@ -97,11 +105,12 @@ export function ConfirmUndoModal({
   // Reset to default mode on open
   useEffect(() => {
     if (isOpen) {
-      setSelectedModeIndex(0)
+      setSelectedModeIndex(previewFailed ? 1 : 0)
+      setOnConflict('abort')
       setIsPending(false)
       pendingRef.current = false
     }
-  }, [isOpen])
+  }, [isOpen, previewFailed])
 
   useEffect(() => {
     if (wasReverting.current && !isReverting) {
@@ -120,10 +129,14 @@ export function ConfirmUndoModal({
 
   const submit = useCallback((mode: RevertMode) => {
     if (isReverting || pendingRef.current) return
+    if ((mode === 'both' || mode === 'code_only') && (previewFailed || loading || !plan)) return
     pendingRef.current = true
     setIsPending(true)
-    onConfirm(mode)
-  }, [isReverting, onConfirm])
+    onConfirm(mode, onConflict)
+  }, [isReverting, onConfirm, onConflict, previewFailed, loading, plan])
+
+  const files = plan?.files || []
+  const modeIsAvailable = (mode: ModeOption) => !mode.affectsFiles || (!previewFailed && !loading && Boolean(plan))
 
   // Keyboard navigation: ArrowUp/Down cycle modes, Enter confirms, Escape closes
   useEffect(() => {
@@ -138,16 +151,28 @@ export function ConfirmUndoModal({
         e.stopPropagation()
         e.stopImmediatePropagation()
         if (!busy) onClose()
-      } else if (e.key === 'ArrowUp') {
-        e.preventDefault()
-        e.stopPropagation()
-        e.stopImmediatePropagation()
-        setSelectedModeIndex((prev) => (prev - 1 + modes.length) % modes.length)
-      } else if (e.key === 'ArrowDown') {
-        e.preventDefault()
-        e.stopPropagation()
-        e.stopImmediatePropagation()
-        setSelectedModeIndex((prev) => (prev + 1) % modes.length)
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault()
+          e.stopPropagation()
+          e.stopImmediatePropagation()
+          setSelectedModeIndex((prev) => {
+            for (let step = 1; step <= modes.length; step++) {
+              const next = (prev - step + modes.length) % modes.length
+              if (modeIsAvailable(modes[next])) return next
+            }
+            return prev
+          })
+        } else if (e.key === 'ArrowDown') {
+          e.preventDefault()
+          e.stopPropagation()
+          e.stopImmediatePropagation()
+          setSelectedModeIndex((prev) => {
+            for (let step = 1; step <= modes.length; step++) {
+              const next = (prev + step) % modes.length
+              if (modeIsAvailable(modes[next])) return next
+            }
+            return prev
+          })
       } else if (e.key === 'Enter') {
         e.preventDefault()
         e.stopPropagation()
@@ -158,7 +183,7 @@ export function ConfirmUndoModal({
 
     window.addEventListener('keydown', handleKeyDown, true)
     return () => window.removeEventListener('keydown', handleKeyDown, true)
-  }, [isOpen, busy, currentMode.id, modes.length, submit, onClose])
+  }, [isOpen, busy, currentMode.id, modes.length, submit, onClose, previewFailed, loading, plan])
 
   if (!isOpen) return null
 
@@ -216,12 +241,13 @@ export function ConfirmUndoModal({
                 return (
                   <div
                     key={mode.id}
-                    onClick={() => setSelectedModeIndex(idx)}
-                    className={`flex items-start gap-3 p-2.5 rounded-lg cursor-pointer transition-all border ${
+                    onClick={() => modeIsAvailable(mode) && setSelectedModeIndex(idx)}
+                    aria-disabled={!modeIsAvailable(mode)}
+                    className={`flex items-start gap-3 p-2.5 rounded-lg transition-all border ${
                       isSelected
                         ? 'bg-[#5b68ff]/10 border-[#5b68ff]/60 shadow-[0_0_12px_rgba(91,104,255,0.15)] ring-1 ring-[#5b68ff]/40'
                         : 'bg-[#1a1d24]/50 border-zinc-800/80 hover:bg-[#1a1d24] hover:border-zinc-700'
-                    }`}
+                    } ${modeIsAvailable(mode) ? 'cursor-pointer' : 'cursor-not-allowed opacity-45'}`}
                   >
                     <div className="shrink-0 mt-0.5">
                       {isSelected ? (
@@ -264,41 +290,48 @@ export function ConfirmUndoModal({
                       <Loader2 className="w-4 h-4 animate-spin text-blue-500" />
                       <span>{t.chat.loadingDiff}</span>
                     </div>
+                  ) : previewFailed ? (
+                    <div className="h-16 flex items-center justify-center text-xs text-amber-300 font-sans">
+                      {tr('主机回退预览不可用。', 'Host revert preview is unavailable.', 'Host-Rollback-Vorschau nicht verfügbar.')}
+                    </div>
                   ) : files.length === 0 ? (
                     <div className="h-16 flex items-center justify-center text-xs text-zinc-400 font-sans">
                       {t.chat.noFilesAffected}
                     </div>
                   ) : (
-                    files.map((item, idx) => {
-                      const badge = classifyRevertBadge(item)
+                files.map((item, idx) => {
+                      const path = item.win || item.file || ''
+                      const filename = path.replace(/\\/g, '/').split('/').pop() || path
+                      const countsAvailable = item.additions !== null && item.deletions !== null
+                      const statusLabel = item.status === 'ready'
+                        ? tr('可恢复', 'Ready', 'Bereit')
+                        : item.status === 'noop'
+                          ? tr('无需更改', 'No change', 'Keine Änderung')
+                        : item.status === 'conflict'
+                          ? tr('冲突', 'Conflict', 'Konflikt')
+                        : item.status === 'unrestorable'
+                          ? tr('不可恢复', 'Unrestorable', 'Nicht wiederherstellbar')
+                          : tr('状态未知', 'Unknown status', 'Unbekannter Status')
                       return (
                         <div
                           key={idx}
                           className="flex items-center justify-between py-1 px-2 rounded hover:bg-zinc-800/40 text-xs font-mono group transition-colors"
                         >
                           <div className="flex items-center gap-2 min-w-0 pr-3">
-                            <FileTypeIcon filename={item.file} />
+                            <FileTypeIcon filename={filename} />
                             <span
                               className="truncate text-zinc-300 font-normal tracking-tight"
-                              title={item.file}
+                              title={filename}
                             >
-                              {item.file}
+                              {filename}
                             </span>
                           </div>
 
                           <div className="shrink-0 flex items-center text-xs font-mono font-medium">
-                            {badge === 'delete' ? (
-                              <span className="text-rose-400">Delete</span>
-                            ) : badge === 'modify' ? (
-                              <span className="flex items-center gap-1.5">
-                                <span className="text-emerald-400">+{item.additions}</span>
-                                <span className="text-rose-400">-{item.deletions}</span>
-                              </span>
-                            ) : badge === 'restore' ? (
-                              <span className="text-emerald-400">Restore</span>
-                            ) : (
-                              <span className="text-zinc-500">Updated</span>
-                            )}
+                            <span className={item.status === 'conflict' || item.status === 'unrestorable' ? 'text-amber-300' : 'text-zinc-400'}>{statusLabel}</span>
+                            <span className="ml-2 text-zinc-500">
+                              {countsAvailable ? `+${item.additions} -${item.deletions}` : tr('行数不可用', 'Counts unavailable', 'Anzahl nicht verfügbar')}
+                            </span>
                           </div>
                         </div>
                       )
@@ -313,6 +346,22 @@ export function ConfirmUndoModal({
               </div>
             )}
           </div>
+          {currentMode.affectsFiles && plan && (
+            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+              <span className="text-zinc-400">{tr('冲突处理', 'Conflict handling', 'Konfliktbehandlung')}</span>
+              {(['abort', 'skip', 'force'] as const).map((policy) => (
+                <button
+                  type="button"
+                  key={policy}
+                  onClick={() => setOnConflict(policy)}
+                  aria-pressed={onConflict === policy}
+                  className={`rounded border px-2 py-1 ${onConflict === policy ? 'border-[#5b68ff] text-white' : 'border-zinc-700 text-zinc-400'}`}
+                >
+                  {policy === 'abort' ? tr('中止', 'Abort', 'Abbrechen') : policy === 'skip' ? tr('跳过', 'Skip', 'Überspringen') : tr('强制', 'Force', 'Erzwingen')}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {error ? (
@@ -320,6 +369,15 @@ export function ConfirmUndoModal({
             {error}
           </div>
         ) : null}
+
+        {recoveryAvailable && (
+          <div className="px-5 py-2 border-t border-amber-900/40 bg-amber-950/30 flex items-center justify-between gap-3">
+            <span className="text-[11px] text-amber-200">{tr('文件回退仍可撤销。', 'The file rollback can still be undone.', 'Der Datei-Rollback kann noch rückgängig gemacht werden.')}</span>
+            <button type="button" onClick={onRecover} disabled={busy || recoveryLoading} className="px-2.5 py-1 rounded bg-amber-700/70 text-white text-xs disabled:opacity-50">
+              {recoveryLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : tr('撤销回退', 'Undo revert', 'Rollback rückgängig')}
+            </button>
+          </div>
+        )}
 
         {/* Footer */}
         <div className="px-5 py-3 flex items-center justify-between border-t border-zinc-800/60 bg-[#121319]/80">
@@ -338,7 +396,7 @@ export function ConfirmUndoModal({
             <button
               type="button"
               onClick={() => submit(currentMode.id)}
-              disabled={busy}
+              disabled={busy || !modeIsAvailable(currentMode)}
               className="px-4 py-1.5 text-xs font-medium text-white bg-[#5b68ff] hover:bg-[#4d5af0] active:bg-[#434fc9] disabled:opacity-50 rounded-lg flex items-center gap-1.5 shadow-sm transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/40"
             >
               {busy ? (

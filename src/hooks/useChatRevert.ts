@@ -1,12 +1,14 @@
-import { useState, useCallback, type MutableRefObject } from 'react'
+import { useState, useCallback, useRef, type MutableRefObject } from 'react'
 import type { Message, Session, SessionStatusPayload } from '../types/opencode'
 import { api } from '../services/api'
-import { postExternalFileRollback } from '../services/host-api'
 import {
-  executeRevertWithTimeout,
-  withRevertTimeout,
-  type RevertMode,
-} from '../utils/revert-engine'
+  applyRevertPlan,
+  previewRevert,
+  redoRevert,
+  resolveRevertScope,
+  RevertApiError,
+  type RevertRequestOptions,
+} from '../services/revert-api'
 import { isRunningStatus } from '../utils/session-run-state'
 import type { AutoRecoveryState } from './useChatStream'
 import { markUserStop } from './stop-registry'
@@ -30,8 +32,6 @@ export interface UseChatRevertDeps {
 
 export function useChatRevert({
   sessionId,
-  sessionDir,
-  messagesRef,
   sessionBusyRef,
   sessionStatusRef,
   userAbortedRef,
@@ -45,15 +45,15 @@ export function useChatRevert({
   onSessionUpdate,
 }: UseChatRevertDeps) {
   const [reverting, setReverting] = useState<boolean>(false)
+  const operationsRef = useRef(new Map<string, { revertId: string; sessionIds: string[] }>())
 
   const revertToMessage = useCallback(
     async (
       messageId: string,
-      options?: { mode?: RevertMode; partID?: string }
+      options?: RevertRequestOptions
     ) => {
       if (!sessionId) {
-        console.warn('[Revert:Hook] Cannot revert: No active session')
-        return { ok: false, error: 'No active session' }
+        return { ok: false, error: 'INVALID_REQUEST', code: 'INVALID_REQUEST' }
       }
       clearAutoRecoveryTimer()
       setAutoRecoveryState(null)
@@ -67,46 +67,83 @@ export function useChatRevert({
         markUserStop(sessionId)
         try {
           await api.abortSession(sessionId)
-        } catch (err) {
-          console.warn('[Revert:Hook] Pre-revert abort warning:', err)
+        } catch {
+          revertingRef.current = false
+          setReverting(false)
+          return { ok: false, error: 'ABORT_FAILED', code: 'ABORT_FAILED' }
         }
         sessionBusyRef.current = false
         commitSessionStatus({ type: 'idle' })
         setError(null)
       }
 
-      const effectiveDir = sessionDir || messagesRef.current[0]?.info.path?.cwd
-      console.log('[Revert:Hook] revertToMessage called:', {
-        sessionId,
-        messageId,
-        options,
-        effectiveDir,
-        messagesCount: messagesRef.current.length,
-      })
       try {
-        const result = await executeRevertWithTimeout(
-          {
-            sessionId,
-            messageId,
-            mode: options?.mode || 'both',
-            partID: options?.partID,
-            messages: messagesRef.current,
-            sessionDir: effectiveDir,
-          },
-          {
-            revertSession: (id, msgId, opts) => api.revertSession(id, msgId, opts),
-            unrevertSession: (id) => api.unrevertSession(id),
-            summarizeSession: (id) => api.summarizeSession(id),
-            rollbackFiles: (actions) => postExternalFileRollback(actions),
-            reloadSession: (id) => loadSessionData(id),
-            onSessionUpdate,
+        const mode = options?.mode || 'both'
+        if (mode === 'summarize') {
+          await api.summarizeSession(sessionId)
+          await loadSessionData(sessionId)
+          return { ok: true }
+        }
+
+        if (mode === 'conversation_only') {
+          try {
+            const updated = await api.revertSession(sessionId, messageId, { files: false, partID: options?.partID })
+            onSessionUpdate?.(sessionId, { revert: updated.revert || { messageID: messageId } })
+            await loadSessionData(sessionId)
+            return { ok: true, session: updated }
+          } catch {
+            return { ok: false, error: 'CONVERSATION_FAILED', code: 'CONVERSATION_FAILED' }
           }
-        )
-        console.log('[Revert:Hook] executeRevertWithTimeout returned:', result)
-        return result
+        }
+
+        if (!options?.planId || !options.sessionIds?.length || typeof options.since !== 'number' || !Number.isFinite(options.since)) {
+          return { ok: false, error: 'PREVIEW_REQUIRED', code: 'PREVIEW_REQUIRED' }
+        }
+
+        const since = options.since
+        const freshPlan = await previewRevert(sessionId, since)
+        const expectedIds = [...options.sessionIds].sort()
+        const actualIds = [...freshPlan.sessionIds].sort()
+        if (freshPlan.planId !== options.planId || expectedIds.length !== actualIds.length ||
+            expectedIds.some((id, index) => id !== actualIds[index])) {
+          return { ok: false, error: 'PLAN_STALE', code: 'PLAN_STALE' }
+        }
+
+        const applied = await applyRevertPlan({
+          planId: options.planId,
+          sessionIds: options.sessionIds,
+          since,
+        }, options.onConflict || 'abort')
+        if (applied.revertId) operationsRef.current.set(sessionId, {
+          revertId: applied.revertId,
+          sessionIds: [...options.sessionIds],
+        })
+        if (!applied.ok) {
+          return {
+            ...applied,
+            error: applied.code || 'APPLY_FAILED',
+            ...(applied.revertId ? { recoveryAvailable: true } : {}),
+          }
+        }
+        if (mode === 'code_only') return { ok: true, revertId: applied.revertId }
+
+        try {
+          const updated = await api.revertSession(sessionId, messageId, { files: false, partID: options?.partID })
+          onSessionUpdate?.(sessionId, { revert: updated.revert || { messageID: messageId } })
+          await loadSessionData(sessionId)
+          return { ok: true, session: updated, revertId: applied.revertId }
+        } catch {
+          return {
+            ok: false,
+            error: 'CONVERSATION_FAILED_AFTER_FILES',
+            code: 'CONVERSATION_FAILED_AFTER_FILES',
+            recoveryAvailable: true,
+            revertId: applied.revertId,
+          }
+        }
       } catch (err) {
-        console.error('[Revert:Hook] Unexpected error in revertToMessage:', err)
-        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+        const code = err instanceof RevertApiError ? err.code : 'REVERT_FAILED'
+        return { ok: false, error: code, code }
       } finally {
         revertingRef.current = false
         setReverting(false)
@@ -116,11 +153,9 @@ export function useChatRevert({
       sessionId,
       loadSessionData,
       onSessionUpdate,
-      sessionDir,
       clearAutoRecoveryTimer,
       commitSessionStatus,
       commitTerminalError,
-      messagesRef,
       revertingRef,
       sessionBusyRef,
       sessionStatusRef,
@@ -130,19 +165,49 @@ export function useChatRevert({
     ]
   )
 
-  const unrevert = useCallback(async () => {
-    if (!sessionId) return { ok: false, error: 'No active session' }
-    clearAutoRecoveryTimer()
-    revertingRef.current = true
-    setReverting(true)
-    try {
-      const updatedSession = await withRevertTimeout(api.unrevertSession(sessionId))
+  const unrevert = useCallback(async (options?: Pick<RevertRequestOptions, 'revertId' | 'sessionIds' | 'onConflict'>) => {
+      if (!sessionId) return { ok: false, error: 'INVALID_REQUEST', code: 'INVALID_REQUEST' }
+      clearAutoRecoveryTimer()
+      revertingRef.current = true
+      setReverting(true)
+      if (sessionBusyRef.current || isRunningStatus(sessionStatusRef.current)) {
+        try {
+          userAbortedRef.current = true
+          markUserStop(sessionId)
+          await api.abortSession(sessionId)
+          sessionBusyRef.current = false
+          commitSessionStatus({ type: 'idle' })
+          setError(null)
+        } catch {
+          revertingRef.current = false
+          setReverting(false)
+          return { ok: false, error: 'ABORT_FAILED', code: 'ABORT_FAILED' }
+        }
+      }
+      try {
+      {
+        try {
+          const operation = operationsRef.current.get(sessionId)
+          const redo = await redoRevert(options?.sessionIds || operation?.sessionIds || await resolveRevertScope(sessionId),
+            options?.onConflict || 'abort', options?.revertId ?? operation?.revertId)
+          if (!redo.ok) return { ...redo, error: redo.code || 'REDO_FAILED' }
+          operationsRef.current.delete(sessionId)
+        } catch (err) {
+          if (!(err instanceof RevertApiError) || err.code !== 'NO_RECORD_FOR_TURN' ||
+              options?.revertId !== undefined || operationsRef.current.has(sessionId)) {
+            const code = err instanceof RevertApiError ? err.code : 'REDO_FAILED'
+            return { ok: false, error: code, code }
+          }
+        }
+      }
+      const updatedSession = await api.unrevertSession(sessionId)
       onSessionUpdate?.(sessionId, { revert: undefined })
       await loadSessionData(sessionId)
       return { ok: true, session: updatedSession }
     } catch (err) {
       console.error('Failed to unrevert session:', err)
-      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      const code = err instanceof RevertApiError ? err.code : 'REVERT_FAILED'
+      return { ok: false, error: code, code }
     } finally {
       revertingRef.current = false
       setReverting(false)
