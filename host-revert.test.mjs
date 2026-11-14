@@ -2,21 +2,22 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
+import os from 'node:os'
 import { Readable } from 'node:stream'
 import { pathToFileURL } from 'node:url'
 import { createRevertService, handleRevertApi } from './host-revert.mjs'
 
 const core = await import(pathToFileURL(process.env.REVERT_CORE_DIR ||
-  '/home/developer/projects/AICore/opencode-jail/revert-core/index.mjs').href)
+  (process.platform === 'win32' ? 'C:/AICore/opencode-jail/revert-core/index.mjs' : '/home/developer/projects/AICore/opencode-jail/revert-core/index.mjs')).href)
 
 function fixture(t, overrides = {}) {
-  const directory = fs.mkdtempSync('/tmp/opencode/host-revert-')
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'host-revert-'))
   // Scratch is retained for inspection; cleanup is owned by safe_delete, not unlink.
   const root = path.join(directory, 'store')
   const cas = core.createCAS(root)
   const journal = core.createJournal(root)
   const ledger = core.createJournal(root, 'ledger')
-  const options = { root, core, validatePath: file => file.startsWith(directory + '/'),
+  const options = { root, core, fixtureRoot: directory, validatePath: file => file.startsWith(directory + path.sep),
     safeDelete: file => fs.renameSync(file, file + '.recycled'), ...overrides }
   const service = createRevertService(options)
   fs.mkdirSync(root, { recursive: true })
@@ -123,6 +124,14 @@ test('parent and child operations require the complete scope for redo', async t 
   await assert.rejects(f.service.redo({ sessionIds: ['parent'] }), { code: 'CONFLICT' })
   await assert.rejects(f.service.redo({ sessionIds: ['parent', 'child', 'other'] }), { code: 'CONFLICT' })
   assert.equal((await f.service.redo({ sessionIds: ['parent', 'child'] })).ok, true)
+})
+
+test('unrelated pending file operations do not block a conversation-only session', async t => {
+  const f = fixture(t)
+  f.record({ sid: 'other', name: 'other.txt' })
+  await apply(f.service, ['other'])
+  await assert.rejects(f.reload().redo({ sessionIds: ['conversation-only'] }), { code: 'NO_RECORD_FOR_TURN' })
+  assert.equal((await f.service.redo({ sessionIds: ['other'] })).ok, true)
 })
 
 test('newer child-only revert blocks parent redo across restart until explicitly redone', async t => {
@@ -260,7 +269,7 @@ test('sensitive targets and symlink ancestors are blocked even with fixture inje
   }
   const f = fixture(t)
   const win = f.record({ name: 'target/file.txt' })
-  fs.symlinkSync(path.join(f.directory, 'target'), path.join(f.directory, 'link'))
+  fs.symlinkSync(path.join(f.directory, 'target'), path.join(f.directory, 'link'), process.platform === 'win32' ? 'junction' : 'dir')
   const entry = f.journal.readSession('a')[0]
   f.journal.append('escape', { ...entry, t: 'pre', sid: 'escape', id: 'escape', win: path.join(f.directory, 'link/file.txt') })
   assert.equal((await f.service.preview({ sessionIds: ['escape'], since: 100 })).files[0].reason, 'protected')

@@ -274,6 +274,11 @@ export function ConfirmUndoModal({
           </div>
 
           {/* Diff / Files Affected Section */}
+          {plan?.uncovered?.shellCalls ? (
+            <div className="text-[11px] text-amber-300" role="status">
+              {tr('本回合包含可能有未追踪写入的 shell 调用：', 'Shell calls with potentially untracked writes: ', 'Shell-Aufrufe mit möglicherweise nicht erfassten Schreibvorgängen: ')}{plan.uncovered.shellCalls}
+            </div>
+          ) : null}
           <div className="pt-2 border-t border-zinc-800/40">
             {currentMode.affectsFiles ? (
               <>
@@ -300,7 +305,7 @@ export function ConfirmUndoModal({
                     </div>
                   ) : (
                 files.map((item, idx) => {
-                      const path = item.win || item.file || ''
+                       const path = item.win || item.file || String(item.display || '')
                       const filename = path.replace(/\\/g, '/').split('/').pop() || path
                       const countsAvailable = item.additions !== null && item.deletions !== null
                       const statusLabel = item.status === 'ready'
@@ -321,7 +326,7 @@ export function ConfirmUndoModal({
                             <FileTypeIcon filename={filename} />
                             <span
                               className="truncate text-zinc-300 font-normal tracking-tight"
-                              title={filename}
+                               title={`${path}${item.reason ? ` (${item.reason})` : ''}`}
                             >
                               {filename}
                             </span>

@@ -16,9 +16,9 @@ import { getShortcuts, createDoubleTapTracker, isEditableTarget, matchesShortcut
 import { groupTimelineMessages } from '../../utils/timeline-grouping'
 import { isPendingSession } from '../../utils/session-workspace'
 import { isAbortError } from '../../services/api'
-import { useI18n } from '../../utils/i18n'
+import { useI18n, revertErrorText } from '../../utils/i18n'
 import { findCenterDialogueElement } from '../../utils/center-dialogue-finder'
-import { previewRevert, type RevertConflictPolicy, type RevertMode, type RevertPlan } from '../../services/revert-api'
+import { previewRevert, RevertApiError, type RevertConflictPolicy, type RevertMode, type RevertPlan } from '../../services/revert-api'
 import type { PromptAttachment, AutoRecoveryState } from '../../hooks/useChatStream'
 
 interface GeneratingBubbleProps {
@@ -118,7 +118,7 @@ interface ChatTimelineProps {
     since?: number
     onConflict?: RevertConflictPolicy
   }) => Promise<any>
-  onUnrevert?: () => Promise<any>
+  onUnrevert?: (options?: { filesOnly?: boolean }) => Promise<any>
   onDraftInject?: (draft: { text: string; attachments?: PromptAttachment[]; timestamp: number }) => void
   onQuote?: (text: string) => void
   isReverting?: boolean
@@ -296,10 +296,10 @@ export function ChatTimeline({
         }
         const plan = await previewRevert(activeSession.id, target.info.time.created)
         setRevertPlan(plan)
-      } catch {
+      } catch (error) {
         setRevertPlan(null)
         setPreviewFailed(true)
-        setRevertError(tr('主机回退预览不可用。', 'Host revert preview is unavailable.', 'Host-Rollback-Vorschau nicht verfügbar.'))
+        setRevertError(revertErrorText(error instanceof RevertApiError ? error.code : 'PREVIEW_UNAVAILABLE', tr))
       } finally {
         setLoadingDiff(false)
       }
@@ -349,7 +349,7 @@ export function ChatTimeline({
           : code === 'CONVERSATION_FAILED_AFTER_FILES'
             ? tr('文件已恢复，但对话回退失败。可使用“撤销回退”恢复文件。', 'Files were restored, but conversation rollback failed. Use “Undo revert” to restore the files.', 'Dateien wurden wiederhergestellt, aber der Chat-Rollback ist fehlgeschlagen. Mit „Rollback rückgängig“ lassen sich die Dateien wiederherstellen.')
             : tr('回退失败。', 'Revert failed.', 'Zurücksetzen fehlgeschlagen.')
-        setRevertError(errorText)
+        setRevertError(code ? revertErrorText(String(code), tr) : errorText)
       }
     },
     [confirmTargetMessageId, onRevertToMessage, messages, onDraftInject, revertPlan, tr]
@@ -359,7 +359,7 @@ export function ChatTimeline({
     if (!_onUnrevert) return
     setRecoveryLoading(true)
     try {
-      const result = await _onUnrevert()
+      const result = await _onUnrevert({ filesOnly: true })
       if (result?.ok) {
         setRecoveryAvailable(false)
         setIsConfirmUndoOpen(false)

@@ -109,11 +109,13 @@ export function useChatRevert({
           return { ok: false, error: 'PLAN_STALE', code: 'PLAN_STALE' }
         }
 
-        const applied = await applyRevertPlan({
-          planId: options.planId,
-          sessionIds: options.sessionIds,
-          since,
-        }, options.onConflict || 'abort')
+        let applied
+        try {
+          applied = await applyRevertPlan({ planId: options.planId, sessionIds: options.sessionIds, since }, options.onConflict || 'abort')
+        } catch (error) {
+          const code = error instanceof RevertApiError ? error.code : 'REVERT_FAILED'
+          return { ok: false, error: code, code, recoveryAvailable: true }
+        }
         if (applied.revertId) operationsRef.current.set(sessionId, {
           revertId: applied.revertId,
           sessionIds: [...options.sessionIds],
@@ -165,7 +167,7 @@ export function useChatRevert({
     ]
   )
 
-  const unrevert = useCallback(async (options?: Pick<RevertRequestOptions, 'revertId' | 'sessionIds' | 'onConflict'>) => {
+  const unrevert = useCallback(async (options?: Pick<RevertRequestOptions, 'revertId' | 'sessionIds' | 'onConflict'> & { filesOnly?: boolean }) => {
       if (!sessionId) return { ok: false, error: 'INVALID_REQUEST', code: 'INVALID_REQUEST' }
       clearAutoRecoveryTimer()
       revertingRef.current = true
@@ -200,7 +202,11 @@ export function useChatRevert({
           }
         }
       }
-      const updatedSession = await api.unrevertSession(sessionId)
+       if (options?.filesOnly) {
+         await loadSessionData(sessionId)
+         return { ok: true }
+       }
+       const updatedSession = await api.unrevertSession(sessionId)
       onSessionUpdate?.(sessionId, { revert: undefined })
       await loadSessionData(sessionId)
       return { ok: true, session: updatedSession }

@@ -105,7 +105,11 @@ export async function fetchRevertJson<T>(url: string, init: RequestInit = {}): P
       if (body?.ok === false && Array.isArray(body.files)) return payload as T
       throw new RevertApiError(code, normalizePlan(body?.plan))
     }
+    if (payload === undefined) throw new RevertApiError('INVALID_RESPONSE')
     return payload as T
+  } catch (error) {
+    if (error instanceof RevertApiError) throw error
+    throw new RevertApiError(controller.signal.aborted ? 'TIMEOUT' : 'HOST_UNREACHABLE')
   } finally {
     clearTimeout(timer)
   }
@@ -166,6 +170,7 @@ export async function resolveRevertScope(sessionId: string): Promise<string[]> {
     const current = pending.pop()
     if (!current || ids.has(current)) continue
     ids.add(current)
+    if (ids.size > 128) throw new RevertApiError('SCOPE_TOO_LARGE')
     let children: unknown
     if (typeof apiWithChildren.getSessionChildren === 'function') {
       children = await apiWithChildren.getSessionChildren(current)

@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import os from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
@@ -20,8 +21,11 @@ function range(input = {}) {
   return { sessionIds: [...new Set(sessionIds)].sort(), since }
 }
 
-function sensitive(file) {
-  const p = file.replaceAll('\\', '/')
+function sensitive(file, baseDir) {
+  let p = file.replaceAll('\\', '/')
+  if (baseDir && inside(file, baseDir, path)) {
+    p = path.relative(baseDir, file).replaceAll('\\', '/')
+  }
   const base = p.split('/').pop()
   return /(?:^|\/)(?:\.env(?:\.[^/]*)?|one-api\.db|api_secrets\.json|APIGatewayData|AppData|\.ssh|\.aws|\.azure|\.git\/hooks|gateway\/logs)(?:\/|$)/i.test(p) ||
     /\.(key|pem|p12|pfx|crt|cer)$/i.test(base) ||
@@ -91,7 +95,7 @@ function lineCounts(before, after) {
   }
 }
 
-export function createRevertService({ root, core, validatePath: extraValidator, safeDelete = defaultDelete }) {
+export function createRevertService({ root, core, validatePath: extraValidator, safeDelete = defaultDelete, fixtureRoot }) {
   if (!root || !core) throw fault('INVALID_CONFIGURATION')
   root = path.resolve(root)
   const cas = core.createCAS(root)
@@ -110,16 +114,20 @@ export function createRevertService({ root, core, validatePath: extraValidator, 
     catch { return {} }
   }
   const validatePath = file => {
-    if (typeof file !== 'string' || sensitive(file)) throw fault('PROTECTED')
+    if (typeof file !== 'string') throw fault('PROTECTED')
+    const scratch = fixtureRoot ? path.resolve(fixtureRoot) : '/tmp/opencode'
+    if (sensitive(file, fixtureRoot ? scratch : undefined)) throw fault('PROTECTED')
     if (path.resolve(file) === root || inside(path.resolve(file), root, path)) throw fault('PROTECTED')
-    // Explicit test-only injection: Linux fixtures remain confined to scratch.
-    if (process.platform !== 'win32' && extraValidator && inside(file, '/tmp/opencode', path.posix)) {
+    const fixtureAllowed = fixtureRoot
+      ? inside(scratch, os.tmpdir(), path) && path.basename(scratch).startsWith('host-revert-')
+      : process.platform !== 'win32'
+    if (fixtureAllowed && extraValidator && inside(file, scratch, path)) {
       if (extraValidator(file) !== true) throw fault('PROTECTED')
-      if (fs.existsSync(file)) physicalPath(file, '/tmp/opencode')
+      if (fs.existsSync(file)) physicalPath(file, scratch)
       else {
         let parent = path.dirname(path.resolve(file))
         while (!fs.existsSync(parent)) parent = path.dirname(parent)
-        physicalPath(parent, '/tmp/opencode')
+        if (parent !== scratch) physicalPath(parent, scratch)
       }
       return true
     }
@@ -249,6 +257,7 @@ export function createRevertService({ root, core, validatePath: extraValidator, 
       // Ledger position survives restart; scope must never hide a newer operation.
       const pending = operationState(rows).filter(op => !op.done && op.files.size)
         .sort((a, b) => a.sequence - b.sequence)
+      if (!pending.some(op => op.sessionIds.some(sid => sessionIds.includes(sid)))) throw fault('NO_RECORD_FOR_TURN')
       const op = pending.at(-1)
       if (!op) throw fault('NO_RECORD_FOR_TURN')
       if (op.sessionIds.length !== sessionIds.length || op.sessionIds.some(s => !sessionIds.includes(s)) ||

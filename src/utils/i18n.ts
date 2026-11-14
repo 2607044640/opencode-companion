@@ -1,6 +1,20 @@
 import { usePreferences, getPreferences, resolveLanguage, type LanguagePreference } from './preferences'
 
 export type SupportedLanguage = 'zh-CN' | 'en-US' | 'de-DE'
+export function revertErrorText(code: string, tr: (zh: string, en: string, de: string) => string): string {
+  switch (code) {
+    case 'NO_RECORD_FOR_TURN': return tr('该回合没有可用的文件记录，可选择仅回退对话。', 'No file record exists for this turn. Choose conversation only.', 'Für diesen Durchgang gibt es keine Dateiaufzeichnung. Nur den Chat zurücksetzen.')
+    case 'RECORDER_OFFLINE': return tr('回退记录器未运行，本轮新改动可能无法恢复。', 'The recorder is offline; new changes may not be recoverable.', 'Der Recorder ist offline; neue Änderungen sind möglicherweise nicht wiederherstellbar.')
+    case 'PLAN_STALE': return tr('文件或回退范围已变化，请重新预览后确认。', 'Files or scope changed. Preview again before confirming.', 'Dateien oder Umfang wurden geändert. Bitte erneut vorschauen.')
+    case 'CONFLICT': return tr('文件已被修改或回退顺序不匹配，请检查冲突和最近一次回退。', 'Files changed or revert order does not match. Check conflicts and the latest revert.', 'Dateien wurden geändert oder die Reihenfolge stimmt nicht. Konflikte und letzten Rollback prüfen.')
+    case 'PARTIAL_FAILURE': return tr('仅部分文件恢复成功，对话尚未回退。请检查文件结果或撤销回退。', 'Only some files were restored; the conversation was not reverted. Review results or undo the revert.', 'Nur einige Dateien wurden wiederhergestellt; der Chat wurde nicht zurückgesetzt. Ergebnisse prüfen oder Rollback rückgängig machen.')
+    case 'TIMEOUT': case 'HOST_UNREACHABLE': return tr('无法确认宿主操作结果。文件可能已改变，请先检查或撤销回退，勿连续重试。', 'The Host result is unknown. Files may have changed; inspect or undo before retrying.', 'Das Host-Ergebnis ist unbekannt. Dateien könnten geändert sein; vor erneutem Versuch prüfen oder rückgängig machen.')
+    case 'PROTECTED': return tr('目标属于受保护区域，不能强制覆盖。', 'The target is protected and cannot be forced.', 'Das Ziel ist geschützt und kann nicht erzwungen überschrieben werden.')
+    case 'BLOB_CORRUPT': return tr('恢复数据缺失或校验失败，请保留存储并检查备份。', 'Recovery data is missing or corrupt. Preserve the store and inspect backups.', 'Wiederherstellungsdaten fehlen oder sind beschädigt. Speicher erhalten und Sicherungen prüfen.')
+    case 'CONVERSATION_FAILED_AFTER_FILES': return tr('文件已恢复，但对话回退失败。可撤销文件回退。', 'Files were restored, but conversation revert failed. The file revert can be undone.', 'Dateien wurden wiederhergestellt, aber der Chat-Rollback ist fehlgeschlagen. Datei-Rollback kann rückgängig gemacht werden.')
+    default: return tr('回退未完成，请检查记录；仍可选择仅回退对话。', 'Revert did not complete. Check records; conversation-only remains available.', 'Rollback nicht abgeschlossen. Aufzeichnungen prüfen; nur Chat bleibt verfügbar.')
+  }
+}
 export type { LanguagePreference }
 
 export interface TranslationDictionary {
@@ -899,4 +913,3 @@ export function useI18n() {
     tr: boundTr,
   }
 }
-
