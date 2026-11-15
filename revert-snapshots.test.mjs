@@ -113,8 +113,8 @@ test('corrupt snapshot bytes cannot restore', () => {
 test('actual jail hook captures a cross-directory patch before mutation and attaches only references', async () => {
   const pluginPath =
     process.platform === 'win32'
-      ? 'file:///C:/AICore/opencode-jail/plugins/revert-snapshot.js'
-      : '/home/developer/projects/AICore/opencode-jail/plugins/revert-snapshot.js'
+      ? 'file:///C:/AICore/opencode-jail/lib/revert-snapshot-lib.js'
+      : '/home/developer/projects/AICore/opencode-jail/lib/revert-snapshot-lib.js'
   const { default: RevertSnapshot } = await import(pluginPath)
   const f = fixture()
   const a = path.join(f.work, 'a.txt'), b = path.join(f.desktop, 'b.txt')

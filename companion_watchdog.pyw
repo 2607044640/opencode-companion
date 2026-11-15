@@ -20,8 +20,10 @@ HOST = '127.0.0.1'
 PORT_FRONTEND = 5173
 PORT_BACKEND = 5001
 PORT_GATEWAY = 3000
+PORT_BRIDGE = 5000
 COMPANION_DIR = os.path.dirname(os.path.abspath(__file__))
 SERVE_SCRIPT = os.path.join(COMPANION_DIR, 'serve.mjs')
+BRIDGE_SCRIPT = r"C:\APISpace\tools\whitelist_bridge\server.py"
 GATEWAY_COMPOSE_DIR = r"C:\APISpace\gateway"
 LOG_FILE = os.path.join(COMPANION_DIR, 'watchdog.log')
 
@@ -167,6 +169,33 @@ def ensure_companion_server():
     except Exception as e:
         log(f"Failed to start companion server: {e}")
 
+def ensure_whitelist_bridge():
+    if is_port_listening(PORT_BRIDGE, timeout=0.3):
+        return
+    if not os.path.exists(BRIDGE_SCRIPT):
+        return
+
+    log("Whitelist Bridge not listening on port 5000. Starting server.py...")
+    pythonw_exe = sys.executable
+    if pythonw_exe.lower().endswith("python.exe"):
+        cand = pythonw_exe[:-10] + "pythonw.exe"
+        if os.path.exists(cand):
+            pythonw_exe = cand
+
+    flags = 0x00000008 | 0x00000200 | 0x08000000
+    try:
+        subprocess.Popen(
+            [pythonw_exe, BRIDGE_SCRIPT],
+            cwd=os.path.dirname(BRIDGE_SCRIPT),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=flags,
+            close_fds=True
+        )
+    except Exception as e:
+        log(f"Failed to start whitelist bridge: {e}")
+
 def ensure_comfyui():
     if not ENABLE_COMFYUI:
         return
@@ -244,6 +273,7 @@ def main():
             ensure_gateway()
             ensure_wsl_daemon()
             ensure_companion_server()
+            ensure_whitelist_bridge()
             ensure_comfyui()
             ensure_comfy_bridge()
         except Exception as e:

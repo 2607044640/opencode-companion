@@ -3,7 +3,6 @@ import type { Message, Session, SessionStatusPayload } from '../types/opencode'
 import { api } from '../services/api'
 import {
   applyRevertPlan,
-  previewRevert,
   redoRevert,
   resolveRevertScope,
   RevertApiError,
@@ -100,47 +99,43 @@ export function useChatRevert({
           return { ok: false, error: 'PREVIEW_REQUIRED', code: 'PREVIEW_REQUIRED' }
         }
 
-        const since = options.since
-        const freshPlan = await previewRevert(sessionId, since)
-        const expectedIds = [...options.sessionIds].sort()
-        const actualIds = [...freshPlan.sessionIds].sort()
-        if (freshPlan.planId !== options.planId || expectedIds.length !== actualIds.length ||
-            expectedIds.some((id, index) => id !== actualIds[index])) {
-          return { ok: false, error: 'PLAN_STALE', code: 'PLAN_STALE' }
-        }
-
-        let applied
-        try {
-          applied = await applyRevertPlan({ planId: options.planId, sessionIds: options.sessionIds, since }, options.onConflict || 'abort')
-        } catch (error) {
-          const code = error instanceof RevertApiError ? error.code : 'REVERT_FAILED'
-          return { ok: false, error: code, code, recoveryAvailable: true }
-        }
-        if (applied.revertId) operationsRef.current.set(sessionId, {
-          revertId: applied.revertId,
-          sessionIds: [...options.sessionIds],
-        })
-        if (!applied.ok) {
-          return {
-            ...applied,
-            error: applied.code || 'APPLY_FAILED',
-            ...(applied.revertId ? { recoveryAvailable: true } : {}),
+        let revertId: string | undefined
+        if (options.planId !== 'noop') {
+          const since = options.since
+          let applied
+          try {
+            applied = await applyRevertPlan({ planId: options.planId, sessionIds: options.sessionIds, since }, options.onConflict || 'abort')
+          } catch (error) {
+            const code = error instanceof RevertApiError ? error.code : 'REVERT_FAILED'
+            return { ok: false, error: code, code, recoveryAvailable: true }
+          }
+          revertId = applied.revertId
+          if (applied.revertId) operationsRef.current.set(sessionId, {
+            revertId: applied.revertId,
+            sessionIds: [...options.sessionIds],
+          })
+          if (!applied.ok) {
+            return {
+              ...applied,
+              error: applied.code || 'APPLY_FAILED',
+              ...(applied.revertId ? { recoveryAvailable: true } : {}),
+            }
           }
         }
-        if (mode === 'code_only') return { ok: true, revertId: applied.revertId }
+        if (mode === 'code_only') return { ok: true, ...(revertId ? { revertId } : {}) }
 
         try {
           const updated = await api.revertSession(sessionId, messageId, { files: false, partID: options?.partID })
           onSessionUpdate?.(sessionId, { revert: updated.revert || { messageID: messageId } })
           await loadSessionData(sessionId)
-          return { ok: true, session: updated, revertId: applied.revertId }
+          return { ok: true, session: updated, ...(revertId ? { revertId } : {}) }
         } catch {
           return {
             ok: false,
             error: 'CONVERSATION_FAILED_AFTER_FILES',
             code: 'CONVERSATION_FAILED_AFTER_FILES',
-            recoveryAvailable: true,
-            revertId: applied.revertId,
+            recoveryAvailable: Boolean(revertId),
+            ...(revertId ? { revertId } : {}),
           }
         }
       } catch (err) {

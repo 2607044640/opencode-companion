@@ -7,10 +7,12 @@ import { fileURLToPath } from 'node:url'
 import { execSync, execFile } from 'node:child_process'
 import { handleHostApi } from './host-api.mjs'
 import { edgeLaunchArgs, resolveEdgeExecutable, OPENCODE5173_APP_ID } from './pwa-launch.mjs'
+import { createJumpTicketStore, injectJumpTicketIntoHtml, isPrefetchRequest } from './jump-guard.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DIST_DIR = path.join(__dirname, 'dist')
 const PORT = 5173
+const jumpTickets = createJumpTicketStore({ ttlMs: 8000 })
 
 const FOCUS_DEBOUNCE_MS = 200
 let lastFocusTs = 0
@@ -150,31 +152,37 @@ function jumpPage(sessionId) {
 const server = http.createServer((req, res) => {
   let reqPath = req.url.split('?')[0]
 
-  const isJumpRoute = reqPath === '/jump'
-  const isRootSession = (reqPath === '/' || reqPath === '/index.html') && req.url.includes('session=')
-
-  if (isRootSession) {
+  if (reqPath === '/jump') {
     const parsedUrl = new URL(req.url, 'http://127.0.0.1:5173')
     const sid = parsedUrl.searchParams.get('session') || ''
-    if (sid) rememberSession(sid)
+    const ticket = parsedUrl.searchParams.get('jt') || ''
+    const allowed = !isPrefetchRequest(req.headers) && jumpTickets.consumeTicket(ticket, sid)
+    if (allowed) {
+      if (sid) {
+        rememberSession(sid)
+      }
+      try {
+        focusInstalledApp(sid)
+      } catch (err) {
+        console.error('[serve.mjs] focusInstalledApp error:', err)
+      }
+    } else {
+      console.log(`[serve.mjs] Ignored unverified or replayed /jump request for session=${sid || '(none)'}`)
+    }
+    res.writeHead(302, {
+      Location: '/jump-done',
+      'Cache-Control': 'no-cache, no-store, must-revalidate',
+    })
+    res.end()
+    return
   }
 
-  if (isJumpRoute) {
-    const parsedUrl = new URL(req.url, 'http://127.0.0.1:5173')
-    const sid = parsedUrl.searchParams.get('session') || ''
-    if (sid) {
-      rememberSession(sid)
-    }
-    try {
-      focusInstalledApp(sid)
-    } catch (err) {
-      console.error('[serve.mjs] focusInstalledApp error:', err)
-    }
+  if (reqPath === '/jump-done') {
     res.writeHead(200, {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache, no-store, must-revalidate',
     })
-    res.end(jumpPage(sid))
+    res.end(jumpPage(''))
     return
   }
 
@@ -894,15 +902,22 @@ function fetchViaProxy(targetUrl, headers = {}, proxyUrl, signal) {
       return
     }
     const isHtml = ext === '.html' || filePath.endsWith('index.html')
+    let responseBody = content
+    if (isHtml && !isPrefetchRequest(req.headers)) {
+      const parsedUrl = new URL(req.url, 'http://127.0.0.1:5173')
+      const sid = parsedUrl.searchParams.get('session') || ''
+      const ticket = jumpTickets.issueTicket(sid)
+      responseBody = injectJumpTicketIntoHtml(content.toString('utf8'), ticket)
+    }
     res.writeHead(200, {
       'Content-Type': contentType,
       'Access-Control-Allow-Origin': '*',
       ...(isHtml ? { 'Cache-Control': 'no-cache, no-store, must-revalidate', 'Pragma': 'no-cache', 'Expires': '0' } : {}),
     })
-    res.end(content)
+    res.end(responseBody)
   })
 })
 
-server.listen(PORT, '0.0.0.0', () => {
+server.listen(PORT, '127.0.0.1', () => {
   console.log(`OpenCode Companion server running on port ${PORT}`)
 })

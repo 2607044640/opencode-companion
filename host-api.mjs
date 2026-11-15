@@ -20,7 +20,7 @@ const DISALLOWED_WINDOWS_SYSTEM_DIRS = new Set([
   'perflogs',
 ])
 const SOURCE_EXT = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|py|rs|go|md|css|html|vue|svelte|json)$/i
-const SENSITIVE_BASENAME = /(?:^|\/)(?:\.env(?:\..*)?|one-api\.db|api_secrets\.json)$/i
+const SENSITIVE_BASENAME = /(?:^|\/)(?:\.env(?:\..*)?|one-api\.db|api_secrets\.json|relay_hub\.json(?:\.lock)?)$/i
 const SENSITIVE_EXT = /\.(?:key|pem|p12|pfx|crt|cer)$/i
 const SENSITIVE_NAME = /(?:secret|credential|password|passwd|private[_-]?key)/i
 const TOKEN_BASENAME = /token/i

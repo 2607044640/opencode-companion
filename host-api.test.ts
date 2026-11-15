@@ -14,6 +14,11 @@ import {
   readFileFromWorkspace,
   handleHostApi,
 } from './host-api.mjs'
+import {
+  createJumpTicketStore,
+  injectJumpTicketIntoHtml,
+  isPrefetchRequest,
+} from './jump-guard.mjs'
 
 describe('host-api git path filter', () => {
   test('blocks secrets and allows source files', () => {
@@ -396,5 +401,42 @@ describe('host-api readFileFromWorkspace and GET /api/file-content smart resolut
         error: { code: 'LEGACY_ENDPOINT_RETIRED' },
       })
     }
+  })
+})
+
+describe('jump-guard one-time handoff ticket and stale tab restore protection', () => {
+  test('issues and consumes a valid single-use ticket once', () => {
+    const store = createJumpTicketStore({ ttlMs: 5000 })
+    const ticket = store.issueTicket('ses_abc123', 1000)
+    assert.ok(ticket)
+    assert.equal(store.consumeTicket(ticket, 'ses_abc123', 1500), true)
+    assert.equal(store.consumeTicket(ticket, 'ses_abc123', 1600), false)
+  })
+
+  test('rejects stale tab restores with no ticket, mismatched session, or expired ttl', () => {
+    const store = createJumpTicketStore({ ttlMs: 5000 })
+    const ticket = store.issueTicket('ses_abc123', 1000)
+    assert.equal(store.consumeTicket('', 'ses_abc123', 1200), false)
+    assert.equal(store.consumeTicket(undefined as any, 'ses_abc123', 1200), false)
+    assert.equal(store.consumeTicket(ticket, 'ses_other', 1200), false)
+
+    const expiredTicket = store.issueTicket('ses_exp', 2000)
+    assert.equal(store.consumeTicket(expiredTicket, 'ses_exp', 7001), false)
+  })
+
+  test('isPrefetchRequest detects prefetch, preview, and prerender headers', () => {
+    assert.equal(isPrefetchRequest({ 'sec-purpose': 'prefetch' }), true)
+    assert.equal(isPrefetchRequest({ purpose: 'prefetch;prerender' }), true)
+    assert.equal(isPrefetchRequest({ 'x-moz': 'preview' }), true)
+    assert.equal(isPrefetchRequest({ 'sec-fetch-dest': 'document' }), false)
+  })
+
+  test('injectJumpTicketIntoHtml places ticket before the inline redirect script in <head>', () => {
+    const html = '<html><head><title>App</title><script>var t = window.__OC_JUMP_TICKET__;</script></head><body></body></html>'
+    const injected = injectJumpTicketIntoHtml(html, 'ticket-uuid-1')
+    const ticketIdx = injected.indexOf('window.__OC_JUMP_TICKET__ = "ticket-uuid-1";')
+    const redirectIdx = injected.indexOf('var t = window.__OC_JUMP_TICKET__;')
+    assert.ok(ticketIdx > 0)
+    assert.ok(redirectIdx > ticketIdx)
   })
 })

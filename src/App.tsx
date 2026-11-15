@@ -19,7 +19,7 @@ import { useScheduledTasksRunner } from './hooks/useScheduledTasksRunner'
 import { useSideQuestion } from './hooks/useSideQuestion'
 import { SideQuestionCard } from './components/chat/SideQuestionCard'
 import { api } from './services/api'
-import { previewRevert } from './services/revert-api'
+import { previewRevert, RevertApiError } from './services/revert-api'
 import {
   resolveActiveMapDirectory,
   resolveDraftSessionLaunch,
@@ -450,9 +450,21 @@ export default function App() {
         if (!restored?.ok) return
         const target = messages.find(message => message.info.id === decision.targetBoundaryId)
         if (!target) return
-        const plan = await previewRevert(activeSessionId, target.info.time.created)
-        await revertToMessage(decision.targetBoundaryId, { mode: 'both', planId: plan.planId,
-          sessionIds: plan.sessionIds, since: plan.since })
+        try {
+          const plan = await previewRevert(activeSessionId, target.info.time.created)
+          await revertToMessage(decision.targetBoundaryId, {
+            mode: 'both',
+            planId: plan.planId,
+            sessionIds: plan.sessionIds,
+            since: plan.since,
+          })
+        } catch (err) {
+          if (err instanceof RevertApiError && err.code === 'NO_RECORD_FOR_TURN') {
+            await revertToMessage(decision.targetBoundaryId, { mode: 'conversation_only' })
+          } else {
+            throw err
+          }
+        }
       }
     },
     [activeSessionId, activeSession?.revert?.messageID, messages, unrevert, revertToMessage]

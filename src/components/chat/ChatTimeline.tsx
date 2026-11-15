@@ -269,6 +269,23 @@ export function ChatTimeline({
     }
   }, [isZh])
 
+const READ_ONLY_REVERT_TOOLS = new Set([
+  'read', 'grep', 'glob', 'list', 'webfetch', 'websearch', 'todoread', 'todo_read', 'todowrite', 'skill',
+])
+
+function hasMutatingToolCallsSince(messages: Message[], targetMessageId: string): boolean {
+  const startIndex = messages.findIndex((m) => m.info.id === targetMessageId)
+  if (startIndex < 0) return false
+  for (let i = startIndex; i < messages.length; i++) {
+    for (const part of messages[i].parts || []) {
+      if (part.type !== 'tool') continue
+      const toolName = String((part as { tool?: unknown }).tool || '').toLowerCase().split(/[./:]/).pop() || ''
+      if (toolName && !READ_ONLY_REVERT_TOOLS.has(toolName)) return true
+    }
+  }
+  return false
+}
+
   const [isConfirmUndoOpen, setIsConfirmUndoOpen] = useState(false)
   const [confirmTargetMessageId, setConfirmTargetMessageId] = useState<string | null>(null)
   const [revertPlan, setRevertPlan] = useState<RevertPlan | null>(null)
@@ -294,8 +311,24 @@ export function ChatTimeline({
         if (!activeSession?.id || !target || !Number.isFinite(target.info.time.created)) {
           throw new Error('PREVIEW_UNAVAILABLE')
         }
-        const plan = await previewRevert(activeSession.id, target.info.time.created)
-        setRevertPlan(plan)
+        try {
+          const plan = await previewRevert(activeSession.id, target.info.time.created)
+          setRevertPlan(plan)
+        } catch (error) {
+          if (error instanceof RevertApiError && error.code === 'NO_RECORD_FOR_TURN' && !hasMutatingToolCallsSince(messages, messageId)) {
+            setRevertPlan({
+              planId: 'noop',
+              sessionId: activeSession.id,
+              sessionIds: [activeSession.id],
+              since: target.info.time.created,
+              files: [],
+            })
+            setPreviewFailed(false)
+            setRevertError(null)
+            return
+          }
+          throw error
+        }
       } catch (error) {
         setRevertPlan(null)
         setPreviewFailed(true)

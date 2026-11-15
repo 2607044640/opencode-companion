@@ -23,9 +23,19 @@
             return;
           }
 
+          var isPrefetchOrHidden = document.prerendering === true || window.self !== window.top;
+          if (isPrefetchOrHidden) {
+            return;
+          }
+
           var params = new URLSearchParams(window.location.search);
           if (params.get('view') !== 'web') {
-            window.location.replace('/jump' + window.location.search);
+            var jumpParams = new URLSearchParams(params.toString());
+            if (window.__OC_JUMP_TICKET__) {
+              jumpParams.set('jt', window.__OC_JUMP_TICKET__);
+            }
+            var qs = jumpParams.toString();
+            window.location.replace('/jump' + (qs ? '?' + qs : ''));
           }
         } catch (e) {}
       })();

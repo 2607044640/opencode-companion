@@ -27,7 +27,7 @@ function sensitive(file, baseDir) {
     p = path.relative(baseDir, file).replaceAll('\\', '/')
   }
   const base = p.split('/').pop()
-  return /(?:^|\/)(?:\.env(?:\.[^/]*)?|one-api\.db|api_secrets\.json|APIGatewayData|AppData|\.ssh|\.aws|\.azure|\.git\/hooks|gateway\/logs)(?:\/|$)/i.test(p) ||
+  return /(?:^|\/)(?:\.env(?:\.[^/]*)?|one-api\.db|api_secrets\.json|relay_hub\.json(?:\.lock)?|APIGatewayData|AppData|\.ssh|\.aws|\.azure|\.git\/hooks|gateway\/logs)(?:\/|$)/i.test(p) ||
     /\.(key|pem|p12|pfx|crt|cer)$/i.test(base) ||
     /secret|credential|password|passwd|private[_-]?key/i.test(base) ||
     (/token/i.test(base) && !SOURCE_EXT.test(base))

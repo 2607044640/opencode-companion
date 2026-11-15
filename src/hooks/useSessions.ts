@@ -1036,7 +1036,14 @@ export function useSessions() {
       const params = new URLSearchParams(window.location.search);
       const targetSession = params.get("session");
 
-      if (!isStandalone && targetSession) {
+      const isTopVisible =
+        window.self === window.top && document.visibilityState !== "hidden";
+      if (
+        !isStandalone &&
+        targetSession &&
+        isTopVisible &&
+        params.get("view") !== "web"
+      ) {
         bc?.postMessage({ type: "NAVIGATE", sessionId: targetSession });
         fetch(
           `/api/focus-app?session=${encodeURIComponent(targetSession)}`,

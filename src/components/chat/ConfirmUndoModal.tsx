@@ -46,6 +46,33 @@ interface ModeOption {
   affectsFiles: boolean
 }
 
+const REVERT_ACTION_LABELS: Record<string, [string, string, string]> = {
+  delete: ['删除新建', 'Delete created', 'Neu erstellte löschen'],
+  recreate: ['重建', 'Recreate', 'Wiederherstellen'],
+  write: ['恢复修改', 'Restore', 'Zurückschreiben'],
+}
+
+const REVERT_REASON_LABELS: Record<string, [string, string, string]> = {
+  'external-change': ['外部已修改', 'Modified externally', 'Extern geändert'],
+  protected: ['受保护路径', 'Protected path', 'Geschützt'],
+  pending: ['记录未闭合', 'Pending capture', 'Ausstehend'],
+  'blob-corrupt': ['快照损坏或缺失', 'Blob missing/corrupt', 'Snapshot defekt'],
+  'jail-local': ['沙箱内临时路径', 'Jail-local path', 'Sandbox-lokal'],
+  'read-only-mount': ['只读挂载目录', 'Read-only mount', 'Schreibgeschützt'],
+  'too-large': ['文件超过 32MiB', 'Exceeds 32MiB', 'Zu groß'],
+  'not-regular': ['非常规文件', 'Not regular file', 'Keine Datei'],
+}
+
+function localizeMappedText(
+  table: Record<string, [string, string, string]>,
+  key: unknown,
+  tr: (zh: string, en: string, de: string) => string
+): string {
+  if (typeof key !== 'string' || !key) return ''
+  const entry = table[key]
+  return entry ? tr(entry[0], entry[1], entry[2]) : key
+}
+
 export function ConfirmUndoModal({
   isOpen,
   onClose,
@@ -136,6 +163,7 @@ export function ConfirmUndoModal({
   }, [isReverting, onConfirm, onConflict, previewFailed, loading, plan])
 
   const files = plan?.files || []
+  const hasConflicts = files.some((item) => item.status === 'conflict' || item.status === 'unrestorable')
   const modeIsAvailable = (mode: ModeOption) => !mode.affectsFiles || (!previewFailed && !loading && Boolean(plan))
 
   // Keyboard navigation: ArrowUp/Down cycle modes, Enter confirms, Escape closes
@@ -304,18 +332,20 @@ export function ConfirmUndoModal({
                       {t.chat.noFilesAffected}
                     </div>
                   ) : (
-                files.map((item, idx) => {
-                       const path = item.win || item.file || String(item.display || '')
+                    files.map((item, idx) => {
+                      const path = item.win || item.file || String(item.display || '')
                       const filename = path.replace(/\\/g, '/').split('/').pop() || path
                       const countsAvailable = item.additions !== null && item.deletions !== null
+                      const actionLabel = localizeMappedText(REVERT_ACTION_LABELS, item.action, tr)
+                      const reasonLabel = localizeMappedText(REVERT_REASON_LABELS, item.reason, tr)
                       const statusLabel = item.status === 'ready'
-                        ? tr('可恢复', 'Ready', 'Bereit')
+                        ? (actionLabel || tr('可恢复', 'Ready', 'Bereit'))
                         : item.status === 'noop'
                           ? tr('无需更改', 'No change', 'Keine Änderung')
                         : item.status === 'conflict'
-                          ? tr('冲突', 'Conflict', 'Konflikt')
+                          ? `${tr('冲突', 'Conflict', 'Konflikt')}${reasonLabel ? ` · ${reasonLabel}` : ''}`
                         : item.status === 'unrestorable'
-                          ? tr('不可恢复', 'Unrestorable', 'Nicht wiederherstellbar')
+                          ? `${tr('不可恢复', 'Unrestorable', 'Nicht wiederherstellbar')}${reasonLabel ? ` · ${reasonLabel}` : ''}`
                           : tr('状态未知', 'Unknown status', 'Unbekannter Status')
                       return (
                         <div
@@ -326,14 +356,14 @@ export function ConfirmUndoModal({
                             <FileTypeIcon filename={filename} />
                             <span
                               className="truncate text-zinc-300 font-normal tracking-tight"
-                               title={`${path}${item.reason ? ` (${item.reason})` : ''}`}
+                              title={`${path}${reasonLabel ? ` (${reasonLabel})` : ''}`}
                             >
                               {filename}
                             </span>
                           </div>
 
                           <div className="shrink-0 flex items-center text-xs font-mono font-medium">
-                            <span className={item.status === 'conflict' || item.status === 'unrestorable' ? 'text-amber-300' : 'text-zinc-400'}>{statusLabel}</span>
+                            <span className={item.status === 'conflict' || item.status === 'unrestorable' ? 'text-amber-300' : item.action === 'delete' ? 'text-rose-300/90' : 'text-zinc-400'}>{statusLabel}</span>
                             <span className="ml-2 text-zinc-500">
                               {countsAvailable ? `+${item.additions} -${item.deletions}` : tr('行数不可用', 'Counts unavailable', 'Anzahl nicht verfügbar')}
                             </span>
@@ -351,7 +381,7 @@ export function ConfirmUndoModal({
               </div>
             )}
           </div>
-          {currentMode.affectsFiles && plan && (
+          {currentMode.affectsFiles && plan && hasConflicts && (
             <div className="flex flex-wrap items-center gap-2 text-[11px]">
               <span className="text-zinc-400">{tr('冲突处理', 'Conflict handling', 'Konfliktbehandlung')}</span>
               {(['abort', 'skip', 'force'] as const).map((policy) => (

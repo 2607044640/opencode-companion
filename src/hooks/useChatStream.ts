@@ -31,7 +31,7 @@ import {
 } from './empty-idle-fuse'
 import { sanitizeMessageRepetition } from '../utils/repetition-fuse'
 import { maybeCommitGitCheckpoint } from '../utils/maybe-git-checkpoint'
-import { sealRevertTurn, type RevertMode as EngineRevertMode } from '../services/revert-api'
+import { RevertApiError, sealRevertTurn, type RevertMode as EngineRevertMode } from '../services/revert-api'
 import {
   buildPromptParts,
   buildOptimisticMessage,
@@ -462,6 +462,7 @@ export function useChatStream(
           since: userTurn.info.time.created, until: Date.now() }).then(() => {
           window.dispatchEvent(new CustomEvent('opencode-revert-turn-sealed', { detail: { sessionId: activeId } }))
         }).catch(error => {
+          if (error instanceof RevertApiError && error.code === 'NO_RECORD_FOR_TURN') return
           console.warn('[Revert:Seal]', error instanceof Error ? error.message : 'STORE_FAILURE')
         })
       }
