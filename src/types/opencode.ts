@@ -342,10 +342,18 @@ export interface PromptAttachment {
   content?: string
 }
 
+export interface PermissionRule {
+  permission: string
+  pattern: string
+  action: 'allow' | 'deny' | 'ask'
+}
+
 export interface SendPromptOptions {
   agent?: string
   model?: { providerID: string; modelID: string }
   attachments?: PromptAttachment[]
+  tools?: Record<string, boolean>
+  noReply?: boolean
 }
 
 // Daemon configuration

@@ -1,6 +1,16 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { rankPopoverItems, scorePopoverItem, type PopoverRankItem } from './popover-rank'
+import {
+  SIDE_QUESTION_PERMISSION_RULES,
+  SIDE_QUESTION_DISABLED_TOOLS,
+  extractSideQuestionAnchor,
+  resolveForkCutoffMessageId,
+  buildSideQuestionPrompt,
+  buildPromotedSideQuestionSeed,
+  buildPromotedSessionTitle,
+} from '../../utils/side-question-helpers'
+import type { Message } from '../../types/opencode'
 
 describe('Side Question (/btw) logic and popover ranking tests', () => {
   it('ranks /btw higher than BugInvestigation when typing "b"', () => {
@@ -365,6 +375,107 @@ describe('Side Question (/btw) logic and popover ranking tests', () => {
       formatCopy('all', thoughtOnlyItem),
       'Side Question: 正在处理的问题\n\n思考中...'
     )
+  })
+
+  it('enforces non-edit permission rules and disabled mutating tools for unpromoted Side Questions', () => {
+    const deniedPermissions = new Map(
+      SIDE_QUESTION_PERMISSION_RULES.map((r) => [r.permission, r.action])
+    )
+    assert.equal(deniedPermissions.get('edit'), 'deny')
+    assert.equal(deniedPermissions.get('write'), 'deny')
+    assert.equal(deniedPermissions.get('apply_patch'), 'deny')
+    assert.equal(deniedPermissions.get('bash'), 'deny')
+    assert.equal(deniedPermissions.get('task'), 'deny')
+    assert.equal(deniedPermissions.get('todowrite'), 'deny')
+    assert.equal(deniedPermissions.get('question'), 'deny')
+
+    assert.equal(SIDE_QUESTION_DISABLED_TOOLS.edit, false)
+    assert.equal(SIDE_QUESTION_DISABLED_TOOLS.write, false)
+    assert.equal(SIDE_QUESTION_DISABLED_TOOLS.apply_patch, false)
+    assert.equal(SIDE_QUESTION_DISABLED_TOOLS.bash, false)
+    assert.equal(SIDE_QUESTION_DISABLED_TOOLS.task, false)
+    assert.equal(SIDE_QUESTION_DISABLED_TOOLS.todowrite, false)
+    assert.equal(SIDE_QUESTION_DISABLED_TOOLS.read, undefined)
+  })
+
+  it('extracts clean Started-from anchor message ID, preview, and branch tail from parent messages', () => {
+    const makeMsg = (id: string, role: 'user' | 'assistant', text: string): Message => ({
+      info: { id, sessionID: 'ses_parent', role, time: { created: 1000 } },
+      parts: [{ id: `prt_${id}`, sessionID: 'ses_parent', messageID: id, type: 'text', text }],
+    })
+
+    const empty = extractSideQuestionAnchor([])
+    assert.deepEqual(empty, {
+      anchorMessageId: undefined,
+      anchorMessagePreview: undefined,
+      branchTailMessageId: undefined,
+    })
+
+    const msgs = [
+      makeMsg('msg_1', 'user', 'First prompt'),
+      makeMsg('msg_2', 'assistant', 'First reply'),
+      makeMsg(
+        'msg_3',
+        'user',
+        '[CALLER=HOST task=123] <user_intent>\n记录这个元插件到相应地方了吗？AISpace这。\n并且看看好不好\n</user_intent>'
+      ),
+      makeMsg('msg_4', 'assistant', 'Second reply'),
+    ]
+
+    const anchor = extractSideQuestionAnchor(msgs)
+    assert.equal(anchor.anchorMessageId, 'msg_3')
+    assert.equal(anchor.branchTailMessageId, 'msg_4')
+    assert.equal(anchor.anchorMessagePreview, '记录这个元插件到相应地方了吗？AISpace这。 并且看看好不好')
+  })
+
+  it('computes exact daemon fork cutoff messageID (strictly-before semantics) for mid-history vs tail branches', () => {
+    const makeMsg = (id: string, role: 'user' | 'assistant'): Message => ({
+      info: { id, sessionID: 'ses_parent', role, time: { created: 1000 } },
+      parts: [],
+    })
+
+    const msgs = [
+      makeMsg('msg_1', 'user'),
+      makeMsg('msg_2', 'assistant'),
+      makeMsg('msg_3', 'user'),
+      makeMsg('msg_4', 'assistant'),
+      makeMsg('msg_5', 'user'),
+      makeMsg('msg_6', 'assistant'),
+    ]
+
+    // When branched at the tail (msg_6 is still last), omit messageID to fork full history
+    assert.equal(resolveForkCutoffMessageId(msgs, 'msg_6', 'msg_5'), undefined)
+
+    // When parent grew later (branched at msg_4, now msg_5..6 exist), cutoff is msg_5 so msg_1..msg_4 are included
+    assert.equal(resolveForkCutoffMessageId(msgs, 'msg_4', 'msg_3'), 'msg_5')
+
+    // Fallback using anchorMessageId when branchTailMessageId is missing: spans msg_3 + msg_4 -> cutoff msg_5
+    assert.equal(resolveForkCutoffMessageId(msgs, undefined, 'msg_3'), 'msg_5')
+  })
+
+  it('builds read-only side question prompt and clean promoted session title & seed without [Side Question] prefix', () => {
+    const msgs: Message[] = [
+      {
+        info: { id: 'msg_1', sessionID: 'ses_1', role: 'user', time: { created: 1 } },
+        parts: [{ id: 'p1', sessionID: 'ses_1', messageID: 'msg_1', type: 'text', text: 'Inspect store.ts' }],
+      },
+    ]
+
+    const prompt = buildSideQuestionPrompt('Explain the state shape', msgs)
+    assert.ok(prompt.includes('Read-only Q&A mode'))
+    assert.ok(prompt.includes('Inspect store.ts'))
+    assert.ok(prompt.includes('Question: Explain the state shape'))
+
+    const title = buildPromotedSessionTitle('/btw   这是一个非常长的旁路测试问题标题用来验证截断与前缀清理逻辑是否准确  ')
+    assert.ok(!title.startsWith('[Side Question]'))
+    assert.ok(title.length <= 48)
+
+    const seed = buildPromotedSideQuestionSeed({
+      question: '这是一个测试',
+      answer: '已确认原因，下一步可以修改文件。',
+    })
+    assert.ok(seed.includes('这是一个测试'))
+    assert.ok(seed.includes('已确认原因，下一步可以修改文件。'))
   })
 })
 
