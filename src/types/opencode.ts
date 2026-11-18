@@ -58,6 +58,15 @@ export interface RevertSessionOptions {
   files?: boolean
 }
 
+export interface SessionSideQuestionMetadata {
+  sideQuestion?: boolean
+  parentSessionId?: string
+  parentTitle?: string
+  anchorMessageId?: string
+  anchorMessagePreview?: string
+  promotedAt?: number
+}
+
 export interface Session {
   id: string
   slug: string
@@ -73,6 +82,7 @@ export interface Session {
   time: SessionTime
   version?: string
   revert?: SessionRevert
+  metadata?: SessionSideQuestionMetadata & Record<string, unknown>
   /** Client-only. True while the row is a local stand-in and the daemon list has not caught up. */
   pending?: boolean
 }
@@ -354,6 +364,7 @@ export interface SendPromptOptions {
   attachments?: PromptAttachment[]
   tools?: Record<string, boolean>
   noReply?: boolean
+  system?: string
 }
 
 // Daemon configuration

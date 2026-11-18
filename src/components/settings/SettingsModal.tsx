@@ -528,6 +528,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                     </button>
                   </div>
 
+                  {/* Antigravity Right Side Panel Side Question Mode */}
+                  <div className="flex items-center justify-between p-3.5 rounded-xl border border-[#21242b] bg-[#151820]">
+                    <div className="pr-3">
+                      <div className="text-xs font-medium text-zinc-200">
+                        {tr(
+                          'Antigravity 右侧边栏 Side Question 模式',
+                          'Antigravity Right Side Panel Mode',
+                          'Antigravity Seitenpanel-Modus'
+                        )}
+                      </div>
+                      <div className="text-[11px] text-zinc-500">
+                        {tr(
+                          '启用后可通过 Ctrl+Alt+B 或 /btw 在右侧多标签边栏中直接分叉完整权限的 Side Question 对话，未 Promote 前不会出现在左侧工程列表；关闭则沿用输入框上方浮窗。',
+                          'When enabled, Ctrl+Alt+B or /btw forks Side Questions into the multi-tab right panel (hidden from the left list until Promoted); when off, keeps the composer card.',
+                          'Öffnet /btw Side Questions im rechten Multi-Tab-Panel statt über dem Eingabefeld'
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => updatePreferences({ antigravitySidePanelMode: !prefs.antigravitySidePanelMode })}
+                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                        prefs.antigravitySidePanelMode ? 'bg-blue-600' : 'bg-zinc-700'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                          prefs.antigravitySidePanelMode ? 'translate-x-6' : 'translate-x-1'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
                   {/* Conversation Width */}
                   <div className="flex items-center justify-between p-3.5 rounded-xl border border-[#21242b] bg-[#151820]">
                     <div>

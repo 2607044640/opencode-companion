@@ -42,6 +42,7 @@ import {
   sessionBelongsToProjectFilter,
   type SessionProjectBadge,
 } from '../../utils/session-workspace'
+import { isUnpromotedSideQuestionSession } from '../../utils/side-question-helpers'
 
 import { HighlightedText } from '../map/canvas/HighlightedText'
 
@@ -245,7 +246,8 @@ function FloatingSearchContent({
   }, [projects])
 
   const projectFilteredSessions = useMemo(() => {
-    return selectSearchCorpus(sessions, query, selectedProjectIdFilter, (session) => {
+    const nonSideSessions = sessions.filter((s) => !isUnpromotedSideQuestionSession(s))
+    return selectSearchCorpus(nonSideSessions, query, selectedProjectIdFilter, (session) => {
       const badge = sessionProjectMap.get(session.id) || FALLBACK_SEARCH_BADGE
       return sessionBelongsToProjectFilter(session, selectedProjectIdFilter, projects, badge)
     })

@@ -4,13 +4,16 @@ import { rankPopoverItems, scorePopoverItem, type PopoverRankItem } from './popo
 import {
   SIDE_QUESTION_PERMISSION_RULES,
   SIDE_QUESTION_DISABLED_TOOLS,
+  PROMOTED_SIDE_QUESTION_SEED_PREFIX,
   extractSideQuestionAnchor,
   resolveForkCutoffMessageId,
   buildSideQuestionPrompt,
   buildPromotedSideQuestionSeed,
   buildPromotedSessionTitle,
+  promoteSideQuestionFlow,
+  isPromotedSideQuestionSeed,
 } from '../../utils/side-question-helpers'
-import type { Message } from '../../types/opencode'
+import type { Message, Session } from '../../types/opencode'
 
 describe('Side Question (/btw) logic and popover ranking tests', () => {
   it('ranks /btw higher than BugInvestigation when typing "b"', () => {
@@ -474,8 +477,197 @@ describe('Side Question (/btw) logic and popover ranking tests', () => {
       question: '这是一个测试',
       answer: '已确认原因，下一步可以修改文件。',
     })
+    assert.ok(seed.startsWith(PROMOTED_SIDE_QUESTION_SEED_PREFIX))
     assert.ok(seed.includes('这是一个测试'))
     assert.ok(seed.includes('已确认原因，下一步可以修改文件。'))
+    assert.ok(!seed.includes('**'), 'Seed text must avoid raw markdown bold markers in plain-text user bubble')
+  })
+
+  it('handles anchor edge cases (attachment fallback, >96-char truncation, thought-only seed, /btw title)', () => {
+    const attachOnlyMsg: Message = {
+      info: { id: 'msg_img', sessionID: 'ses_1', role: 'user', time: { created: 1 } },
+      parts: [{ id: 'p_img', sessionID: 'ses_1', messageID: 'msg_img', type: 'file', mime: 'image/png', url: 'data:image/png;base64,abc' }],
+    }
+    const attachAnchor = extractSideQuestionAnchor([attachOnlyMsg])
+    assert.equal(attachAnchor.anchorMessageId, 'msg_img')
+    assert.equal(attachAnchor.anchorMessagePreview, '[Attachment]')
+
+    const longText = 'A'.repeat(120)
+    const longMsg: Message = {
+      info: { id: 'msg_long', sessionID: 'ses_1', role: 'user', time: { created: 1 } },
+      parts: [{ id: 'p_long', sessionID: 'ses_1', messageID: 'msg_long', type: 'text', text: longText }],
+    }
+    const longAnchor = extractSideQuestionAnchor([longMsg])
+    assert.equal(longAnchor.anchorMessagePreview?.length, 96)
+    assert.ok(longAnchor.anchorMessagePreview?.endsWith('…'))
+
+    const thoughtSeed = buildPromotedSideQuestionSeed({ question: 'Why?', thought: 'Because X', answer: '' })
+    assert.ok(thoughtSeed.includes('Because X'))
+    assert.equal(buildPromotedSessionTitle('/btw   check   port  '), 'check port')
+    assert.equal(buildPromotedSessionTitle('[Side Question]   '), 'Promoted Side Question')
+  })
+
+  it('recognizes promoted seed messages so maybeSendGoOn auto-retry ignores them', () => {
+    const seededMsg: Message = {
+      info: { id: 'msg_seed', sessionID: 'ses_promoted', role: 'user', time: { created: 1 } },
+      parts: [
+        {
+          id: 'prt_seed',
+          sessionID: 'ses_promoted',
+          messageID: 'msg_seed',
+          type: 'text',
+          text: buildPromotedSideQuestionSeed({ question: 'Q', answer: 'A' }),
+        },
+      ],
+    }
+    const normalMsg: Message = {
+      info: { id: 'msg_user', sessionID: 'ses_promoted', role: 'user', time: { created: 2 } },
+      parts: [{ id: 'prt_u', sessionID: 'ses_promoted', messageID: 'msg_user', type: 'text', text: 'Fix bug' }],
+    }
+    assert.equal(isPromotedSideQuestionSeed(seededMsg), true)
+    assert.equal(isPromotedSideQuestionSeed(normalMsg), false)
+    assert.equal(isPromotedSideQuestionSeed(null), false)
+  })
+
+  it('promoteSideQuestionFlow forks parent, switches agent+model, seeds noReply, and propagates getMessages errors', async () => {
+    const baseSession = (id: string): Session => ({
+      id,
+      slug: id,
+      projectID: 'proj_1',
+      directory: '/home/developer/projects/APISpace',
+      title: 'T',
+      agent: 'build',
+      model: { id: 'gpt-6.1-sol', providerID: 'obsidian' },
+      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      cost: 0,
+      time: { created: 1, updated: 1 },
+    })
+
+    // 1. Happy path: forks parent at cutoff, switches agent to build and model via switchSessionModel, seeds message
+    const calls: string[] = []
+    const promoted = await promoteSideQuestionFlow(
+      {
+        id: 'side_1',
+        sessionID: 'ses_shadow',
+        parentSessionId: 'ses_parent',
+        anchorMessageId: 'msg_1',
+        branchTailMessageId: 'msg_2',
+        question: '/btw Check retry loop',
+        answer: 'Retry loop stops at 5.',
+        thought: '',
+      },
+      {
+        directory: '/home/developer/projects/APISpace',
+        model: { providerID: 'obsidian', modelID: 'gpt-6.1-sol' },
+      },
+      {
+        getMessages: async (sid) => {
+          calls.push(`getMessages:${sid}`)
+          if (sid === 'ses_parent') {
+            return [
+              { info: { id: 'msg_1', sessionID: sid, role: 'user', time: { created: 1 } }, parts: [] },
+              { info: { id: 'msg_2', sessionID: sid, role: 'assistant', time: { created: 2 } }, parts: [] },
+              { info: { id: 'msg_3', sessionID: sid, role: 'user', time: { created: 3 } }, parts: [] },
+            ]
+          }
+          return []
+        },
+        forkSession: async (sid, opts) => {
+          calls.push(`forkSession:${sid}:${opts?.messageID}`)
+          return baseSession('ses_forked')
+        },
+        createSession: async () => {
+          calls.push('createSession')
+          return baseSession('ses_created')
+        },
+        updateSession: async (sid, updates) => {
+          calls.push(`updateSession:${sid}:${updates.title}`)
+          return { ...baseSession(sid), title: updates.title || 'T' }
+        },
+        switchSessionAgent: async (sid, agent) => {
+          calls.push(`switchSessionAgent:${sid}:${agent}`)
+        },
+        switchSessionModel: async (sid, model) => {
+          calls.push(`switchSessionModel:${sid}:${model.providerID}/${model.id}`)
+        },
+        seedPromotedMessage: async (sid, text) => {
+          calls.push(`seedPromotedMessage:${sid}:${text.startsWith(PROMOTED_SIDE_QUESTION_SEED_PREFIX)}`)
+        },
+      }
+    )
+
+    assert.equal(promoted.id, 'ses_forked')
+    assert.deepEqual(calls, [
+      'getMessages:ses_parent',
+      'forkSession:ses_parent:msg_3',
+      'updateSession:ses_forked:Check retry loop',
+      'switchSessionAgent:ses_forked:build',
+      'switchSessionModel:ses_forked:obsidian/gpt-6.1-sol',
+      'seedPromotedMessage:ses_forked:true',
+      'getMessages:ses_forked',
+    ])
+
+    // 2. Empty parent ([]) falls back cleanly to createSession
+    const emptyCalls: string[] = []
+    const fallbackSession = await promoteSideQuestionFlow(
+      {
+        id: 'side_2',
+        sessionID: 'ses_shadow2',
+        parentSessionId: 'ses_empty_parent',
+        question: 'Fresh question',
+        answer: 'Fresh answer',
+      },
+      { directory: '/home/developer/projects/APISpace' },
+      {
+        getMessages: async () => [],
+        forkSession: async () => {
+          emptyCalls.push('forkSession')
+          return baseSession('ses_never')
+        },
+        createSession: async () => {
+          emptyCalls.push('createSession')
+          return baseSession('ses_created_empty')
+        },
+        updateSession: async (sid, updates) => ({ ...baseSession(sid), title: updates.title || 'T' }),
+        switchSessionAgent: async () => {},
+        switchSessionModel: async () => {},
+        seedPromotedMessage: async () => {},
+      }
+    )
+    assert.equal(fallbackSession.id, 'ses_created_empty')
+    assert.deepEqual(emptyCalls, ['createSession'])
+
+    // 3. Transient getMessages error MUST propagate instead of silently falling back to an empty session
+    let createdOnError = false
+    await assert.rejects(
+      () =>
+        promoteSideQuestionFlow(
+          {
+            id: 'side_3',
+            sessionID: 'ses_shadow3',
+            parentSessionId: 'ses_parent_err',
+            question: 'Should fail safely',
+            answer: 'Ans',
+          },
+          { directory: '/home/developer/projects/APISpace' },
+          {
+            getMessages: async () => {
+              throw new Error('HTTP 502: Upstream timeout')
+            },
+            forkSession: async () => baseSession('ses_never'),
+            createSession: async () => {
+              createdOnError = true
+              return baseSession('ses_never')
+            },
+            updateSession: async (sid) => baseSession(sid),
+            switchSessionAgent: async () => {},
+            switchSessionModel: async () => {},
+            seedPromotedMessage: async () => {},
+          }
+        ),
+      /Upstream timeout/
+    )
+    assert.equal(createdOnError, false, 'Must NOT create an empty session when getMessages fails')
   })
 })
 

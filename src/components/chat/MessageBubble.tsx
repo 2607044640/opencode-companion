@@ -17,6 +17,8 @@ import {
   AlertCircle,
   Loader2,
   MessageSquare,
+  CornerUpLeft,
+  FilePlus2,
 } from 'lucide-react'
 import type { Message, TextPart, ReasoningPart, ToolPart, FilePart, MessagePart } from '../../types/opencode'
 import { extractRelayErrorMessage, isAbortError } from '../../services/api'
@@ -65,6 +67,9 @@ interface MessageBubbleProps {
   runKnown?: boolean
   /** True only when automatic recovery is exhausted (>5 attempts or fatal error). Suppresses inline error UI otherwise. */
   showTerminalError?: boolean
+  paneScope?: 'main' | 'side'
+  onSendToMainDraft?: (text: string) => void
+  onInjectToMainContext?: (text: string) => void
 }
 
 import {
@@ -621,6 +626,7 @@ interface UserMessageBubbleProps {
   isReverted?: boolean
   isBusy?: boolean
   isReverting?: boolean
+  paneScope?: 'main' | 'side'
 }
 
 function renderUserPromptWithQuotePills(
@@ -680,6 +686,7 @@ function UserMessageBubble({
   isReverted,
   isBusy,
   isReverting,
+  paneScope = 'main',
 }: UserMessageBubbleProps) {
   const { t, tr } = useI18n()
   const [copied, setCopied] = useState(false)
@@ -810,7 +817,7 @@ function UserMessageBubble({
       data-message-id={message.info.id}
       data-collapsible={isCollapsible ? 'true' : 'false'}
       data-expanded={isExpanded ? 'true' : 'false'}
-      id={`msg_${message.info.id}`}
+      id={`${paneScope === 'side' ? 'side_msg_' : 'msg_'}${message.info.id}`}
       className="w-full my-3 flex flex-col items-end"
     >
       {/* User Message: Frameless style matching AI response, auto-sized, capped at ~2/3 width */}
@@ -1066,10 +1073,14 @@ export function MessageBubble({
   isReverting,
   runKnown = true,
   showTerminalError = false,
+  paneScope = 'main',
+  onSendToMainDraft,
+  onInjectToMainContext,
 }: MessageBubbleProps) {
   const { prefs } = usePreferences()
   const { t, tr } = useI18n()
   const [copied, setCopied] = useState(false)
+  const [injectedFeedback, setInjectedFeedback] = useState(false)
   const autoCollapseResponse = prefs.autoCollapseResponse ?? true
   const [isReportExpanded, setIsReportExpanded] = useState(() => {
     return getDialogueExpandedState(message.info.id, allMessageIds, !autoCollapseResponse)
@@ -1275,9 +1286,12 @@ export function MessageBubble({
         isReverted={isReverted}
         isBusy={isBusy}
         isReverting={isReverting}
+        paneScope={paneScope}
       />
     )
   }
+
+  const idPrefix = paneScope === 'side' ? 'side_msg_' : 'msg_'
 
   return (
     <div
@@ -1285,14 +1299,14 @@ export function MessageBubble({
       data-message-id={message.info.id}
       data-collapsible={isAnswerCollapsible ? 'true' : 'false'}
       data-expanded={isReportExpanded ? 'true' : 'false'}
-      id={`msg_${message.info.id}`}
+      id={`${idPrefix}${message.info.id}`}
       className={`group/assistant w-full my-4 ${isZenMode ? 'my-6' : ''}`}
     >
       {allMessageIds &&
         allMessageIds
           .filter((id) => id !== message.info.id)
           .map((id) => (
-            <span key={id} id={`msg_${id}`} data-message-id={id} className="sr-only" />
+            <span key={id} id={`${idPrefix}${id}`} data-message-id={id} className="sr-only" />
           ))}
       <div
         className={`w-full transition-all ${
@@ -1653,6 +1667,38 @@ export function MessageBubble({
               >
                 {formattedAssistantTime}
               </span>
+            )}
+
+            {paneScope === 'side' && fullText && onSendToMainDraft && (
+              <button
+                type="button"
+                onClick={() => onSendToMainDraft(fullText)}
+                className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#181c26] hover:bg-sky-950/60 border border-[#2a3142] hover:border-sky-500/40 text-zinc-300 hover:text-sky-200 text-[10px] transition-colors cursor-pointer"
+                title={tr('引用此回复到主对话输入框', 'Quote reply to main input draft')}
+              >
+                <CornerUpLeft className="w-3 h-3 text-sky-400" />
+                <span>{tr('引用到主输入框', 'Send to Main Draft')}</span>
+              </button>
+            )}
+
+            {paneScope === 'side' && fullText && onInjectToMainContext && (
+              <button
+                type="button"
+                onClick={() => {
+                  onInjectToMainContext(fullText)
+                  setInjectedFeedback(true)
+                  setTimeout(() => setInjectedFeedback(false), 1500)
+                }}
+                className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#181c26] hover:bg-emerald-950/50 border border-[#2a3142] hover:border-emerald-500/40 text-zinc-300 hover:text-emerald-200 text-[10px] transition-colors cursor-pointer"
+                title={tr('静默写入主对话上下文（不自动触发主对话AI回复）', 'Inject quietly into main conversation context (no auto reply)')}
+              >
+                {injectedFeedback ? (
+                  <Check className="w-3 h-3 text-emerald-400" />
+                ) : (
+                  <FilePlus2 className="w-3 h-3 text-emerald-400" />
+                )}
+                <span>{injectedFeedback ? tr('已写入主上下文', 'Injected') : tr('写入主上下文', 'Inject to Main')}</span>
+              </button>
             )}
 
             {fullText && (

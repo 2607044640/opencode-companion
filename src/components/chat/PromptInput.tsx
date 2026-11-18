@@ -120,6 +120,8 @@ interface PromptInputProps {
   onSelectModel?: (model: { providerID: string; modelID: string; name?: string }) => void
   onSelectAgent?: (agentName: string) => void
   messages?: Message[]
+  paneScope?: 'main' | 'side'
+  compactSidePanel?: boolean
 }
 
 export function PromptInput({
@@ -148,6 +150,8 @@ export function PromptInput({
   onToggleSideQuestion,
   onSelectModel,
   onSelectAgent,
+  paneScope = 'main',
+  compactSidePanel = false,
 }: PromptInputProps) {
   const { prefs } = usePreferences()
   const { t, lang } = useI18n()
@@ -286,14 +290,15 @@ export function PromptInput({
 
   useEffect(() => {
     const handleQuoteEvent = (e: Event) => {
-      const custom = e as CustomEvent<{ text?: string }>
+      const custom = e as CustomEvent<{ text?: string; targetPane?: string }>
+      if ((custom.detail?.targetPane || 'main') !== paneScope) return
       if (custom.detail?.text) {
         handleQuoteText(custom.detail.text)
       }
     }
     window.addEventListener('companion:quote-selection', handleQuoteEvent)
     return () => window.removeEventListener('companion:quote-selection', handleQuoteEvent)
-  }, [handleQuoteText])
+  }, [handleQuoteText, paneScope])
 
   const activeProjectName = useMemo(() => {
     if (activeSession) {
@@ -1139,15 +1144,20 @@ export function PromptInput({
 
   return (
     <div
+      data-pane-role={paneScope}
       className={
         isZenMode
           ? 'w-full select-none opacity-25 hover:opacity-100 focus-within:opacity-100 transition-all duration-300 shadow-2xl'
-          : `mx-auto w-full px-4 sm:px-6 lg:px-8 pb-4 select-none ${
+          : `mx-auto w-full ${
+              compactSidePanel ? 'px-3 pb-3' : 'px-4 sm:px-6 lg:px-8 pb-4'
+            } select-none ${
               isDimmedPrompt
                 ? 'opacity-25 hover:opacity-100 focus-within:opacity-100 transition-all duration-300 shadow-2xl '
                 : ''
             }${
-              prefs.conversationWidth === 'narrow'
+              compactSidePanel
+                ? 'max-w-full'
+                : prefs.conversationWidth === 'narrow'
                 ? 'max-w-2xl'
                 : prefs.conversationWidth === 'wide'
                 ? 'max-w-6xl'

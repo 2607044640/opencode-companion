@@ -53,6 +53,7 @@ import {
 } from './chat-stream-reducers'
 import { useChatRevert } from './useChatRevert'
 import { clearUserStop, isTurnUserStopped, markSystemAbort, markUserStop } from './stop-registry'
+import { isPromotedSideQuestionSeed } from '../utils/side-question-helpers'
 
 export type { PromptAttachment }
 
@@ -192,6 +193,7 @@ export function useChatStream(
       const currentMsgs = messagesRef.current
       const turn = inspectCurrentTurnRecovery(currentMsgs, GO_ON_TEXT)
       if (!turn.rootUserMessage && currentMsgs.length === 0) return false
+      if (isPromotedSideQuestionSeed(turn.rootUserMessage)) return false
 
       const usedAttempts = Math.max(
         autoRecoveryCountRef.current,
@@ -1064,6 +1066,7 @@ export function useChatStream(
         model?: { providerID: string; modelID: string }
         attachments?: PromptAttachment[]
         isAutoRetry?: boolean
+        system?: string
       },
       targetSessionId?: string
     ) => {
@@ -1126,6 +1129,7 @@ export function useChatStream(
           agent: options?.agent,
           model: options?.model,
           attachments: options?.attachments,
+          ...(options?.system ? { system: options.system } : {}),
         })
         return true
       } catch (err) {

@@ -2,11 +2,21 @@ import { useState, useRef, useCallback, useEffect } from 'react'
 import { api } from '../services/api'
 import { sseManager } from '../services/sse'
 import type { Message, Session, ProviderInfo } from '../types/opencode'
+import {
+  SIDE_QUESTION_PERMISSION_RULES,
+  SIDE_QUESTION_DISABLED_TOOLS,
+  extractSideQuestionAnchor,
+  buildSideQuestionPrompt,
+  promoteSideQuestionFlow,
+} from '../utils/side-question-helpers'
 
 export interface SideQuestionItem {
   id: string
   sessionID: string
   parentSessionId: string
+  anchorMessageId?: string
+  anchorMessagePreview?: string
+  branchTailMessageId?: string
   question: string
   status: 'generating' | 'done' | 'error'
   thought: string
@@ -100,6 +110,8 @@ export function useSideQuestion(activeSessionId?: string | null) {
 
   // Providers list for model dropdown
   const [providers, setProviders] = useState<ProviderInfo[]>([])
+  const [promotingId, setPromotingId] = useState<string | null>(null)
+  const promotingIdRef = useRef<string | null>(null)
 
   useEffect(() => {
     let mounted = true
@@ -368,10 +380,16 @@ export function useSideQuestion(activeSessionId?: string | null) {
         ? { providerID: 'obsidian', modelID: 'gpt-6.1-sol', name: 'gpt-6.1-sol' }
         : rawModel
 
+      const { anchorMessageId, anchorMessagePreview, branchTailMessageId } =
+        extractSideQuestionAnchor(contextMessages)
+
       const newItem: SideQuestionItem = {
         id: newItemId,
         sessionID: '',
         parentSessionId: parentKey,
+        anchorMessageId,
+        anchorMessagePreview,
+        branchTailMessageId,
         question,
         status: 'generating',
         thought: '',
@@ -401,11 +419,12 @@ export function useSideQuestion(activeSessionId?: string | null) {
       }))
 
       try {
-        // Create an ephemeral shadow session with [Side Question] title prefix
+        // Create an ephemeral shadow session with [Side Question] title prefix and strict non-edit permissions
         const shadowSession: Session = await api.createSession({
           title: `[Side Question] ${question.slice(0, 30)}`,
           directory: directory || '/home/developer/projects/APISpace',
           model: activeModel ? { id: activeModel.modelID, providerID: activeModel.providerID } : undefined,
+          permission: SIDE_QUESTION_PERMISSION_RULES,
         })
 
         const sid = shadowSession.id
@@ -419,34 +438,12 @@ export function useSideQuestion(activeSessionId?: string | null) {
           }
         })
 
-        // Format read-only context from the active session
-        let contextBlock = ''
-        if (contextMessages && contextMessages.length > 0) {
-          const recent = contextMessages.slice(-4)
-          const textParts = recent
-            .map((m) => {
-              const role = m.info.role === 'user' ? 'User' : 'Assistant'
-              const txt = m.parts
-                .filter((p) => p.type === 'text')
-                .map((p) => (p as any).text || '')
-                .join('\n')
-                .trim()
-              return txt ? `${role}: ${txt.slice(0, 500)}` : ''
-            })
-            .filter(Boolean)
+        const promptText = buildSideQuestionPrompt(question, contextMessages)
 
-          if (textParts.length > 0) {
-            contextBlock = `\n\n[Active Conversation Context (Read-only reference)]:\n${textParts.join(
-              '\n\n'
-            )}\n[End of Context]\n`
-          }
-        }
-
-        const promptText = `[Side Question - Answer concisely and directly to help the user without interrupting their main task]${contextBlock}\nQuestion: ${question}`
-
-        // Send prompt into the shadow session
+        // Send prompt into the shadow session with mutating tools explicitly disabled
         await api.sendPrompt(sid, promptText, {
           model: activeModel ? { providerID: activeModel.providerID, modelID: activeModel.modelID } : undefined,
+          tools: SIDE_QUESTION_DISABLED_TOOLS,
         })
       } catch (err: any) {
         console.error('[SideQuestion] Failed to initialize shadow session:', err)
@@ -640,6 +637,81 @@ export function useSideQuestion(activeSessionId?: string | null) {
     }
   }, [])
 
+  const promoteSideQuestion = useCallback(
+    async (itemId?: string, directory?: string): Promise<Session | null> => {
+      const currentList = questionsBySessionRef.current[currentSessionKey] || []
+      const target = itemId
+        ? currentList.find((it) => it.id === itemId)
+        : currentList[currentIndexBySession[currentSessionKey] ?? 0]
+
+      if (!target || target.status === 'generating' || promotingIdRef.current) {
+        return null
+      }
+
+      promotingIdRef.current = target.id
+      setPromotingId(target.id)
+
+      try {
+        const resultSession = await promoteSideQuestionFlow(
+          target,
+          {
+            directory,
+            model: sideQuestionModelRef.current,
+          },
+          {
+            getMessages: (sid, opts) => api.getMessages(sid, opts),
+            forkSession: (sid, opts) => api.forkSession(sid, opts),
+            createSession: (params) => api.createSession(params),
+            updateSession: (sid, updates) => api.updateSession(sid, updates),
+            switchSessionAgent: (sid, agentName) => api.switchSessionAgent(sid, agentName),
+            switchSessionModel: (sid, model) => api.switchSessionModel(sid, model),
+            seedPromotedMessage: (sid, input, opts) => api.seedPromotedMessage(sid, input, opts),
+          }
+        )
+
+        if (target.sessionID) {
+          void cleanupShadowSession(target.sessionID)
+          shadowSessionMapRef.current.delete(target.sessionID)
+        }
+
+        const parentKey =
+          target.parentSessionId && questionsBySessionRef.current[target.parentSessionId]
+            ? target.parentSessionId
+            : currentSessionKey
+        const remainingList = (questionsBySessionRef.current[parentKey] || []).filter(
+          (it) => it.id !== target.id
+        )
+
+        setQuestionsBySession((prev) => ({
+          ...prev,
+          [parentKey]: remainingList,
+        }))
+
+        if (remainingList.length === 0) {
+          setCardOpenBySession((prev) => ({
+            ...prev,
+            [parentKey]: false,
+          }))
+          setCurrentIndexBySession((prev) => ({
+            ...prev,
+            [parentKey]: 0,
+          }))
+        } else {
+          setCurrentIndexBySession((prev) => ({
+            ...prev,
+            [parentKey]: Math.min(prev[parentKey] ?? 0, remainingList.length - 1),
+          }))
+        }
+
+        return resultSession
+      } finally {
+        promotingIdRef.current = null
+        setPromotingId(null)
+      }
+    },
+    [currentSessionKey, currentIndexBySession, cleanupShadowSession]
+  )
+
   return {
     sideQuestions,
     currentSideQuestion,
@@ -647,6 +719,8 @@ export function useSideQuestion(activeSessionId?: string | null) {
     totalCount: sideQuestions.length,
     isCardOpen,
     askSideQuestion,
+    promoteSideQuestion,
+    promotingId,
     closeCard,
     openCard,
     toggleCard,

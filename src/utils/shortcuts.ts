@@ -38,6 +38,7 @@ export interface ShortcutsMap {
   toggleSubagentTopology: ShortcutItem
   zenMode: ShortcutItem
   toggleSidebar: ShortcutItem
+  toggleRightSidePanel: ShortcutItem
   newSession: ShortcutItem
   nextTab: ShortcutItem
   prevTab: ShortcutItem
@@ -150,6 +151,14 @@ export const DEFAULT_SHORTCUTS: ShortcutsMap = {
     description: '切换侧边栏 (Toggle Sidebar)',
     label: 'Ctrl + B',
     category: 'general',
+  },
+  toggleRightSidePanel: {
+    key: 'b',
+    ctrlKey: true,
+    altKey: true,
+    description: '切换右侧 Side Question 边栏 (Toggle Right Side Panel)',
+    label: 'Ctrl + Alt + B',
+    category: 'workspace',
   },
   newSession: {
     key: 'n',

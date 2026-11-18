@@ -43,6 +43,7 @@ import { useDaemonHeartbeat } from '../../utils/daemon-heartbeat'
 import { api, matchCanonicalWorkspace } from '../../services/api'
 import { exportSessionToMarkdown, extractSessionPrompts } from '../../utils/export-markdown'
 import { useI18n } from '../../utils/i18n'
+import { isUnpromotedSideQuestionSession } from '../../utils/side-question-helpers'
 import { usePreferences } from '../../utils/preferences'
 import { SessionPreviewPopover } from '../search/SessionPreviewPopover'
 import {
@@ -298,9 +299,11 @@ export function Sidebar({
       .filter((s): s is Session => Boolean(s))
   }, [archivedIds, sessionMap])
 
-  // Filter sessions by search query if any (strictly excluding archived)
+  // Filter sessions by search query if any (strictly excluding archived and unpromoted side questions)
   const filteredSessions = useMemo(() => {
-    const activeNonArchived = sessions.filter((s) => !archivedIds.includes(s.id))
+    const activeNonArchived = sessions.filter(
+      (s) => !archivedIds.includes(s.id) && !isUnpromotedSideQuestionSession(s)
+    )
     if (!searchQuery.trim()) return activeNonArchived
     const q = searchQuery.toLowerCase()
     return activeNonArchived.filter(

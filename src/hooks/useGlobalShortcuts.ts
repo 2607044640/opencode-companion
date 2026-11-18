@@ -29,6 +29,8 @@ export interface UseGlobalShortcutsParams {
   handleNewSession: (directory?: string) => void
   toggleSidebar: (force?: boolean) => void
   toggleHeader: (force?: boolean) => void
+  toggleRightSidePanel?: (force?: boolean) => void
+  activePane?: 'main' | 'side'
   closeTab: (sessionId?: string) => void
   reopenClosedTab: () => void
   selectSession: (sessionId: string) => void
@@ -59,6 +61,8 @@ export function useGlobalShortcuts({
   handleNewSession,
   toggleSidebar,
   toggleHeader,
+  toggleRightSidePanel,
+  activePane = 'main',
   closeTab,
   reopenClosedTab,
   selectSession,
@@ -144,20 +148,32 @@ export function useGlobalShortcuts({
       // The board owns its keyboard, including Escape, editing and focus trapping.
       if (isSessionBoardOpen) return
 
-      // Quote shortcut (Ctrl+L): quotes selected text into input composer, or focuses composer if nothing selected
+      // Quote shortcut (Ctrl+L): quotes selected text into matching pane's composer, or focuses active pane's composer
       if (matchesShortcut(e, shortcuts.quoteSelection)) {
         e.preventDefault()
         e.stopPropagation()
         const sel = window.getSelection()
         const selText = sel?.toString().trim()
         if (selText && isValidTextSelection(selText, document.activeElement)) {
+          let targetPane: 'main' | 'side' = activePane
+          try {
+            const node = sel && sel.rangeCount > 0 ? sel.getRangeAt(0).commonAncestorContainer : null
+            const el = node instanceof Element ? node : node?.parentElement
+            if (el?.closest('[data-right-side-panel="true"]')) {
+              targetPane = 'side'
+            } else if (el?.closest('[data-pane-role="main"], main')) {
+              targetPane = 'main'
+            }
+          } catch {}
           window.dispatchEvent(
             new CustomEvent('companion:quote-selection', {
-              detail: { text: selText },
+              detail: { text: selText, targetPane },
             })
           )
         } else {
-          const textarea = document.querySelector('textarea') as HTMLTextAreaElement | null
+          const textarea =
+            (document.querySelector(`[data-pane-role="${activePane}"] textarea`) as HTMLTextAreaElement | null) ||
+            (document.querySelector('textarea') as HTMLTextAreaElement | null)
           if (textarea) {
             textarea.focus()
           }
@@ -198,6 +214,19 @@ export function useGlobalShortcuts({
           toggleZenMode(false)
           return
         }
+      }
+
+      const isCtrlAltB =
+        (e.ctrlKey || e.metaKey) &&
+        e.altKey &&
+        !e.shiftKey &&
+        ((e.key && e.key.toLowerCase() === 'b') || e.code === 'KeyB' || e.keyCode === 66)
+
+      if (!isZenMode && toggleRightSidePanel && (isCtrlAltB || matchesShortcut(e, shortcuts.toggleRightSidePanel))) {
+        e.preventDefault()
+        e.stopPropagation()
+        toggleRightSidePanel()
+        return
       }
 
       const isCtrlShiftB =
@@ -548,6 +577,8 @@ export function useGlobalShortcuts({
     toggleZenMode,
     toggleSidebar,
     toggleHeader,
+    toggleRightSidePanel,
+    activePane,
     closeTab,
     reopenClosedTab,
     selectSession,

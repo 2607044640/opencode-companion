@@ -29,6 +29,7 @@ Tab chrome shows a 2-letter acronym (`ON`, `OD`, `AS`, `AI`, `NS`) from `getProj
 - `index.html` is the only `/api/active-session` poller (200ms, plus `focus` / `visibilitychange` / `pageshow`). It writes `window.__ocNavIntent` and dispatches `switch-session`. It does not touch history. `selectSession` is the only tab and `?session=` writer (`replaceState`). The hook replays `__ocNavIntent` once on mount. (Why chosen over a second 1200ms poll plus `pushState`: two writers raced on the same URL.)
 - `canonicalizeDirectory` accepts only the four project roots (jail or Windows) and rewrites them to `/home/developer/projects/<Name>` before `POST /session?directory=`. Any other path throws. Sidebar filters to `CANONICAL_PROJECTS` (`APISpace`, `ObsidianDev`, `ObsidianNote`, `AISpace`). (Why chosen over raw host paths: daemon worktrees are Linux paths inside the jail; aliases otherwise duplicate the same repo.)
 - Project identity for chrome is `resolveSessionProject` (id / associatedIds / worktree / canonical fallback). Tabs render `getProjectAbbreviation(name)` (PascalCase / acronym / kebab / snake / leaf folder → two letters: `ObsidianNote`→`ON`, `ObsidianDev`→`OD`, `APISpace`→`AS`, `AISpace`→`AI`). Search rows render `formatProjectPill(name)` → `[APISpace]` with the project's `colorClass` border (blue for APISpace). Do not hard-code `AS`/`AP` in Header. (Why chosen over hand-written icon maps: new worktrees get a badge without a code change.)
+- Unpromoted Side Question isolation: `isUnpromotedSideQuestionSession` hides forked/shadow Side Questions (`metadata.sideQuestion === true`, `[Side Question]` prefix, or `knownSideQuestionSessionIds`) across `useSessions` (`refresh`, in-flight fork SSE guard, `session.updated`), `Sidebar`, `FloatingSearchModal`, and `FloatingSessionBoardModal` until `Promote to Conversation` flips `metadata.sideQuestion = false`.
 
 ## Numbered Data Flow
 
@@ -54,10 +55,13 @@ Tab chrome shows a 2-letter acronym (`ON`, `OD`, `AS`, `AI`, `NS`) from `getProj
 | `canonicalizeDirectory` | `(dir?: string) => string \| undefined` | Pure |
 | `api.getProjects` | `() => Promise<Project[]>` | `GET /project`; canonical five (+ optional `global`) |
 | `api.getSessions` | `(directory?: string) => Promise<Session[]>` | Grows `GET /session?limit=N` until a short page; sort `time.updated` desc |
-| `api.createSession` | `(params?: { title?, agent?, directory?, model? }) => Promise<Session>` | `POST /session?directory=`; may `POST /api/session/{id}/agent` |
-| `api.updateSession` | `(id, { title?, directory? }) => Promise<Session>` | `PATCH /session/{id}` |
+| `api.createSession` | `(params?: { title?, agent?, directory?, model?, permission? }) => Promise<Session>` | `POST /session?directory=`; may `POST /api/session/{id}/agent` |
+| `api.forkSession` | `(sessionID, opts?: { messageID?, directory? }) => Promise<Session>` | `POST /session/{id}/fork?directory=`; clones history `< messageID` |
+| `api.seedPromotedMessage` | `(sessionID, input, opts?) => Promise<void>` | `POST /session/{id}/message` with `noReply: true`; clears message cache |
+| `api.updateSession` | `(id, { title?, directory?, metadata? }) => Promise<Session>` | `PATCH /session/{id}` (persists Side Question parent/anchor & promote state) |
 | `api.deleteSession` | `(id) => Promise<void>` | `DELETE /session/{id}`; hook also `closeTab` |
 | `api.switchSessionAgent` | `(sessionID, agentName) => Promise<void>` | `POST /api/session/{id}/agent` |
+| `api.switchSessionModel` | `(sessionID, model) => Promise<void>` | `POST /api/session/{id}/model` |
 | `api.revertSession` | `(id, messageID, opts?: RevertSessionOptions) => Promise<Session>` | `POST /revert` or v2 `/revert/stage`; sets `session.revert` |
 | `api.unrevertSession` | `(id) => Promise<Session>` | `POST /unrevert` |
 | `api.getAllMessagesRaw` | `(sessionID) => Promise<string>` | `GET /session/{id}/message` unnormalized JSON string |

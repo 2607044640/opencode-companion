@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
-import { Copy, Check, Quote as QuoteIcon } from 'lucide-react'
+import { Copy, Check, Quote as QuoteIcon, HelpCircle } from 'lucide-react'
 import {
   calculatePopoverPosition,
   isValidTextSelection,
@@ -20,6 +20,10 @@ export interface SelectionCopyFeedbackProps {
   sessionId?: string
   /** Callback invoked when the user quotes the active text selection */
   onQuote?: (text: string) => void
+  /** Pane identifier ('main' or 'side') so quote events route only to the matching composer */
+  paneScope?: 'main' | 'side'
+  /** Callback invoked when the user clicks "Ask /btw" on highlighted text */
+  onAskSideQuestion?: (text: string, anchorMessageId?: string) => void
 }
 
 export function SelectionCopyFeedback({
@@ -27,6 +31,8 @@ export function SelectionCopyFeedback({
   durationMs = 1000,
   sessionId,
   onQuote,
+  paneScope = 'main',
+  onAskSideQuestion,
 }: SelectionCopyFeedbackProps) {
   const [isVisible, setIsVisible] = useState(false)
   const [feedbackState, setFeedbackState] = useState<'copied' | 'quoted' | null>(null)
@@ -124,7 +130,7 @@ export function SelectionCopyFeedback({
       try {
         window.dispatchEvent(
           new CustomEvent('companion:quote-selection', {
-            detail: { text: clean },
+            detail: { text: clean, targetPane: paneScope },
           })
         )
       } catch {
@@ -133,7 +139,7 @@ export function SelectionCopyFeedback({
 
       triggerFeedback('quoted')
     },
-    [onQuote, triggerFeedback]
+    [onQuote, triggerFeedback, paneScope]
   )
 
   // Cleanup timer on unmount
@@ -207,6 +213,24 @@ export function SelectionCopyFeedback({
     triggerQuote(selectedText)
   }
 
+  // Handle user clicking Ask /btw button on highlighted text
+  const handleAskBtwClick = (e: React.MouseEvent) => {
+    e.preventDefault()
+    e.stopPropagation()
+    if (!selectedText || !onAskSideQuestion) return
+    let anchorMessageId: string | undefined
+    try {
+      const node = currentRangeRef.current?.commonAncestorContainer
+      const el = node instanceof Element ? node : node?.parentElement
+      const msgEl = el?.closest('[data-message-id]')
+      anchorMessageId = msgEl?.getAttribute('data-message-id') || undefined
+    } catch {
+      // ignore DOM traversal errors
+    }
+    onAskSideQuestion(selectedText, anchorMessageId)
+    dismiss()
+  }
+
   // Handle user clicking the floating copy button
   const handleCopyClick = async (e: React.MouseEvent) => {
     e.preventDefault()
@@ -255,9 +279,16 @@ export function SelectionCopyFeedback({
         return
       }
 
-      // Check Ctrl+L shortcut for Quote
+      // Check Ctrl+L shortcut for Quote scoped strictly inside containerRef
       if (isQuoteShortcut(e)) {
-        const textToQuote = selectedTextRef.current || window.getSelection()?.toString().trim()
+        const sel = window.getSelection()
+        if (containerRef?.current) {
+          const range = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null
+          if (!range || !isNodeInsideContainer(range.commonAncestorContainer, containerRef.current)) {
+            return
+          }
+        }
+        const textToQuote = selectedTextRef.current || sel?.toString().trim()
         if (textToQuote && isValidTextSelection(textToQuote, document.activeElement)) {
           e.preventDefault()
           e.stopPropagation()
@@ -383,6 +414,26 @@ export function SelectionCopyFeedback({
               Ctrl+L
             </span>
           </button>
+
+          {onAskSideQuestion && (
+            <>
+              <div className="w-px h-3 bg-zinc-700/60 mx-0.5" />
+              <button
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault()
+                }}
+                onClick={handleAskBtwClick}
+                className="flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-sky-950/60 hover:text-sky-200 transition-colors cursor-pointer group"
+                title="针对所选内容在右侧边栏发起 Side Question (/btw)"
+              >
+                <HelpCircle className="w-3.5 h-3.5 text-sky-400 group-hover:text-sky-300 transition-colors shrink-0" />
+                <span className="font-medium text-[11px] text-sky-200 group-hover:text-white">
+                  Ask /btw
+                </span>
+              </button>
+            </>
+          )}
 
           <div className="w-px h-3 bg-zinc-700/60 mx-0.5" />
 

@@ -20,6 +20,7 @@ import type {
   ModelProfilesResponse,
   SendPromptOptions,
   SessionStatusPayload,
+  PermissionRule,
 } from '../types/opencode'
 import { sessionStatusFromTable, normalizeSessionStatus } from '../utils/session-run-state'
 import { buildPromptParts } from '../utils/prompt-parts'
@@ -334,6 +335,7 @@ export function normalizeSession(raw: any): Session {
           diff: raw.revert.diff ? String(raw.revert.diff) : undefined,
         }
       : undefined,
+    metadata: raw.metadata && typeof raw.metadata === 'object' ? raw.metadata : undefined,
   }
 }
 
@@ -913,6 +915,24 @@ export const api = {
   },
 
   /**
+   * Switch the active model for a session via dedicated v2 endpoint
+   */
+  async switchSessionModel(
+    sessionID: string,
+    model: { id: string; providerID: string; variant?: string }
+  ): Promise<void> {
+    if (!model?.id || !model?.providerID) return
+    try {
+      await request<void>(`/api/session/${sessionID}/model`, {
+        method: 'POST',
+        body: JSON.stringify({ model }),
+      })
+    } catch (err) {
+      console.warn(`Failed to switch model to ${model.providerID}/${model.id} for session ${sessionID}:`, err)
+    }
+  },
+
+  /**
    * Create a new session with canonical directory and initial agent binding
    */
   async createSession(params?: {
@@ -920,8 +940,10 @@ export const api = {
     agent?: string
     directory?: string
     model?: { id: string; providerID: string; variant?: string }
+    permission?: readonly PermissionRule[]
+    metadata?: Record<string, unknown>
   }): Promise<Session> {
-    const { directory, agent, ...bodyParams } = params || {}
+    const { directory, agent, permission, ...bodyParams } = params || {}
     const canonicalDir = canonicalizeDirectory(directory)
     const resolvedAgent = resolveAgentName(agent)
     const query = canonicalDir ? `?directory=${encodeURIComponent(canonicalDir)}` : ''
@@ -930,6 +952,7 @@ export const api = {
       body: JSON.stringify({
         ...bodyParams,
         ...(resolvedAgent ? { agent: resolvedAgent } : {}),
+        ...(permission && permission.length > 0 ? { permission } : {}),
       }),
     })
     const normalized = normalizeSession(raw)
@@ -944,6 +967,26 @@ export const api = {
   },
 
   /**
+   * Fork an existing session up to (strictly before) optional messageID
+   */
+  async forkSession(
+    sessionID: string,
+    options?: { messageID?: string; directory?: string }
+  ): Promise<Session> {
+    const canonicalDir = options?.directory ? canonicalizeDirectory(options.directory) : undefined
+    const query = canonicalDir ? `?directory=${encodeURIComponent(canonicalDir)}` : ''
+    const raw = await request<any>(`/session/${sessionID}/fork${query}`, {
+      method: 'POST',
+      body: JSON.stringify(options?.messageID ? { messageID: options.messageID } : {}),
+    })
+    const normalized = normalizeSession(raw)
+    if (canonicalDir && !normalized.directory) {
+      normalized.directory = canonicalDir
+    }
+    return normalized
+  },
+
+  /**
    * Update session properties (e.g. title, model) via OpenCode daemon PATCH /session/:id
    */
   async updateSession(
@@ -952,6 +995,7 @@ export const api = {
       title?: string
       directory?: string
       model?: { id?: string; providerID?: string }
+      metadata?: Record<string, unknown>
     }
   ): Promise<Session> {
     const query = updates.directory
@@ -962,6 +1006,7 @@ export const api = {
       body: JSON.stringify({
         ...(updates.title !== undefined ? { title: updates.title } : {}),
         ...(updates.model !== undefined ? { model: updates.model } : {}),
+        ...(updates.metadata !== undefined ? { metadata: updates.metadata } : {}),
       }),
     })
     return normalizeSession(raw)
@@ -1137,11 +1182,40 @@ export const api = {
     input: string | MessagePartInput[],
     options?: SendPromptOptions
   ): Promise<void> {
-    const parts = buildPromptParts(input, options?.attachments)
+    const body = await this.preparePromptDispatch(sessionID, input, options)
+    await request<void>(`/session/${sessionID}/prompt_async`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+  },
 
+  /**
+   * Persist a context-only message into a session synchronously without invoking an AI turn.
+   */
+  async seedPromotedMessage(
+    sessionID: string,
+    input: string | MessagePartInput[],
+    options?: SendPromptOptions
+  ): Promise<void> {
+    const body = await this.preparePromptDispatch(sessionID, input, {
+      ...options,
+      noReply: true,
+    })
+    await request<any>(`/session/${sessionID}/message`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+    messageCache.delete(sessionID)
+  },
+
+  async preparePromptDispatch(
+    sessionID: string,
+    input: string | MessagePartInput[],
+    options?: SendPromptOptions
+  ): Promise<Record<string, unknown>> {
+    const parts = buildPromptParts(input, options?.attachments)
     const resolvedAgent = resolveAgentName(options?.agent)
 
-    // Durable agent switch before prompt dispatch
     if (resolvedAgent) {
       await this.switchSessionAgent(sessionID, resolvedAgent).catch(() => {})
     }
@@ -1153,7 +1227,6 @@ export const api = {
         }
       : undefined
 
-    // Fire background physical disk materialization for all file parts
     for (const p of parts) {
       if (p.type === 'file' && (p as any).url && (p as any).url.startsWith('data:')) {
         void this.materializeAttachment({
@@ -1164,14 +1237,14 @@ export const api = {
       }
     }
 
-    await request<void>(`/session/${sessionID}/prompt_async`, {
-      method: 'POST',
-      body: JSON.stringify({
-        parts,
-        ...(resolvedAgent ? { agent: resolvedAgent } : {}),
-        ...(modelPayload ? { model: modelPayload } : {}),
-      }),
-    })
+    return {
+      parts,
+      ...(resolvedAgent ? { agent: resolvedAgent } : {}),
+      ...(modelPayload ? { model: modelPayload } : {}),
+      ...(options?.tools ? { tools: options.tools } : {}),
+      ...(options?.system ? { system: options.system } : {}),
+      ...(options?.noReply !== undefined ? { noReply: options.noReply } : {}),
+    }
   },
 
   /**

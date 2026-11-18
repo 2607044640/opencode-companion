@@ -28,6 +28,10 @@ Composer: autogrow textarea, Enter send / Shift+Enter newline, `/` and `@` popov
 - **Level-Triggered Auto-Drain**: `canAutoDrainQueue` auto-pops the head queued prompt as soon as `!isBusy && runKnown && statusType === 'idle' && !isPaused && queue.length > 0`. Avoids fragile edge-triggered counter races.
 - **Paragraph-Boundary Fast Send**: Clicking "Send Now" (paper plane) does NOT execute a hard abort mid-step. Instead, it marks the queued prompt as `waiting_boundary` and listens via `isParagraphBoundaryEvent` for tool completion, reasoning end, or step-finish before cleanly triggering the next turn. Maintains 1, 2, 3 dispatch order.
 - **Pause Latch**: Any turn ending in error or user Stop latches `isPaused = true`. Auto-drain is paused until user clicks "Send Now" or submits a new message.
+- **Side Question Non-Edit & Promotion**:
+  - When `prefs.antigravitySidePanelMode` is **off**, unpromoted Side Questions (`/btw`) render in `SideQuestionCard` above `PromptInput` as `[Side Question]` shadow sessions with mutating permissions/tools denied (`SIDE_QUESTION_PERMISSION_RULES`, `SIDE_QUESTION_DISABLED_TOOLS`) and `promoteSideQuestionFlow`.
+  - When `prefs.antigravitySidePanelMode` is **on** (`Ctrl+Alt+B` toggles `RightSidePanel`), Side Questions fork natively from parent history (`api.forkSession` + `build` agent, full tools enabled) with `metadata: { sideQuestion: true, parentSessionId, parentTitle, anchorMessageId, anchorMessagePreview }`, inject Antigravity soft-constraint system notice (`buildAntigravitySideQuestionSystemPrompt`) stating results do not auto-write back to Main, scope multi-tabs per parent conversation (`side-panel-tabs.ts`) with Overview reopen and highlight-text `Ask /btw`, support UI handoff back to Main (`formatSideQuestionSendToMainDraft` / `noReply` `formatSideQuestionInjectToMainContext`), and promote in-place via `promoteSideQuestionInPlaceFlow`.
+  - Dual-pane UI isolation: `ChatTimeline` (`isActivePane`, container-scoped `[data-message-id]` query), `PromptInput` (`paneScope` filtering `companion:quote-selection`), `SelectionCopyFeedback`, and `MessageBubble` (`side_msg_` prefix) prevent DOM/keyboard collision between Main and Right Side Panel.
 
 ## Numbered Data Flow
 
@@ -56,6 +60,15 @@ Composer: autogrow textarea, Enter send / Shift+Enter newline, `/` and `@` popov
 | `extractDraftFromMessage` | `(Message) => { text, attachments }` | Pure |
 | `buildPromptParts` | `(input: string \| MessagePartInput[], attachments?) => MessagePartInput[]` | Pure. Files first, then trimmed text. Empty text + no files still emits one text part. Existing part arrays dedupe file URLs. |
 | `getTodoStats` | `(todos) => TodoStats` | Pure; button remains closed |
+| `extractSideQuestionAnchor` | `(messages?) => SideQuestionAnchor` | Pure; extracts origin user prompt snippet + branch tail ID |
+| `resolveForkCutoffMessageId` | `(parentMessages, branchTailId?, anchorId?) => string \| undefined` | Pure; maps inclusive branch tail to daemon strictly-before `fork` cutoff |
+| `isPromotedSideQuestionSeed` | `(msg?) => boolean` | Pure; prevents `maybeSendGoOn` from auto-resending `noReply: true` promoted Q&A seeds |
+| `promoteSideQuestionFlow` | `(target, opts, deps) => Promise<Session>` | Forks parent (or falls back only on empty `[]`), unlocks `build` + model, seeds Q&A |
+| `useSideQuestion.promoteSideQuestion` | `(itemId?, directory?) => Promise<Session \| null>` | Runs `promoteSideQuestionFlow` and cleans up shadow session |
+| `useRightSidePanel` | `(params) => RightSidePanelApi` | Manages Antigravity multi-tab Side Question forks, Overview reopen, rename, delete, and in-place promote |
+| `buildAntigravitySideQuestionSystemPrompt` | `(ctx) => string` | Pure; builds Antigravity soft-constraint instruction + isolation notice |
+| `promoteSideQuestionInPlaceFlow` | `(target, deps) => Promise<Session>` | Unmarks Side Question metadata & title in place to promote into main lists |
+| `RightSidePanel` | `React component` | Multi-tab resizable dock with `Started from "..." Show`, `Promote`, `Send to Main`, and Overview |
 
 `DraftInjection`: `{ text, attachments?, timestamp: number, focus?: boolean }`.
 

@@ -19,6 +19,10 @@ describe('shortcuts matching and registration', () => {
     assert.equal(matchesShortcut(event, DEFAULT_SHORTCUTS.toggleSubagentTopology), false)
     assert.equal(matchesShortcut({ ...event, key: 'q' } as KeyboardEvent, DEFAULT_SHORTCUTS.toggleSubagentTopology), true)
     assert.equal(matchesShortcut({ ...event, shiftKey: false } as KeyboardEvent, DEFAULT_SHORTCUTS.toggleSessionBoard), false)
+    const rightPanelEvent = { key: 'b', ctrlKey: true, altKey: true, shiftKey: false, metaKey: false } as KeyboardEvent
+    assert.equal(matchesShortcut(rightPanelEvent, DEFAULT_SHORTCUTS.toggleRightSidePanel), true)
+    assert.equal(matchesShortcut(rightPanelEvent, DEFAULT_SHORTCUTS.toggleSidebar), false)
+    assert.equal(matchesShortcut({ ...rightPanelEvent, altKey: false } as KeyboardEvent, DEFAULT_SHORTCUTS.toggleRightSidePanel), false)
   })
   it('SHORTCUT_CATEGORIES defines all, map, dialogue, workspace, and general groups and filterShortcutKeys filters accurately', () => {
     const categoryIds = SHORTCUT_CATEGORIES.map((c) => c.id)
@@ -56,7 +60,8 @@ describe('shortcuts matching and registration', () => {
     }
 
     const workspaceKeys = filterShortcutKeys(DEFAULT_SHORTCUTS, 'workspace')
-    assert.equal(workspaceKeys.length, 11)
+    assert.equal(workspaceKeys.length, 12)
+    assert.ok(workspaceKeys.includes('toggleRightSidePanel'))
     assert.ok(workspaceKeys.includes('toggleSessionBoard'))
     assert.ok(workspaceKeys.includes('toggleSubagentTopology'))
     assert.ok(workspaceKeys.includes('togglePinSession'))

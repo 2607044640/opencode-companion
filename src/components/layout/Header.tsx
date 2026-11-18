@@ -3,6 +3,7 @@ import {
   X,
   Plus,
   Check,
+  PanelRight,
 } from 'lucide-react'
 import type { Project, Session } from '../../types/opencode'
 import { useI18n } from '../../utils/i18n'
@@ -32,6 +33,10 @@ interface HeaderProps {
   onUpdateSessionTitle?: (sessionId: string, newTitle: string) => void
   onShowInMap?: (sessionId: string) => void
   onReorderTabs?: (newTabIds: string[]) => void
+  showRightPanelToggle?: boolean
+  isRightPanelOpen?: boolean
+  rightPanelCount?: number
+  onToggleRightPanel?: () => void
 }
 
 export function Header({
@@ -52,6 +57,10 @@ export function Header({
   onUpdateSessionTitle,
   onShowInMap,
   onReorderTabs,
+  showRightPanelToggle = false,
+  isRightPanelOpen = false,
+  rightPanelCount = 0,
+  onToggleRightPanel,
 }: HeaderProps) {
   const { lang, t } = useI18n()
   const isZh = lang.startsWith('zh')
@@ -454,6 +463,26 @@ export function Header({
           </button>
         </div>
       </div>
+
+      {showRightPanelToggle && onToggleRightPanel && (
+        <button
+          type="button"
+          onClick={onToggleRightPanel}
+          className={`flex items-center gap-1.5 px-2 py-1.5 rounded-lg border text-xs transition-all shrink-0 cursor-pointer ${
+            isRightPanelOpen
+              ? 'bg-sky-950/50 border-sky-600/50 text-sky-200'
+              : 'bg-transparent border-transparent text-[#8b949e] hover:text-[#e6edf3] hover:bg-[#1a1d22]'
+          }`}
+          title={isZh ? '切换右侧 Side Question 边栏 (Ctrl+Alt+B)' : 'Toggle Side Panel (Ctrl+Alt+B)'}
+        >
+          <PanelRight className="w-4 h-4" />
+          {rightPanelCount > 0 && (
+            <span className="px-1.5 py-0.2 rounded-full bg-sky-500/20 text-sky-300 text-[10px] font-mono leading-tight">
+              {rightPanelCount}
+            </span>
+          )}
+        </button>
+      )}
 
       {/* Tab Right-Click Context Menu */}
       {contextMenu && (

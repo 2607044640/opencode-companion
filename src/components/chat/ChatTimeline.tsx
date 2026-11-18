@@ -132,6 +132,11 @@ interface ChatTimelineProps {
   selectedProjectId?: string | null
   onSelectProject?: (projectId: string | null) => void
   onNewProject?: (name: string, path: string) => Promise<void> | void
+  paneScope?: 'main' | 'side'
+  isActivePane?: boolean
+  onAskSideQuestion?: (text: string, anchorMessageId?: string) => void
+  onSendToMainDraft?: (text: string) => void
+  onInjectToMainContext?: (text: string) => void
 }
 
 export function ChatTimeline({
@@ -159,6 +164,11 @@ export function ChatTimeline({
   selectedProjectId = null,
   onSelectProject,
   onNewProject,
+  paneScope = 'main',
+  isActivePane = true,
+  onAskSideQuestion,
+  onSendToMainDraft,
+  onInjectToMainContext,
 }: ChatTimelineProps) {
   const bottomRef = useRef<HTMLDivElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -259,6 +269,7 @@ export function ChatTimeline({
     }
 
     const handleShortcutToggle = () => {
+      if (!isActivePane) return
       triggerToggleCenter()
     }
 
@@ -267,7 +278,7 @@ export function ChatTimeline({
     return () => {
       window.removeEventListener('opencode-toggle-center-dialogue', handleShortcutToggle)
     }
-  }, [isZh])
+  }, [isZh, isActivePane])
 
 const READ_ONLY_REVERT_TOOLS = new Set([
   'read', 'grep', 'glob', 'list', 'webfetch', 'websearch', 'todoread', 'todo_read', 'todowrite', 'skill',
@@ -663,6 +674,7 @@ function hasMutatingToolCallsSince(messages: Message[], targetMessageId: string)
     const tracker = createDoubleTapTracker()
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (!isActivePane) return
       // 1. Never intercept when user is typing inside an editable field (prompt textarea, input, contenteditable)
       if (isEditableTarget(e.target)) return
 
@@ -721,6 +733,7 @@ function hasMutatingToolCallsSince(messages: Message[], targetMessageId: string)
       tracker.reset()
     }
   }, [
+    isActivePane,
     isConfirmUndoOpen,
     handleScrollToRecentUserMessage,
     handleScrollToNextUserMessage,
@@ -760,9 +773,9 @@ function hasMutatingToolCallsSince(messages: Message[], targetMessageId: string)
 
     const timer = setTimeout(() => {
       if (!containerRef.current) return
-      const targetEl =
-        containerRef.current.querySelector<HTMLElement>(`[data-message-id="${targetMessageId}"]`) ||
-        document.getElementById(`msg_${targetMessageId}`)
+      const targetEl = containerRef.current.querySelector<HTMLElement>(
+        `[data-message-id="${targetMessageId}"]`
+      )
 
       if (targetEl) {
         isAutoScrollEnabled.current = false
@@ -1036,6 +1049,7 @@ function hasMutatingToolCallsSince(messages: Message[], targetMessageId: string)
                   isBusy={running}
                   runKnown={runKnown}
                   isReverting={isReverting}
+                  paneScope={paneScope}
                 />
               )
             }
@@ -1059,6 +1073,9 @@ function hasMutatingToolCallsSince(messages: Message[], targetMessageId: string)
                 isReverting={isReverting}
                 onRetry={onRetry}
                 showTerminalError={isLastVisibleItem && Boolean(isErrorTerminal)}
+                paneScope={paneScope}
+                onSendToMainDraft={onSendToMainDraft}
+                onInjectToMainContext={onInjectToMainContext}
               />
             )
           })}
@@ -1181,6 +1198,8 @@ function hasMutatingToolCallsSince(messages: Message[], targetMessageId: string)
         durationMs={1000}
         sessionId={activeSession?.id}
         onQuote={onQuote}
+        paneScope={paneScope}
+        onAskSideQuestion={onAskSideQuestion}
       />
 
       {/* New Project Modal on Timeline */}

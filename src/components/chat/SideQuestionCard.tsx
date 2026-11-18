@@ -15,6 +15,10 @@ import {
   Sparkles,
   MessageSquare,
   ClipboardList,
+  GitBranch,
+  ArrowUpRight,
+  Loader2,
+  Lock,
 } from 'lucide-react'
 import type { SideQuestionItem } from '../../hooks/useSideQuestion'
 import {
@@ -55,6 +59,9 @@ export interface SideQuestionCardProps {
   onNext: () => void
   onClose: () => void
   onDelete: () => void
+  onShowOrigin?: (parentSessionId: string, anchorMessageId?: string) => void
+  onPromote?: (itemId: string) => void
+  isPromoting?: boolean
   isZenMode?: boolean
   selectedModel?: SideQuestionModel | null
   onSelectModel?: (model: SideQuestionModel) => void
@@ -69,6 +76,9 @@ export function SideQuestionCard({
   onNext,
   onClose,
   onDelete,
+  onShowOrigin,
+  onPromote,
+  isPromoting = false,
   isZenMode,
   selectedModel,
   onSelectModel,
@@ -187,6 +197,17 @@ export function SideQuestionCard({
           <span className="font-semibold text-xs text-zinc-100 truncate">
             Side Question: <span className="text-zinc-200 font-normal">{data.question}</span>
           </span>
+          <span
+            className="px-1.5 py-0.5 rounded bg-zinc-800/90 border border-zinc-700/70 text-[10px] font-medium text-zinc-400 shrink-0 inline-flex items-center gap-1"
+            title={
+              isZh
+                ? '升级前仅回答问题，禁止编辑或修改工作区文件'
+                : 'Read-only Q&A until promoted to a full conversation'
+            }
+          >
+            <Lock className="w-2.5 h-2.5 text-amber-400/80" />
+            <span>{isZh ? '只读问答' : 'Read-only'}</span>
+          </span>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
@@ -275,9 +296,10 @@ export function SideQuestionCard({
           {/* Delete / Clear Button */}
           <button
             type="button"
+            disabled={isPromoting}
             onClick={onDelete}
             title={isZh ? '删除此侧边问答' : 'Delete side question'}
-            className="p-1.5 text-zinc-400 hover:text-red-400 hover:bg-zinc-800/80 rounded-lg transition-colors cursor-pointer"
+            className="p-1.5 text-zinc-400 hover:text-red-400 hover:bg-zinc-800/80 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg transition-colors cursor-pointer"
           >
             <Trash2 className="w-3.5 h-3.5" />
           </button>
@@ -294,8 +316,35 @@ export function SideQuestionCard({
         </div>
       </div>
 
-      {/* 2. Scrollable Body: Thought + Markdown Answer (Matches Image 2 Scrollbar) */}
+      {/* 2. Scrollable Body: Origin Anchor + Thought + Markdown Answer */}
       <div className="flex-1 min-h-0 overflow-y-auto px-3.5 py-2.5 space-y-2 select-text">
+        {/* Origin Anchor Strip: Started from "xxx" Show */}
+        {(data.anchorMessagePreview || (data.parentSessionId && data.parentSessionId !== '__draft__')) && (
+          <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-[#1a1d26]/90 border border-zinc-800/80 text-xs">
+            <div className="flex items-center gap-1.5 min-w-0 text-zinc-400">
+              <GitBranch className="w-3.5 h-3.5 text-sky-400/85 shrink-0" />
+              <span className="truncate" title={data.anchorMessagePreview || undefined}>
+                Started from{' '}
+                {data.anchorMessagePreview
+                  ? `“${data.anchorMessagePreview}”`
+                  : isZh
+                    ? '当前对话'
+                    : 'this conversation'}
+              </span>
+            </div>
+            {onShowOrigin && (
+              <button
+                type="button"
+                onClick={() => onShowOrigin(data.parentSessionId, data.anchorMessageId)}
+                className="px-2 py-0.5 rounded bg-zinc-800/90 hover:bg-sky-600/25 text-zinc-200 hover:text-sky-300 border border-zinc-700/70 hover:border-sky-500/50 text-[11px] font-medium transition-colors cursor-pointer shrink-0"
+                title={isZh ? '跳转到分支源对话与对应消息' : 'Jump to source conversation and anchor message'}
+              >
+                Show
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Thought Collapsible Trigger (Image 2 & 3: Thought for 28s >) */}
         {Boolean(data.thought) && (
           <div className="select-none">
@@ -349,6 +398,39 @@ export function SideQuestionCard({
           ) : null}
         </div>
       </div>
+
+      {/* 3. Footer Action Bar: Large Prominent Promote to Conversation Button */}
+      {onPromote && (
+        <div className="flex items-center justify-between gap-3 border-t border-zinc-800/80 px-3.5 py-2.5 bg-[#0f1218]/95 shrink-0 select-none">
+          <span className="text-[11px] text-zinc-400 truncate">
+            {isZh
+              ? '当前禁止改文件；升级后完整复制对话并解锁全部模型能力'
+              : 'File edits locked here; promote copies full history & unlocks all tools'}
+          </span>
+          <button
+            type="button"
+            disabled={data.status === 'generating' || isPromoting}
+            onClick={() => onPromote(data.id)}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:bg-zinc-800 disabled:text-zinc-500 text-white text-xs sm:text-sm font-semibold shadow-md shadow-sky-950/50 border border-sky-400/30 disabled:border-zinc-700/50 transition-all cursor-pointer disabled:cursor-not-allowed shrink-0"
+            title={
+              data.status === 'generating'
+                ? isZh
+                  ? '等待回答完成后可升级为完整对话'
+                  : 'Wait for reply to finish before promoting'
+                : isZh
+                  ? '完整复制对话并解锁全部编辑能力'
+                  : 'Copy full conversation & unlock all editing capabilities'
+            }
+          >
+            {isPromoting ? (
+              <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+            ) : (
+              <ArrowUpRight className="w-4 h-4 shrink-0" />
+            )}
+            <span>{isPromoting ? (isZh ? '正在升级...' : 'Promoting...') : 'Promote to Conversation'}</span>
+          </button>
+        </div>
+      )}
     </div>
   )
 }

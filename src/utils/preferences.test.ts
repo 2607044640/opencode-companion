@@ -17,6 +17,7 @@ describe('Preferences Utilities (preferences.ts)', () => {
     assert.equal(DEFAULT_PREFERENCES.collapseNavRailTopButtons, false)
     assert.equal(DEFAULT_PREFERENCES.autoRefreshRelayQuota, false)
     assert.equal(DEFAULT_PREFERENCES.lightTitlebar, true)
+    assert.equal(DEFAULT_PREFERENCES.antigravitySidePanelMode, false)
     assert.equal(DEFAULT_PREFERENCES.autoGitCheckpoint, true)
     assert.equal(DEFAULT_PREFERENCES.floatingDiffView, true)
     assert.equal(DEFAULT_PREFERENCES.conversationWidth, 'default')
@@ -62,6 +63,15 @@ describe('Preferences Utilities (preferences.ts)', () => {
       assert.equal(store['opencode_collapse_nav_rail_top_buttons_initialized_v1'], 'true')
       assert.equal(prefs.translucentUiChrome, true)
       assert.equal(store['opencode_stealth_ui_chrome_initialized_v2'], 'true')
+      assert.equal(prefs.antigravitySidePanelMode, true)
+      assert.equal(store['opencode_antigravity_side_panel_pref_initialized_v1'], 'true')
+
+      // Manual toggle back to false must remain respected once rollout key is set
+      store['opencode_companion_user_preferences'] = JSON.stringify({
+        ...prefs,
+        antigravitySidePanelMode: false,
+      })
+      assert.equal(getPreferences().antigravitySidePanelMode, false)
     } finally {
       ;(globalThis as any).localStorage = origLocalStorage
     }

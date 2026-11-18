@@ -33,6 +33,10 @@ import {
   resolveCanonicalProjectId,
   shouldAcceptSessionActivation,
 } from "../utils/session-workspace";
+import {
+  isUnpromotedSideQuestionSession,
+  isWithinInFlightSideQuestionFork,
+} from "../utils/side-question-helpers";
 
 export const DRAFT_SESSION_ID = "__draft__";
 
@@ -251,8 +255,17 @@ export function useSessions() {
         api.getProjects(),
         api.getSessions(),
       ]);
+      if (typeof window !== "undefined") {
+        try {
+          window.dispatchEvent(
+            new CustomEvent("opencode:daemon-sessions-refreshed", {
+              detail: rawSessList,
+            }),
+          );
+        } catch {}
+      }
       const sessList = rawSessList.filter(
-        (s) => !s.title?.startsWith("[Side Question]"),
+        (s) => !isUnpromotedSideQuestionSession(s),
       );
       setProjects(projList);
 
@@ -270,10 +283,14 @@ export function useSessions() {
       if (targetSessionId && !sessList.some((s) => s.id === targetSessionId)) {
         try {
           fetchedMissing = await api.getSession(targetSessionId);
-          nextSessions = [
-            fetchedMissing,
-            ...sessList.filter((s) => s.id !== fetchedMissing?.id),
-          ];
+          if (fetchedMissing && !isUnpromotedSideQuestionSession(fetchedMissing)) {
+            nextSessions = [
+              fetchedMissing,
+              ...sessList.filter((s) => s.id !== fetchedMissing?.id),
+            ];
+          } else {
+            fetchedMissing = null;
+          }
         } catch (err) {
           console.error("Failed to fetch deep-linked session:", err);
         }
@@ -292,7 +309,12 @@ export function useSessions() {
         );
         const newlyFetched: Session[] = [];
         settled.forEach((res) => {
-          if (res.status === "fulfilled" && res.value && res.value.id) {
+          if (
+            res.status === "fulfilled" &&
+            res.value &&
+            res.value.id &&
+            !isUnpromotedSideQuestionSession(res.value)
+          ) {
             newlyFetched.push(res.value);
           }
         });
@@ -420,8 +442,38 @@ export function useSessions() {
     refresh();
 
     // Listen to session lifecycle events from SSE
+    const pendingForkTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+    const handlePurgeSideQuestion = (e: Event) => {
+      const targetId = (e as CustomEvent<{ sessionId?: string }>).detail?.sessionId;
+      if (!targetId) return;
+      const pendingTimer = pendingForkTimers.get(targetId);
+      if (pendingTimer) {
+        clearTimeout(pendingTimer);
+        pendingForkTimers.delete(targetId);
+      }
+      setSessions((prev) => prev.filter((s) => s.id !== targetId));
+    };
+    window.addEventListener("opencode:side-question-registered", handlePurgeSideQuestion);
+
     const unsubCreated = sseManager.on("session.created", (rawSession: any) => {
       const session = normalizeSession(rawSession);
+      if (isUnpromotedSideQuestionSession(session)) {
+        return;
+      }
+      // Guard against the async race window between POST /fork and PATCH metadata.sideQuestion=true
+      if (!session.parentID && isWithinInFlightSideQuestionFork(session.directory)) {
+        const timer = setTimeout(() => {
+          pendingForkTimers.delete(session.id);
+          if (isUnpromotedSideQuestionSession(session)) return;
+          setSessions((prev) => [
+            session,
+            ...prev.filter((s) => s.id !== session.id),
+          ]);
+        }, 1500);
+        pendingForkTimers.set(session.id, timer);
+        return;
+      }
       setSessions((prev) => [
         session,
         ...prev.filter((s) => s.id !== session.id),
@@ -457,9 +509,27 @@ export function useSessions() {
 
     const unsubUpdated = sseManager.on("session.updated", (rawSession: any) => {
       const session = normalizeSession(rawSession);
-      setSessions((prev) =>
-        prev.map((s) => (s.id === session.id ? { ...s, ...session } : s)),
-      );
+      try {
+        window.dispatchEvent(
+          new CustomEvent("opencode:session-updated-raw", { detail: session }),
+        );
+      } catch {}
+
+      if (isUnpromotedSideQuestionSession(session)) {
+        setSessions((prev) => prev.filter((s) => s.id !== session.id));
+        return;
+      }
+
+      setSessions((prev) => {
+        const exists = prev.some((s) => s.id === session.id);
+        if (exists) {
+          return prev.map((s) => (s.id === session.id ? { ...s, ...session } : s));
+        }
+        if (!session.parentID && session.metadata?.sideQuestion === false) {
+          return [session, ...prev];
+        }
+        return prev;
+      });
       if (session.id) {
         try {
           const stored = getStoredTabTitles();
@@ -480,6 +550,11 @@ export function useSessions() {
     });
 
     return () => {
+      window.removeEventListener("opencode:side-question-registered", handlePurgeSideQuestion);
+      for (const timer of pendingForkTimers.values()) {
+        clearTimeout(timer);
+      }
+      pendingForkTimers.clear();
       unsubCreated();
       unsubDeleted();
       unsubUpdated();
@@ -1058,6 +1133,17 @@ export function useSessions() {
     };
   }, [selectSession]);
 
+  const promoteSessionToMain = useCallback(
+    (promoted: Session) => {
+      setSessions((prev) => [
+        promoted,
+        ...prev.filter((s) => s.id !== promoted.id),
+      ]);
+      selectSession(promoted.id);
+    },
+    [selectSession],
+  );
+
   return {
     projects,
     sessions,
@@ -1090,6 +1176,7 @@ export function useSessions() {
     createNewSession,
     deleteSession,
     updateSession,
+    promoteSessionToMain,
     refresh,
   };
 }

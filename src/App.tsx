@@ -18,6 +18,12 @@ import { useGlobalShortcuts } from './hooks/useGlobalShortcuts'
 import { useScheduledTasksRunner } from './hooks/useScheduledTasksRunner'
 import { useSideQuestion } from './hooks/useSideQuestion'
 import { SideQuestionCard } from './components/chat/SideQuestionCard'
+import { useRightSidePanel } from './hooks/useRightSidePanel'
+import { RightSidePanel, type SidePanelDraftRequest } from './components/chat/RightSidePanel'
+import {
+  formatSideQuestionInjectToMainContext,
+  formatSideQuestionSendToMainDraft,
+} from './utils/side-question-helpers'
 import { api } from './services/api'
 import { previewRevert, RevertApiError } from './services/revert-api'
 import {
@@ -259,6 +265,7 @@ export default function App() {
     createNewSession,
     deleteSession,
     updateSession,
+    promoteSessionToMain,
     refresh,
   } = useSessions()
 
@@ -280,6 +287,7 @@ export default function App() {
     revertToMessage,
     unrevert,
     reverting,
+    reload: reloadMainMessages,
   } = useChatStream(activeSessionId, updateSession, activeSession?.directory)
 
   const isBusy =
@@ -302,6 +310,8 @@ export default function App() {
     totalCount,
     isCardOpen,
     askSideQuestion,
+    promoteSideQuestion,
+    promotingId,
     closeCard,
     toggleCard,
     goToPrev,
@@ -314,11 +324,41 @@ export default function App() {
     providers,
   } = useSideQuestion(activeSessionId)
 
+  const isAntigravitySidePanelMode = Boolean(prefs.antigravitySidePanelMode)
+  const [activePane, setActivePane] = useState<'main' | 'side'>('main')
+  const [sidePanelDraftRequest, setSidePanelDraftRequest] = useState<SidePanelDraftRequest | null>(null)
+
+  const rightSidePanel = useRightSidePanel({
+    activeMainSession: activeSession,
+    activeMainSessionId: activeSessionId,
+    mainMessages: messages,
+    promoteSessionToMain,
+    onRefreshSessions: refresh,
+  })
+
+  useEffect(() => {
+    if (!isAntigravitySidePanelMode || !rightSidePanel.isOpen) {
+      setActivePane('main')
+    }
+  }, [isAntigravitySidePanelMode, rightSidePanel.isOpen])
+
   const handleSideQuestion = useCallback(
     (question: string) => {
+      if (isAntigravitySidePanelMode) {
+        setActivePane('side')
+        void rightSidePanel.askSideQuestionInPanel(question)
+        return
+      }
       void askSideQuestion(question, messages, activeSession?.directory, sideQuestionModel)
     },
-    [askSideQuestion, messages, activeSession?.directory, sideQuestionModel]
+    [
+      isAntigravitySidePanelMode,
+      rightSidePanel.askSideQuestionInPanel,
+      askSideQuestion,
+      messages,
+      activeSession?.directory,
+      sideQuestionModel,
+    ]
   )
 
   const [draftInjection, setDraftInjection] = useState<DraftInjection | null>(null)
@@ -603,6 +643,155 @@ export default function App() {
     [selectSession, updateHistoryState]
   )
 
+  const handleShowSideQuestionOrigin = useCallback(
+    (parentSessionId: string, anchorMessageId?: string) => {
+      if (!parentSessionId || parentSessionId === DRAFT_SESSION_ID) {
+        showToast(isZh ? '当前为草稿会话，暂无可跳转的历史锚点' : 'Draft session has no saved anchor yet')
+        return
+      }
+      if (isAntigravitySidePanelMode && rightSidePanel.isMaximized) {
+        rightSidePanel.toggleMaximize(false)
+      }
+      setActivePane('main')
+      if (activeSessionId !== parentSessionId) {
+        handleSelectSessionWithHistory(parentSessionId)
+      }
+      if (anchorMessageId) {
+        setTargetMessageId(null)
+        requestAnimationFrame(() => {
+          setTargetMessageId(anchorMessageId)
+        })
+      }
+    },
+    [
+      activeSessionId,
+      handleSelectSessionWithHistory,
+      showToast,
+      isZh,
+      isAntigravitySidePanelMode,
+      rightSidePanel,
+    ]
+  )
+
+  const handlePromoteSideQuestion = useCallback(
+    async (itemId: string) => {
+      try {
+        const promoted = await promoteSideQuestion(itemId, activeSession?.directory)
+        if (!promoted) return
+        handleSelectSessionWithHistory(promoted.id)
+        void refresh()
+        showToast(
+          isZh
+            ? '已转为完整对话（成功复制上下文并解锁全部编辑能力）'
+            : 'Promoted to full conversation (history copied & editing unlocked)',
+          3200
+        )
+      } catch (err) {
+        console.error('[App] Failed to promote side question:', err)
+        showToast(
+          isZh
+            ? '升级完整对话失败，请检查后端连接'
+            : 'Failed to promote side question to conversation',
+          3200
+        )
+      }
+    },
+    [promoteSideQuestion, activeSession?.directory, handleSelectSessionWithHistory, refresh, showToast, isZh]
+  )
+
+  const handleAskSideQuestionFromSelection = useCallback(
+    (selectedText: string, anchorMessageId?: string) => {
+      const clean = selectedText.trim()
+      if (!clean) return
+      const quoted = clean
+        .split('\n')
+        .slice(0, 6)
+        .map((line) => `> ${line}`)
+        .join('\n')
+      setSidePanelDraftRequest({
+        text: `${quoted}\n\n`,
+        anchorMessageId,
+        anchorMessagePreview: clean.replace(/\s+/g, ' ').slice(0, 96),
+        timestamp: Date.now(),
+      })
+      rightSidePanel.setViewMode('overview')
+      setActivePane('side')
+    },
+    [rightSidePanel]
+  )
+
+  const handleSendSideQuestionToMainDraft = useCallback(
+    (tabTitle: string, answerText: string) => {
+      const formatted = formatSideQuestionSendToMainDraft(tabTitle, answerText)
+      if (!formatted) return
+      if (isAntigravitySidePanelMode && rightSidePanel.isMaximized) {
+        rightSidePanel.toggleMaximize(false)
+      }
+      setDraftInjection({
+        text: formatted,
+        timestamp: Date.now(),
+        focus: true,
+      })
+      setActivePane('main')
+      showToast(
+        isZh
+          ? '已引用到主对话输入框，可编辑确认后发送'
+          : 'Quoted into main conversation composer',
+        2600
+      )
+    },
+    [showToast, isZh, isAntigravitySidePanelMode, rightSidePanel]
+  )
+
+  const handleInjectSideQuestionToMainContext = useCallback(
+    async (parentSessionId: string, tabTitle: string, answerText: string) => {
+      const payload = formatSideQuestionInjectToMainContext(tabTitle, answerText)
+      if (!payload || !parentSessionId || parentSessionId === DRAFT_SESSION_ID) return
+      try {
+        await api.seedPromotedMessage(parentSessionId, payload, { agent: 'build' })
+        if (parentSessionId === activeSessionId) {
+          void reloadMainMessages()
+        }
+        showToast(
+          isZh
+            ? '已静默写入主对话上下文（noReply，未打断主对话）'
+            : 'Injected quietly into main conversation context',
+          2800
+        )
+      } catch (err) {
+        console.error('[App] Failed to inject Side Question into main context:', err)
+        showToast(
+          isZh ? '写入主对话上下文失败，请重试' : 'Failed to inject context into main conversation',
+          2800
+        )
+      }
+    },
+    [activeSessionId, reloadMainMessages, showToast, isZh]
+  )
+
+  const handlePromoteSidePanelThread = useCallback(
+    async (sessionId: string) => {
+      try {
+        const promoted = await rightSidePanel.promoteThread(sessionId)
+        if (!promoted) return
+        setActivePane('main')
+        showToast(
+          isZh
+            ? '已 Promote 为正式对话并显示到左侧工程列表'
+            : 'Promoted to full conversation in left session list',
+          3200
+        )
+      } catch (err) {
+        console.error('[App] Failed to promote side panel thread:', err)
+        showToast(
+          isZh ? 'Promote 失败，请检查后端连接' : 'Failed to promote Side Question',
+          3200
+        )
+      }
+    },
+    [rightSidePanel, showToast, isZh]
+  )
+
   const handleHistoryBack = useCallback(() => {
     if (!historyStack.current.canGoBack) return
     isNavigatingHistory.current = true
@@ -705,6 +894,14 @@ export default function App() {
     handleNewSession,
     toggleSidebar,
     toggleHeader,
+    toggleRightSidePanel: isAntigravitySidePanelMode
+      ? () => {
+          const nextOpen = !rightSidePanel.isOpen
+          rightSidePanel.togglePanel(nextOpen)
+          setActivePane(nextOpen ? 'side' : 'main')
+        }
+      : undefined,
+    activePane,
     closeTab,
     reopenClosedTab,
     selectSession,
@@ -807,7 +1004,13 @@ export default function App() {
         )}
 
         <div
-          className={`flex-1 flex flex-col min-w-0 h-full overflow-hidden transition-colors duration-300 ${
+          onPointerDownCapture={() => setActivePane('main')}
+          onFocusCapture={() => setActivePane('main')}
+          className={`${
+            isAntigravitySidePanelMode && rightSidePanel.isOpen && rightSidePanel.isMaximized
+              ? 'hidden'
+              : 'flex-1 flex flex-col min-w-0 h-full overflow-hidden'
+          } transition-colors duration-300 ${
             isZenMode ? 'bg-[#101016]' : 'bg-[#13131a]'
           }`}
           onClick={() => {
@@ -838,6 +1041,14 @@ export default function App() {
               onUpdateSessionTitle={(sessionId, newTitle) => updateSession(sessionId, { title: newTitle })}
               onShowInMap={handleAddSessionToMap}
               onReorderTabs={reorderTabs}
+              showRightPanelToggle={isAntigravitySidePanelMode}
+              isRightPanelOpen={rightSidePanel.isOpen}
+              rightPanelCount={rightSidePanel.sideQuestionCountForCurrentMain}
+              onToggleRightPanel={() => {
+                const nextOpen = !rightSidePanel.isOpen
+                rightSidePanel.togglePanel(nextOpen)
+                setActivePane(nextOpen ? 'side' : 'main')
+              }}
             />
           )}
 
@@ -893,6 +1104,11 @@ export default function App() {
                 selectedProjectId={selectedProjectId}
                 onSelectProject={setSelectedProjectId}
                 onNewProject={async () => { await refresh() }}
+                paneScope="main"
+                isActivePane={activePane === 'main'}
+                onAskSideQuestion={
+                  isAntigravitySidePanelMode ? handleAskSideQuestionFromSelection : undefined
+                }
               />
 
               <div
@@ -902,7 +1118,7 @@ export default function App() {
                     : 'flex flex-col shrink-0'
                 }
               >
-                {isCardOpen && currentSideQuestion && (
+                {!isAntigravitySidePanelMode && isCardOpen && currentSideQuestion && (
                   <div
                     className={
                       isZenMode
@@ -918,6 +1134,9 @@ export default function App() {
                       onNext={goToNext}
                       onClose={closeCard}
                       onDelete={() => deleteSideQuestion()}
+                      onShowOrigin={handleShowSideQuestionOrigin}
+                      onPromote={handlePromoteSideQuestion}
+                      isPromoting={promotingId === currentSideQuestion.id}
                       isZenMode={isZenMode}
                       selectedModel={sideQuestionModel}
                       onSelectModel={setSideQuestionModel}
@@ -942,8 +1161,20 @@ export default function App() {
                     messages={messages}
                     onSend={handleSendPrompt}
                     onSideQuestion={handleSideQuestion}
-                    sideQuestionCount={totalCount}
-                    onToggleSideQuestion={toggleCard}
+                    sideQuestionCount={
+                      isAntigravitySidePanelMode
+                        ? rightSidePanel.sideQuestionCountForCurrentMain
+                        : totalCount
+                    }
+                    onToggleSideQuestion={
+                      isAntigravitySidePanelMode
+                        ? () => {
+                            const nextOpen = !rightSidePanel.isOpen
+                            rightSidePanel.togglePanel(nextOpen)
+                            setActivePane(nextOpen ? 'side' : 'main')
+                          }
+                        : toggleCard
+                    }
                     onAbort={abort}
                     isBusy={isBusy || isDispatchingQueue}
                     runKnown={runKnown}
@@ -980,6 +1211,68 @@ export default function App() {
             </main>
           )}
         </div>
+
+        {!isZenMode && isAntigravitySidePanelMode && (
+          <RightSidePanel
+            isOpen={rightSidePanel.isOpen}
+            isMaximized={rightSidePanel.isMaximized}
+            panelWidth={rightSidePanel.panelWidth}
+            viewMode={rightSidePanel.viewMode}
+            isActivePane={activePane === 'side'}
+            onActivatePane={() => setActivePane('side')}
+            openTabIds={rightSidePanel.openTabIds}
+            activeSideSessionId={rightSidePanel.activeSideSessionId}
+            activeThread={rightSidePanel.activeThread}
+            activeSideSession={rightSidePanel.activeSideSession}
+            threads={rightSidePanel.threads}
+            busySessionIds={effectiveBusySessionIds}
+            promotingSessionId={rightSidePanel.promotingSessionId}
+            canReopenClosedTab={rightSidePanel.canReopenClosedTab}
+            activeMainSession={activeSession}
+            projects={projects}
+            sessions={sessions}
+            overviewSections={rightSidePanel.getOverviewSections()}
+            sideMessages={rightSidePanel.sideMessages}
+            sideSessionStatus={rightSidePanel.sideSessionStatus}
+            sideRunKnown={rightSidePanel.sideRunKnown}
+            sideMessagesLoading={rightSidePanel.sideMessagesLoading}
+            sideError={rightSidePanel.sideError}
+            sideAutoRecoveryState={rightSidePanel.sideAutoRecoveryState}
+            sideIsErrorTerminal={rightSidePanel.sideIsErrorTerminal}
+            sideIsSending={rightSidePanel.sideIsSending}
+            sideIsReconcilingIdle={rightSidePanel.sideIsReconcilingIdle}
+            sideReverting={rightSidePanel.sideReverting}
+            onClosePanel={() => {
+              rightSidePanel.togglePanel(false)
+              setActivePane('main')
+            }}
+            onToggleMaximize={() => rightSidePanel.toggleMaximize()}
+            onResizeWidth={(w) => rightSidePanel.setPanelWidth(w)}
+            onSetViewMode={(mode) => rightSidePanel.setViewMode(mode)}
+            onSelectTab={(sid) => rightSidePanel.selectTab(sid)}
+            onCloseTab={(sid, opts) => rightSidePanel.closeTab(sid, opts)}
+            onReopenClosedTab={() => rightSidePanel.reopenClosedTab()}
+            onReorderTabs={(src, dst, pos) => rightSidePanel.reorderTabs(src, dst, pos)}
+            onRenameThread={(sid, newTitle) => rightSidePanel.renameThread(sid, newTitle)}
+            onAskNewSideQuestion={async (question, anchorOverride) => {
+              await rightSidePanel.askSideQuestionInPanel(question, { anchorOverride })
+            }}
+            onSendFollowUp={(text, options) =>
+              rightSidePanel.sendFollowUpInSidePanel(text, options)
+            }
+            onAbort={() => rightSidePanel.abortSideStream()}
+            onRetry={() => rightSidePanel.retrySideStream()}
+            onRevertToMessage={rightSidePanel.revertSideToMessage}
+            onUnrevert={rightSidePanel.unrevertSide}
+            onUpdateSideSession={(updates) => rightSidePanel.updateActiveSideSession(updates)}
+            onPromoteThread={handlePromoteSidePanelThread}
+            onDeleteThread={(sid) => rightSidePanel.deleteThread(sid)}
+            onShowOrigin={handleShowSideQuestionOrigin}
+            onSendToMainDraft={handleSendSideQuestionToMainDraft}
+            onInjectToMainContext={handleInjectSideQuestionToMainContext}
+            draftRequest={sidePanelDraftRequest}
+          />
+        )}
 
         <SettingsModal
           isOpen={isSettingsOpen}

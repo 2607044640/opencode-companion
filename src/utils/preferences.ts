@@ -33,6 +33,7 @@ export interface UserPreferences {
   lightTitlebar?: boolean
   mouseSideButtonNavigation?: boolean
   mouseSideButtonToggleDialogue?: boolean
+  antigravitySidePanelMode?: boolean
   modelVisibility?: Record<string, boolean>
   providerVisibility?: Record<string, boolean>
 
@@ -120,6 +121,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   lightTitlebar: true,
   mouseSideButtonNavigation: true,
   mouseSideButtonToggleDialogue: false,
+  antigravitySidePanelMode: false,
   modelVisibility: {},
   providerVisibility: {},
   verboseAgentChat: true,
@@ -140,6 +142,7 @@ const TRANSLUCENT_PROMPT_PREF_KEY = 'opencode_translucent_prompt_pref_initialize
 const STEALTH_UI_CHROME_KEY = 'opencode_stealth_ui_chrome_initialized_v2'
 const COLLAPSE_NAV_RAIL_TOP_BUTTONS_KEY = 'opencode_collapse_nav_rail_top_buttons_initialized_v1'
 const MOUSE_SIDE_NAV_INITIALIZED_KEY = 'opencode_mouse_side_nav_pref_initialized_v1'
+const ANTIGRAVITY_SIDE_PANEL_INITIALIZED_KEY = 'opencode_antigravity_side_panel_pref_initialized_v1'
 
 export function getPreferences(): UserPreferences {
   try {
@@ -197,6 +200,14 @@ export function getPreferences(): UserPreferences {
         prefs.mouseSideButtonNavigation = true
         prefs.mouseSideButtonToggleDialogue = false
         localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs))
+      }
+      // Explicit user request: default false in schema, auto-enabled on client upon rollout
+      if (!localStorage.getItem(ANTIGRAVITY_SIDE_PANEL_INITIALIZED_KEY)) {
+        localStorage.setItem(ANTIGRAVITY_SIDE_PANEL_INITIALIZED_KEY, 'true')
+        if (prefs.antigravitySidePanelMode === undefined || prefs.antigravitySidePanelMode === false) {
+          prefs.antigravitySidePanelMode = true
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs))
+        }
       }
       return prefs
     }
