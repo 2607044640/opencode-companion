@@ -529,7 +529,7 @@ export function ShortcutMenu({
                   </button>
                 )}
 
-                {/* 3. Toggle Top Bar (Ctrl+Shift+B) */}
+                {/* 3. Toggle Top Bar (Ctrl+Alt+B) */}
                 {onToggleHeader && (
                   <button
                     type="button"
@@ -556,7 +556,7 @@ export function ShortcutMenu({
                       </span>
                     </div>
                     <kbd className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700/60 font-mono text-[10px] text-zinc-400">
-                      Ctrl+Shift+B
+                      Ctrl+Alt+B
                     </kbd>
                   </button>
                 )}

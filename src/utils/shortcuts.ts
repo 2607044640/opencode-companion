@@ -155,9 +155,9 @@ export const DEFAULT_SHORTCUTS: ShortcutsMap = {
   toggleRightSidePanel: {
     key: 'b',
     ctrlKey: true,
-    altKey: true,
+    shiftKey: true,
     description: '切换右侧 Side Question 边栏 (Toggle Right Side Panel)',
-    label: 'Ctrl + Alt + B',
+    label: 'Ctrl + Shift + B',
     category: 'workspace',
   },
   newSession: {
@@ -389,6 +389,7 @@ export function filterShortcutKeys(
 }
 
 const STORAGE_KEY = 'opencode_companion_shortcuts'
+const RIGHT_PANEL_SHORTCUT_SWAP_KEY = 'opencode_swap_right_panel_shortcut_v1'
 
 export function getShortcuts(): ShortcutsMap {
   try {
@@ -428,6 +429,25 @@ export function getShortcuts(): ShortcutsMap {
                 !Object.values(merged).some(shortcut => shortcut.key.toLowerCase() === key.toLowerCase() &&
                   Boolean(shortcut.ctrlKey || shortcut.metaKey) && shortcut.shiftKey && shortcut.altKey))!
               merged[k] = { ...item, key: freeKey, ctrlKey: true, metaKey: false, shiftKey: true, altKey: true, label: `Ctrl + Alt + Shift + ${freeKey}` }
+            }
+          }
+        }
+        // Swap upgrade: migrate old default Ctrl+Alt+B to Ctrl+Shift+B once
+        if (!localStorage.getItem(RIGHT_PANEL_SHORTCUT_SWAP_KEY)) {
+          if (typeof localStorage.setItem === 'function') {
+            localStorage.setItem(RIGHT_PANEL_SHORTCUT_SWAP_KEY, 'true')
+          }
+          const rawRight = parsed.toggleRightSidePanel
+          if (
+            rawRight &&
+            rawRight.key?.toLowerCase() === 'b' &&
+            Boolean(rawRight.ctrlKey || rawRight.metaKey) &&
+            Boolean(rawRight.altKey) &&
+            !rawRight.shiftKey
+          ) {
+            merged.toggleRightSidePanel = { ...DEFAULT_SHORTCUTS.toggleRightSidePanel }
+            if (typeof localStorage.setItem === 'function') {
+              localStorage.setItem(STORAGE_KEY, JSON.stringify(merged))
             }
           }
         }

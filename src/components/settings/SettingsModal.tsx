@@ -540,8 +540,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                       </div>
                       <div className="text-[11px] text-zinc-500">
                         {tr(
-                          '启用后可通过 Ctrl+Alt+B 或 /btw 在右侧多标签边栏中直接分叉完整权限的 Side Question 对话，未 Promote 前不会出现在左侧工程列表；关闭则沿用输入框上方浮窗。',
-                          'When enabled, Ctrl+Alt+B or /btw forks Side Questions into the multi-tab right panel (hidden from the left list until Promoted); when off, keeps the composer card.',
+                          '启用后可通过 Ctrl+Shift+B 或 /btw 在右侧多标签边栏中直接分叉完整权限的 Side Question 对话，未 Promote 前不会出现在左侧工程列表；关闭则沿用输入框上方浮窗。',
+                          'When enabled, Ctrl+Shift+B or /btw forks Side Questions into the multi-tab right panel (hidden from the left list until Promoted); when off, keeps the composer card.',
                           'Öffnet /btw Side Questions im rechten Multi-Tab-Panel statt über dem Eingabefeld'
                         )}
                       </div>

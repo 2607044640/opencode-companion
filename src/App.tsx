@@ -221,8 +221,8 @@ export default function App() {
         new CustomEvent('opencode-toast', {
           detail: {
             message: next
-              ? (isZh ? '已显示上方栏 (Ctrl+Shift+B)' : 'Top bar visible (Ctrl+Shift+B)')
-              : (isZh ? '已隐藏上方栏 (Ctrl+Shift+B)' : 'Top bar hidden (Ctrl+Shift+B)'),
+              ? (isZh ? '已显示上方栏 (Ctrl+Alt+B)' : 'Top bar visible (Ctrl+Alt+B)')
+              : (isZh ? '已隐藏上方栏 (Ctrl+Alt+B)' : 'Top bar hidden (Ctrl+Alt+B)'),
           },
         })
       )

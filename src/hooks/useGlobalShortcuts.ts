@@ -222,10 +222,10 @@ export function useGlobalShortcuts({
         !e.shiftKey &&
         ((e.key && e.key.toLowerCase() === 'b') || e.code === 'KeyB' || e.keyCode === 66)
 
-      if (!isZenMode && toggleRightSidePanel && (isCtrlAltB || matchesShortcut(e, shortcuts.toggleRightSidePanel))) {
+      if (!isZenMode && isCtrlAltB) {
         e.preventDefault()
         e.stopPropagation()
-        toggleRightSidePanel()
+        toggleHeader()
         return
       }
 
@@ -235,10 +235,10 @@ export function useGlobalShortcuts({
         e.shiftKey &&
         ((e.key && e.key.toLowerCase() === 'b') || e.code === 'KeyB' || e.keyCode === 66)
 
-      if (!isZenMode && isCtrlShiftB) {
+      if (!isZenMode && toggleRightSidePanel && (isCtrlShiftB || matchesShortcut(e, shortcuts.toggleRightSidePanel))) {
         e.preventDefault()
         e.stopPropagation()
-        toggleHeader()
+        toggleRightSidePanel()
         return
       }
 

@@ -535,7 +535,7 @@ export function RightSidePanel({
             type="button"
             onClick={onClosePanel}
             className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-[#1a1d26] transition-colors cursor-pointer"
-            title={tr('收起右侧边栏 (Ctrl+Alt+B)', 'Hide Side Panel (Ctrl+Alt+B)')}
+            title={tr('收起右侧边栏 (Ctrl+Shift+B)', 'Hide Side Panel (Ctrl+Shift+B)')}
           >
             <PanelRightClose className="w-3.5 h-3.5" />
           </button>

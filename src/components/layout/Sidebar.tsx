@@ -448,7 +448,7 @@ export function Sidebar({
               <Columns3 className="w-4 h-4" />
             </button>
 
-            {/* Toggle Top Bar (Ctrl+Shift+B) */}
+            {/* Toggle Top Bar (Ctrl+Alt+B) */}
             <button
               type="button"
               onClick={onToggleHeader}
@@ -460,11 +460,11 @@ export function Sidebar({
               title={
                 isZh
                   ? isHeaderVisible
-                    ? '隐藏上方栏 (Ctrl+Shift+B)'
-                    : '显示上方栏 (Ctrl+Shift+B)'
+                    ? '隐藏上方栏 (Ctrl+Alt+B)'
+                    : '显示上方栏 (Ctrl+Alt+B)'
                   : isHeaderVisible
-                  ? 'Hide Top Bar (Ctrl+Shift+B)'
-                  : 'Show Top Bar (Ctrl+Shift+B)'
+                  ? 'Hide Top Bar (Ctrl+Alt+B)'
+                  : 'Show Top Bar (Ctrl+Alt+B)'
               }
             >
               {isHeaderVisible ? <PanelTopClose className="w-4 h-4" /> : <PanelTopOpen className="w-4 h-4" />}
@@ -577,7 +577,7 @@ export function Sidebar({
             </div>
           </div>
 
-          {/* Toggle Top Bar (Ctrl+Shift+B) */}
+          {/* Toggle Top Bar (Ctrl+Alt+B) */}
           <div className="relative group">
             <button
               type="button"
@@ -590,18 +590,18 @@ export function Sidebar({
               title={
                 isZh
                   ? isHeaderVisible
-                    ? '隐藏上方栏 (Ctrl+Shift+B)'
-                    : '显示上方栏 (Ctrl+Shift+B)'
+                    ? '隐藏上方栏 (Ctrl+Alt+B)'
+                    : '显示上方栏 (Ctrl+Alt+B)'
                   : isHeaderVisible
-                  ? 'Hide Top Bar (Ctrl+Shift+B)'
-                  : 'Show Top Bar (Ctrl+Shift+B)'
+                  ? 'Hide Top Bar (Ctrl+Alt+B)'
+                  : 'Show Top Bar (Ctrl+Alt+B)'
               }
             >
               {isHeaderVisible ? <PanelTopClose className="w-4 h-4" /> : <PanelTopOpen className="w-4 h-4" />}
             </button>
             <div className="absolute left-0 top-full mt-1.5 hidden group-hover:flex items-center gap-1 px-2 py-1 rounded bg-[#1c1f26] border border-[#2d323d] text-[11px] text-[#f0f6fc] whitespace-nowrap z-50 shadow-xl pointer-events-none">
               <span>{isZh ? (isHeaderVisible ? '隐藏上方栏' : '显示上方栏') : (isHeaderVisible ? 'Hide Top Bar' : 'Show Top Bar')}</span>
-              <kbd className="text-[9px] font-mono text-zinc-400 bg-zinc-800 px-1 py-0.5 rounded">Ctrl+Shift+B</kbd>
+              <kbd className="text-[9px] font-mono text-zinc-400 bg-zinc-800 px-1 py-0.5 rounded">Ctrl+Alt+B</kbd>
             </div>
           </div>
 
