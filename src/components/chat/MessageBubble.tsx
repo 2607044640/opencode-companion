@@ -1,5 +1,5 @@
 import { useState, useMemo, useCallback, useEffect, useRef } from 'react'
-import ReactMarkdown from 'react-markdown'
+import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
 import {
@@ -19,6 +19,7 @@ import {
   MessageSquare,
   CornerUpLeft,
   FilePlus2,
+  Network,
 } from 'lucide-react'
 import type { Message, TextPart, ReasoningPart, ToolPart, FilePart, MessagePart } from '../../types/opencode'
 import { extractRelayErrorMessage, isAbortError } from '../../services/api'
@@ -338,6 +339,14 @@ function MarkdownCodeBlock({ children, isZenMode, node, ...props }: MarkdownCode
   )
 }
 
+export function markdownUrlTransform(url: string): string {
+  const trimmed = String(url || '').trim()
+  if (trimmed.startsWith('sidecar://') || trimmed.startsWith('opencode://')) {
+    return trimmed
+  }
+  return defaultUrlTransform(url)
+}
+
 export function createMarkdownComponents(isZenMode?: boolean, onOpenFile?: (target: string) => void) {
   return {
     table: ({ children, ...props }: any) => (
@@ -483,6 +492,30 @@ export function createMarkdownComponents(isZenMode?: boolean, onOpenFile?: (targ
       )
     },
     a: ({ href, children }: any) => {
+      const normalizedHref = String(href || '').trim()
+      if (
+        normalizedHref.startsWith('sidecar://swarm/swarm_board') ||
+        normalizedHref.startsWith('opencode://swarm')
+      ) {
+        return (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.preventDefault()
+              e.stopPropagation()
+              window.dispatchEvent(
+                new CustomEvent('opencode:open-swarm-panel', { detail: { tab: 'overview' } })
+              )
+            }}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 my-0.5 rounded-lg bg-[#171923] hover:bg-violet-950/60 border border-[#2c3144] hover:border-violet-500/50 text-zinc-100 hover:text-violet-100 text-xs font-medium transition-colors cursor-pointer shadow-xs align-middle"
+            title={tr('在右侧边栏打开 Swarm 蜂群面板', 'Open the Swarm UI in Right Side Panel')}
+          >
+            <Network className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <span>{children || 'Open the Swarm UI'}</span>
+          </button>
+        )
+      }
+
       const isSessionLink =
         Boolean(href) &&
         (href!.startsWith('/?session=') ||
@@ -1448,6 +1481,7 @@ export function MessageBubble({
                         <ReactMarkdown
                           remarkPlugins={[remarkGfm]}
                           rehypePlugins={[rehypeHighlight]}
+                          urlTransform={markdownUrlTransform}
                           components={markdownComponents}
                         >
                           {text}
@@ -1625,6 +1659,7 @@ export function MessageBubble({
                           <ReactMarkdown
                             remarkPlugins={[remarkGfm]}
                             rehypePlugins={[rehypeHighlight]}
+                            urlTransform={markdownUrlTransform}
                             components={markdownComponents}
                           >
                             {seg.content}

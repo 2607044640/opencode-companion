@@ -24,6 +24,7 @@ Load `docs/modules/<file>.md` only when changing that subsystem. Do not concaten
 | LayoutModes | [docs/modules/layout-modes.md](docs/modules/layout-modes.md) | Sidebar, tabs, Ctrl+K search, Ctrl+F find, F11 zen, shortcuts, 2s countdown lock. |
 | RelayGateway | [docs/modules/relay-gateway.md](docs/modules/relay-gateway.md) | Model selector, provider config, relay billing hub, settings token field. |
 | FeatureFlags | [docs/modules/plugin-system.md](docs/modules/plugin-system.md) | `UserPreferences` visibility toggles. No `src/plugins/` registry in this repo. |
+| SwarmMode | [docs/modules/swarm-mode.md](docs/modules/swarm-mode.md) | Antigravity-style multi-agent Swarm drawer (`Ctrl+Shift+G`), `/api/swarm/*` host routes, worker sidebar isolation, and `z-swarm-orchestrator.js` jail plugin. |
 
 Runtime operations: host service scripts in root; daemon configuration managed via WSL2 backend.
 

@@ -36,9 +36,11 @@ export interface ShortcutItem {
 export interface ShortcutsMap {
   toggleSessionBoard: ShortcutItem
   toggleSubagentTopology: ShortcutItem
+  toggleSwarmBoard: ShortcutItem
   zenMode: ShortcutItem
   toggleSidebar: ShortcutItem
   toggleRightSidePanel: ShortcutItem
+  maximizeSidePanel: ShortcutItem
   newSession: ShortcutItem
   nextTab: ShortcutItem
   prevTab: ShortcutItem
@@ -78,6 +80,7 @@ export interface ShortcutsMap {
 export const DEFAULT_SHORTCUTS: ShortcutsMap = {
   toggleSessionBoard: { key: 'a', ctrlKey: true, shiftKey: true, description: '会话整理看板 (Session Board)', label: 'Ctrl + Shift + A', category: 'workspace' },
   toggleSubagentTopology: { key: 'q', ctrlKey: true, shiftKey: true, description: '子代理拓扑 (Subagent Topology)', label: 'Ctrl + Shift + Q', category: 'workspace' },
+  toggleSwarmBoard: { key: 'g', ctrlKey: true, shiftKey: true, description: 'Swarm 蜂群总览与留言板 (Toggle Swarm Board)', label: 'Ctrl + Shift + G', category: 'workspace' },
   zenMode: {
     key: 'F11',
     description: '沉浸全屏阅读',
@@ -156,8 +159,16 @@ export const DEFAULT_SHORTCUTS: ShortcutsMap = {
     key: 'b',
     ctrlKey: true,
     shiftKey: true,
-    description: '切换右侧 Side Question 边栏 (Toggle Right Side Panel)',
+    description: '切换右侧 Side Question / Swarm 边栏 (Toggle Right Side Panel)',
     label: 'Ctrl + Shift + B',
+    category: 'workspace',
+  },
+  maximizeSidePanel: {
+    key: 'm',
+    ctrlKey: true,
+    shiftKey: true,
+    description: '最大化/还原右侧边栏 (Maximize/Restore Right Side Panel)',
+    label: 'Ctrl + Shift + M',
     category: 'workspace',
   },
   newSession: {

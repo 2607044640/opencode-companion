@@ -18,6 +18,8 @@ interface TabContextMenuProps {
   canReopen: boolean
   onRename?: (sessionId: string) => void
   onShowInMap?: () => void
+  showPinOption?: boolean
+  showUnreadOption?: boolean
 }
 
 export function TabContextMenu({
@@ -34,6 +36,8 @@ export function TabContextMenu({
   canReopen,
   onRename,
   onShowInMap,
+  showPinOption = true,
+  showUnreadOption = true,
 }: TabContextMenuProps) {
   const { lang } = useI18n()
   const isZh = lang === 'zh-CN'
@@ -178,45 +182,49 @@ export function TabContextMenu({
       <div className="h-px bg-zinc-800/60 my-1" />
 
       {/* Pin / Unpin Tab */}
-      <button
-        type="button"
-        onClick={() => {
-          togglePinSessionId(tabId)
-          onClose()
-        }}
-        className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-zinc-200 hover:text-sky-300 hover:bg-zinc-800/80 transition-colors cursor-pointer"
-      >
-        <span className="flex items-center gap-2">
-          <Pin className="w-3.5 h-3.5 text-sky-400" />
-          <span>
-            {isSessionPinned(tabId, getPinnedSessionIds())
-              ? (isZh ? '取消置顶' : 'Unpin Tab')
-              : (isZh ? '置顶会话' : 'Pin Tab')}
+      {showPinOption && (
+        <button
+          type="button"
+          onClick={() => {
+            togglePinSessionId(tabId)
+            onClose()
+          }}
+          className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-zinc-200 hover:text-sky-300 hover:bg-zinc-800/80 transition-colors cursor-pointer"
+        >
+          <span className="flex items-center gap-2">
+            <Pin className="w-3.5 h-3.5 text-sky-400" />
+            <span>
+              {isSessionPinned(tabId, getPinnedSessionIds())
+                ? (isZh ? '取消置顶' : 'Unpin Tab')
+                : (isZh ? '置顶会话' : 'Pin Tab')}
+            </span>
           </span>
-        </span>
-        <span className="text-[10px] font-mono text-zinc-500">Ctrl+Shift+P</span>
-      </button>
+          <span className="text-[10px] font-mono text-zinc-500">Ctrl+Shift+P</span>
+        </button>
+      )}
 
       {/* Mark Unread / Mark Read */}
-      <button
-        type="button"
-        onClick={() => {
-          if (isSessionUnread(tabId, unreadSessionIds || [])) {
-            markSessionRead(tabId)
-          } else {
-            markSessionUnread(tabId)
-          }
-          onClose()
-        }}
-        className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-zinc-200 hover:text-sky-300 hover:bg-zinc-800/80 transition-colors cursor-pointer"
-      >
-        <Bookmark className="w-3.5 h-3.5 text-sky-400" />
-        <span>
-          {isSessionUnread(tabId, unreadSessionIds || [])
-            ? (isZh ? '标为已读' : 'Mark as Read')
-            : (isZh ? '标为未读' : 'Mark Unread')}
-        </span>
-      </button>
+      {showUnreadOption && (
+        <button
+          type="button"
+          onClick={() => {
+            if (isSessionUnread(tabId, unreadSessionIds || [])) {
+              markSessionRead(tabId)
+            } else {
+              markSessionUnread(tabId)
+            }
+            onClose()
+          }}
+          className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-zinc-200 hover:text-sky-300 hover:bg-zinc-800/80 transition-colors cursor-pointer"
+        >
+          <Bookmark className="w-3.5 h-3.5 text-sky-400" />
+          <span>
+            {isSessionUnread(tabId, unreadSessionIds || [])
+              ? (isZh ? '标为已读' : 'Mark as Read')
+              : (isZh ? '标为未读' : 'Mark Unread')}
+          </span>
+        </button>
+      )}
 
       {/* Rename */}
       {onRename && (

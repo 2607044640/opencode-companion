@@ -6,6 +6,7 @@ import {
   Globe,
   HelpCircle,
   Users,
+  Network,
   BookOpen,
   Zap,
   MessageSquareQuote,
@@ -41,6 +42,8 @@ function getCommandIcon(iconName: string) {
       return <HelpCircle className="w-3.5 h-3.5 text-violet-400" />
     case 'Users':
       return <Users className="w-3.5 h-3.5 text-indigo-400" />
+    case 'Network':
+      return <Network className="w-3.5 h-3.5 text-violet-400" />
     case 'BookOpen':
       return <BookOpen className="w-3.5 h-3.5 text-teal-400" />
     case 'Zap':

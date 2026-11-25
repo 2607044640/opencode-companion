@@ -6,11 +6,10 @@ import {
   FilePlus2,
   GitBranch,
   HelpCircle,
-  History,
   Loader2,
   Maximize2,
   Minimize2,
-  PanelRightClose,
+  Network,
   Plus,
   Search,
   Send,
@@ -31,6 +30,7 @@ import { calculateDropPosition, type DropPosition } from '../../utils/tab-reorde
 import { AntigravityRunningIndicator } from '../common/SessionStatusIndicator'
 import { ChatTimeline } from './ChatTimeline'
 import { PromptInput } from './PromptInput'
+import { TabContextMenu } from '../layout/TabContextMenu'
 import {
   clampSidePanelWidth,
   type SidePanelViewMode,
@@ -79,14 +79,19 @@ export interface RightSidePanelProps {
   sideIsReconcilingIdle: boolean
   sideReverting: boolean
   // Actions
-  onClosePanel: () => void
   onToggleMaximize: () => void
   onResizeWidth: (width: number) => void
   onSetViewMode: (mode: SidePanelViewMode) => void
   onSelectTab: (sessionId: string) => void
-  onCloseTab: (sessionId: string, options?: { collapseIfEmpty?: boolean }) => void
+  onCloseTab: (
+    sessionId: string,
+    options?: { collapseIfEmpty?: boolean; hasSwarmTab?: boolean }
+  ) => void
+  onCloseOtherTabs?: (sessionId: string) => void
+  onCloseTabsToRight?: (sessionId: string) => void
   onReopenClosedTab: () => void
   onReorderTabs: (sourceId: string, targetId: string, position: DropPosition) => void
+  maximizeShortcutLabel?: string
   onRenameThread: (sessionId: string, newTitle: string) => Promise<void> | void
   onAskNewSideQuestion: (
     question: string,
@@ -117,6 +122,11 @@ export interface RightSidePanelProps {
   onSendToMainDraft: (tabTitle: string, answerText: string) => void
   onInjectToMainContext: (parentSessionId: string, tabTitle: string, answerText: string) => void
   draftRequest?: SidePanelDraftRequest | null
+  showSwarmTab?: boolean
+  isSwarmLive?: boolean
+  swarmWorkingCount?: number
+  swarmActiveCount?: number
+  swarmNode?: React.ReactNode
 }
 
 function extractLatestAssistantText(messages: Message[]): string {
@@ -162,14 +172,16 @@ export function RightSidePanel({
   sideIsSending,
   sideIsReconcilingIdle,
   sideReverting,
-  onClosePanel,
   onToggleMaximize,
   onResizeWidth,
   onSetViewMode,
   onSelectTab,
   onCloseTab,
+  onCloseOtherTabs,
+  onCloseTabsToRight,
   onReopenClosedTab,
   onReorderTabs,
+  maximizeShortcutLabel = 'Ctrl+Shift+M',
   onRenameThread,
   onAskNewSideQuestion,
   onSendFollowUp,
@@ -184,6 +196,11 @@ export function RightSidePanel({
   onSendToMainDraft,
   onInjectToMainContext,
   draftRequest,
+  showSwarmTab = false,
+  isSwarmLive = false,
+  swarmWorkingCount = 0,
+  swarmActiveCount = 0,
+  swarmNode,
 }: RightSidePanelProps) {
   const { tr } = useI18n()
   const [editingTabId, setEditingTabId] = useState<string | null>(null)
@@ -202,12 +219,63 @@ export function RightSidePanel({
   const [isCreatingNew, setIsCreatingNew] = useState(false)
   const [isSendMainMenuOpen, setIsSendMainMenuOpen] = useState(false)
   const [isResizing, setIsResizing] = useState(false)
+  const [wcoRightInsetPx, setWcoRightInsetPx] = useState(0)
+  const [tabContextMenu, setTabContextMenu] = useState<{
+    tabId: string
+    title: string
+    x: number
+    y: number
+  } | null>(null)
 
+  const panelRef = useRef<HTMLElement>(null)
   const newQuestionInputRef = useRef<HTMLTextAreaElement>(null)
   const sendMainMenuRef = useRef<HTMLDivElement>(null)
   const lastDraftTimestampRef = useRef<number>(0)
   const isComposingRef = useRef(false)
   const lastCompositionEndRef = useRef(0)
+
+  useEffect(() => {
+    if (!isOpen || !isActivePane) return
+    const el = panelRef.current
+    if (!el) return
+    const activeEl = document.activeElement
+    if (!activeEl || !el.contains(activeEl)) {
+      el.focus({ preventScroll: true })
+    }
+  }, [isOpen, isActivePane])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const nav = navigator as Navigator & {
+      windowControlsOverlay?: {
+        visible?: boolean
+        getTitlebarAreaRect?: () => DOMRect
+        addEventListener?: (type: string, listener: EventListener) => void
+        removeEventListener?: (type: string, listener: EventListener) => void
+      }
+    }
+    const computeInset = () => {
+      const wco = nav.windowControlsOverlay
+      if (wco?.visible && typeof wco.getTitlebarAreaRect === 'function') {
+        const rect = wco.getTitlebarAreaRect()
+        const inset = Math.max(0, Math.ceil(window.innerWidth - rect.right))
+        setWcoRightInsetPx(inset > 0 ? inset : 220)
+        return
+      }
+      const matchesWco =
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(display-mode: window-controls-overlay)').matches
+      setWcoRightInsetPx(matchesWco ? 220 : 0)
+    }
+    computeInset()
+    window.addEventListener('resize', computeInset)
+    const wco = nav.windowControlsOverlay
+    wco?.addEventListener?.('geometrychange', computeInset)
+    return () => {
+      window.removeEventListener('resize', computeInset)
+      wco?.removeEventListener?.('geometrychange', computeInset)
+    }
+  }, [isOpen, isMaximized, panelWidth])
 
   const threadMap = useMemo(() => {
     const map = new Map<string, SideQuestionThreadRecord>()
@@ -323,10 +391,242 @@ export function RightSidePanel({
     [sideMessages]
   )
 
+  const hasSwarmTab = Boolean(showSwarmTab && swarmNode)
+  const isWcoActive = wcoRightInsetPx > 0
+  const cssWcoInset = 'calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw))'
+  const topStripPaddingRight =
+    wcoRightInsetPx > 0 ? `max(${wcoRightInsetPx}px, ${cssWcoInset})` : cssWcoInset
+
   if (!isOpen) return null
+
+  const maximizeButtonNode = (
+    <button
+      type="button"
+      onClick={onToggleMaximize}
+      className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-[#1a1d26] transition-colors cursor-pointer shrink-0"
+      title={
+        isMaximized
+          ? `${tr('还原右侧边栏宽度', 'Restore Pane')} (${maximizeShortcutLabel})`
+          : `${tr('全屏放大右侧边栏', 'Maximize Pane')} (${maximizeShortcutLabel})`
+      }
+    >
+      {isMaximized ? (
+        <Minimize2 className="w-3.5 h-3.5 text-sky-400" />
+      ) : (
+        <Maximize2 className="w-3.5 h-3.5" />
+      )}
+    </button>
+  )
+
+  const swarmTabButtonNode = hasSwarmTab ? (
+    <button
+      type="button"
+      onClick={() => onSetViewMode('swarm')}
+      className={`group flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs cursor-pointer transition-all shrink-0 border ${
+        viewMode === 'swarm'
+          ? 'bg-[#1b1f2c] text-zinc-100 border-[#2e354a] shadow-sm'
+          : 'bg-transparent text-zinc-400 hover:text-zinc-200 hover:bg-[#161822] border-transparent'
+      }`}
+      title={tr('Swarm 蜂群协作总览 / 留言板 / 成员 / 拓扑 (Ctrl+Shift+G)', 'Swarm Overview / Board / Members / Graph (Ctrl+Shift+G)')}
+    >
+      <Network
+        className={`w-3.5 h-3.5 shrink-0 ${
+          swarmWorkingCount > 0
+            ? 'text-emerald-400 animate-pulse'
+            : isSwarmLive
+              ? 'text-amber-400'
+              : viewMode === 'swarm'
+                ? 'text-amber-300'
+                : 'text-zinc-400'
+        }`}
+      />
+      <span className="font-medium">Swarm</span>
+      {isSwarmLive && swarmActiveCount > 0 && (
+        <span className="px-1 py-0.2 rounded bg-violet-500/20 text-violet-200 text-[10px] font-mono leading-none">
+          {swarmWorkingCount > 0 ? `${swarmWorkingCount}/${swarmActiveCount}` : swarmActiveCount}
+        </span>
+      )}
+    </button>
+  ) : null
+
+  const scrollableTabsNode = (
+    <div
+      onWheel={(e) => {
+        if (e.deltaY !== 0 && e.currentTarget) {
+          e.currentTarget.scrollLeft += e.deltaY
+        }
+      }}
+      className="flex items-center gap-1 flex-1 min-w-0 overflow-x-auto no-scrollbar"
+    >
+      {openTabIds.map((tabId) => {
+        const thread = threadMap.get(tabId)
+        const title = thread?.title || 'Side Question'
+        const isActive = viewMode === 'chat' && activeSideSessionId === tabId
+        const isRunning = busySessionIds.includes(tabId)
+        const isEditing = editingTabId === tabId
+        const dropPos = dropTarget?.tabId === tabId ? dropTarget.position : null
+
+        return (
+          <div
+            key={tabId}
+            draggable={!isEditing}
+            onDragStart={(e) => {
+              if (isEditing) {
+                e.preventDefault()
+                return
+              }
+              e.dataTransfer.effectAllowed = 'move'
+              e.dataTransfer.setData('text/plain', tabId)
+              setDraggedTabId(tabId)
+            }}
+            onDragOver={(e) => {
+              e.preventDefault()
+              e.dataTransfer.dropEffect = 'move'
+              if (!draggedTabId || draggedTabId === tabId) return
+              const pos = calculateDropPosition(
+                e.clientX,
+                e.currentTarget.getBoundingClientRect()
+              )
+              setDropTarget({ tabId, position: pos })
+            }}
+            onDragLeave={() => {
+              if (dropTarget?.tabId === tabId) setDropTarget(null)
+            }}
+            onDrop={(e) => {
+              e.preventDefault()
+              e.stopPropagation()
+              if (draggedTabId && draggedTabId !== tabId) {
+                const pos = calculateDropPosition(
+                  e.clientX,
+                  e.currentTarget.getBoundingClientRect()
+                )
+                onReorderTabs(draggedTabId, tabId, pos)
+              }
+              setDraggedTabId(null)
+              setDropTarget(null)
+            }}
+            onDragEnd={() => {
+              setDraggedTabId(null)
+              setDropTarget(null)
+            }}
+            onClick={() => onSelectTab(tabId)}
+            onContextMenu={(e) => {
+              e.preventDefault()
+              e.stopPropagation()
+              setTabContextMenu({
+                tabId,
+                title,
+                x: e.clientX,
+                y: e.clientY,
+              })
+            }}
+            onDoubleClick={(e) => {
+              e.stopPropagation()
+              setEditingTabId(tabId)
+              setEditingTitle(title)
+            }}
+            onAuxClick={(e) => {
+              if (e.button === 1) {
+                e.preventDefault()
+                e.stopPropagation()
+                onCloseTab(tabId, { collapseIfEmpty: false, hasSwarmTab })
+              }
+            }}
+            onMouseDown={(e) => {
+              if (e.button === 1) {
+                e.preventDefault()
+              }
+            }}
+            className={`group relative flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs cursor-pointer transition-all max-w-[190px] shrink-0 border ${
+              dropPos === 'before'
+                ? 'border-l-2 border-l-sky-400'
+                : dropPos === 'after'
+                ? 'border-r-2 border-r-sky-400'
+                : ''
+            } ${
+              isActive
+                ? 'bg-[#1b1f2c] text-zinc-100 border-[#2e354a] shadow-sm'
+                : 'bg-transparent text-zinc-400 hover:text-zinc-200 hover:bg-[#161822] border-transparent'
+            }`}
+            title={`${title} (${tr('双击重命名 / 中键关闭', 'Double-click to rename / Middle-click to close')})`}
+          >
+            {isRunning ? (
+              <AntigravityRunningIndicator />
+            ) : thread?.kind === 'swarm-worker' ? (
+              <Network
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  isActive ? 'text-violet-400' : 'text-violet-400/75'
+                }`}
+              />
+            ) : (
+              <HelpCircle
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  isActive ? 'text-sky-400' : 'text-zinc-500'
+                }`}
+              />
+            )}
+
+            {isEditing ? (
+              <input
+                type="text"
+                value={editingTitle}
+                onChange={(e) => setEditingTitle(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    handleCommitRename(tabId)
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    setEditingTabId(null)
+                  }
+                }}
+                onBlur={() => handleCommitRename(tabId)}
+                onClick={(e) => e.stopPropagation()}
+                autoFocus
+                className="bg-[#0f1115] text-zinc-100 border border-sky-500/60 rounded px-1 py-0.5 text-xs outline-none w-[110px]"
+              />
+            ) : (
+              <span className="truncate font-medium">{title}</span>
+            )}
+
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                onCloseTab(tabId, { collapseIfEmpty: false, hasSwarmTab })
+              }}
+              className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-zinc-700/70 hover:text-zinc-100 text-zinc-400 transition-opacity shrink-0 cursor-pointer"
+              title={tr('关闭标签 (Ctrl+W)', 'Close tab (Ctrl+W)')}
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </div>
+        )
+      })}
+
+      {/* + New Side Question / Overview Toggle */}
+      <button
+        type="button"
+        onClick={() => onSetViewMode(viewMode === 'overview' && activeSideSessionId ? 'chat' : 'overview')}
+        className={`p-1.5 rounded-lg transition-colors shrink-0 cursor-pointer flex items-center gap-1 text-xs ${
+          viewMode === 'overview'
+            ? 'bg-sky-950/60 text-sky-300 border border-sky-700/50'
+            : 'text-zinc-400 hover:text-zinc-100 hover:bg-[#1a1d26]'
+        }`}
+        title={tr('新建 Side Question / 打开列表总览', 'New Side Question / Overview')}
+      >
+        <Plus className="w-3.5 h-3.5" />
+      </button>
+    </div>
+  )
 
   return (
     <aside
+      ref={panelRef}
+      tabIndex={-1}
       data-right-side-panel="true"
       onPointerDownCapture={onActivatePane}
       onFocusCapture={onActivatePane}
@@ -335,7 +635,9 @@ export function RightSidePanel({
         isMaximized
           ? 'flex-1 w-full min-w-0'
           : 'shrink-0 min-w-[340px] max-w-[85vw]'
-      } relative h-full flex flex-col bg-[#0f0f15] border-l border-[#1f1f2c] text-zinc-100 select-none overflow-hidden`}
+      } relative h-full flex flex-col bg-[#0f0f15] border-l ${
+        isActivePane ? 'border-l-sky-500/45' : 'border-[#1f1f2c]'
+      } text-zinc-100 select-none overflow-hidden outline-none`}
     >
       {/* Left Edge Resize Splitter */}
       {!isMaximized && (
@@ -348,202 +650,47 @@ export function RightSidePanel({
         />
       )}
 
-      {/* Top Multi-Tab Strip (Antigravity Side Panel style, aligned with Header h-12) */}
-      <div className="h-12 border-b border-[#1f1f2c] bg-[#0f0f15] flex items-center justify-between px-2 gap-1.5 shrink-0">
-        <div
-          onWheel={(e) => {
-            if (e.deltaY !== 0 && e.currentTarget) {
-              e.currentTarget.scrollLeft += e.deltaY
-            }
-          }}
-          className="flex items-center gap-1 flex-1 min-w-0 overflow-x-auto no-scrollbar"
-        >
-          {openTabIds.map((tabId) => {
-            const thread = threadMap.get(tabId)
-            const title = thread?.title || 'Side Question'
-            const isActive = viewMode === 'chat' && activeSideSessionId === tabId
-            const isRunning = busySessionIds.includes(tabId)
-            const isEditing = editingTabId === tabId
-            const dropPos = dropTarget?.tabId === tabId ? dropTarget.position : null
-
-            return (
-              <div
-                key={tabId}
-                draggable={!isEditing}
-                onDragStart={(e) => {
-                  if (isEditing) {
-                    e.preventDefault()
-                    return
-                  }
-                  e.dataTransfer.effectAllowed = 'move'
-                  e.dataTransfer.setData('text/plain', tabId)
-                  setDraggedTabId(tabId)
-                }}
-                onDragOver={(e) => {
-                  e.preventDefault()
-                  e.dataTransfer.dropEffect = 'move'
-                  if (!draggedTabId || draggedTabId === tabId) return
-                  const pos = calculateDropPosition(
-                    e.clientX,
-                    e.currentTarget.getBoundingClientRect()
-                  )
-                  setDropTarget({ tabId, position: pos })
-                }}
-                onDragLeave={() => {
-                  if (dropTarget?.tabId === tabId) setDropTarget(null)
-                }}
-                onDrop={(e) => {
-                  e.preventDefault()
-                  e.stopPropagation()
-                  if (draggedTabId && draggedTabId !== tabId) {
-                    const pos = calculateDropPosition(
-                      e.clientX,
-                      e.currentTarget.getBoundingClientRect()
-                    )
-                    onReorderTabs(draggedTabId, tabId, pos)
-                  }
-                  setDraggedTabId(null)
-                  setDropTarget(null)
-                }}
-                onDragEnd={() => {
-                  setDraggedTabId(null)
-                  setDropTarget(null)
-                }}
-                onClick={() => onSelectTab(tabId)}
-                onDoubleClick={(e) => {
-                  e.stopPropagation()
-                  setEditingTabId(tabId)
-                  setEditingTitle(title)
-                }}
-                onAuxClick={(e) => {
-                  if (e.button === 1) {
-                    e.preventDefault()
-                    e.stopPropagation()
-                    onCloseTab(tabId, { collapseIfEmpty: true })
-                  }
-                }}
-                className={`group relative flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs cursor-pointer transition-all max-w-[190px] shrink-0 border ${
-                  dropPos === 'before'
-                    ? 'border-l-2 border-l-sky-400'
-                    : dropPos === 'after'
-                    ? 'border-r-2 border-r-sky-400'
-                    : ''
-                } ${
-                  isActive
-                    ? 'bg-[#1b1f2c] text-zinc-100 border-[#2e354a] shadow-sm'
-                    : 'bg-transparent text-zinc-400 hover:text-zinc-200 hover:bg-[#161822] border-transparent'
-                }`}
-                title={`${title} (${tr('双击重命名 / 中键关闭', 'Double-click to rename / Middle-click to close')})`}
-              >
-                {isRunning ? (
-                  <AntigravityRunningIndicator />
-                ) : (
-                  <HelpCircle
-                    className={`w-3.5 h-3.5 shrink-0 ${
-                      isActive ? 'text-sky-400' : 'text-zinc-500'
-                    }`}
-                  />
-                )}
-
-                {isEditing ? (
-                  <input
-                    type="text"
-                    value={editingTitle}
-                    onChange={(e) => setEditingTitle(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.nativeEvent.isComposing || e.keyCode === 229) return
-                      if (e.key === 'Enter') {
-                        e.preventDefault()
-                        e.stopPropagation()
-                        handleCommitRename(tabId)
-                      } else if (e.key === 'Escape') {
-                        e.preventDefault()
-                        e.stopPropagation()
-                        setEditingTabId(null)
-                      }
-                    }}
-                    onBlur={() => handleCommitRename(tabId)}
-                    onClick={(e) => e.stopPropagation()}
-                    autoFocus
-                    className="bg-[#0f1115] text-zinc-100 border border-sky-500/60 rounded px-1 py-0.5 text-xs outline-none w-[110px]"
-                  />
-                ) : (
-                  <span className="truncate font-medium">{title}</span>
-                )}
-
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    onCloseTab(tabId, { collapseIfEmpty: true })
-                  }}
-                  className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-zinc-700/70 hover:text-zinc-100 text-zinc-400 transition-opacity shrink-0 cursor-pointer"
-                  title={tr('关闭标签（不会删除记录，可从 + 列表重开）', 'Close tab (kept in Overview)')}
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </div>
-            )
-          })}
-
-          {/* + New Side Question / Overview Toggle */}
-          <button
-            type="button"
-            onClick={() => onSetViewMode(viewMode === 'overview' && activeSideSessionId ? 'chat' : 'overview')}
-            className={`p-1.5 rounded-lg transition-colors shrink-0 cursor-pointer flex items-center gap-1 text-xs ${
-              viewMode === 'overview'
-                ? 'bg-sky-950/60 text-sky-300 border border-sky-700/50'
-                : 'text-zinc-400 hover:text-zinc-100 hover:bg-[#1a1d26]'
+      {isWcoActive ? (
+        <div className="shrink-0 flex flex-col bg-[#0f0f15]">
+          {/* Row 1 (WCO Titlebar Level): ONLY 1 Maximize/Restore button + pinned [Swarm], leaving right ~220px clear for Edge OS caption buttons */}
+          <div
+            style={{ paddingRight: topStripPaddingRight, minHeight: 'env(titlebar-area-height, 40px)' }}
+            className={`h-10 border-b border-[#191b27] flex items-center px-2 gap-1.5 shrink-0 ${
+              isActivePane ? 'shadow-[inset_0_2px_0_rgba(56,189,248,0.55)]' : ''
             }`}
-            title={tr('新建 Side Question / 打开列表总览', 'New Side Question / Overview')}
           >
-            <Plus className="w-3.5 h-3.5" />
-          </button>
+            {maximizeButtonNode}
+            {swarmTabButtonNode}
+          </div>
+
+          {/* Row 2 (Full-width Tab Strip below Edge caption bar): zero overlap at any width */}
+          <div
+            className={`h-10 border-b flex items-center px-2 gap-1.5 shrink-0 transition-colors ${
+              isActivePane ? 'border-b-sky-500/45' : 'border-b-[#1f1f2c]'
+            }`}
+          >
+            {scrollableTabsNode}
+          </div>
         </div>
-
-        {/* Right Controls: Reopen Closed, Maximize/Restore, Close Panel */}
-        <div className="flex items-center gap-1 shrink-0">
-          {canReopenClosedTab && (
-            <button
-              type="button"
-              onClick={onReopenClosedTab}
-              className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-[#1a1d26] transition-colors cursor-pointer"
-              title={tr('重新打开刚关闭的 Side Question 标签', 'Reopen last closed Side Question tab')}
-            >
-              <History className="w-3.5 h-3.5" />
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={onToggleMaximize}
-            className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-[#1a1d26] transition-colors cursor-pointer"
-            title={
-              isMaximized
-                ? tr('还原右侧边栏宽度', 'Restore Side Panel width')
-                : tr('最大化右侧边栏', 'Maximize Side Panel')
-            }
-          >
-            {isMaximized ? (
-              <Minimize2 className="w-3.5 h-3.5 text-sky-400" />
-            ) : (
-              <Maximize2 className="w-3.5 h-3.5" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={onClosePanel}
-            className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-[#1a1d26] transition-colors cursor-pointer"
-            title={tr('收起右侧边栏 (Ctrl+Shift+B)', 'Hide Side Panel (Ctrl+Shift+B)')}
-          >
-            <PanelRightClose className="w-3.5 h-3.5" />
-          </button>
+      ) : (
+        <div
+          style={{ paddingRight: topStripPaddingRight }}
+          className={`h-12 border-b bg-[#0f0f15] flex items-center px-2 gap-1.5 shrink-0 transition-colors ${
+            isActivePane
+              ? 'border-b-sky-500/45 shadow-[inset_0_2px_0_rgba(56,189,248,0.55)]'
+              : 'border-b-[#1f1f2c]'
+          }`}
+        >
+          {maximizeButtonNode}
+          {swarmTabButtonNode}
+          {scrollableTabsNode}
         </div>
-      </div>
+      )}
 
-      {/* Chat View vs Overview View */}
-      {viewMode === 'chat' && activeThread && activeSideSession ? (
+      {/* Swarm View vs Chat View vs Overview View */}
+      {viewMode === 'swarm' && swarmNode ? (
+        swarmNode
+      ) : viewMode === 'chat' && activeThread && activeSideSession ? (
         <div className="flex-1 flex flex-col min-h-0 bg-[#111219]">
           {/* Active Side Question Subheader (Title + Stop + Send to Main + Promote + Delete + Origin Anchor) */}
           <div className="px-3 py-2 border-b border-[#1f1f2c] bg-[#13141c] flex flex-col gap-1.5 shrink-0">
@@ -556,11 +703,21 @@ export function RightSidePanel({
                 className="flex items-center gap-1.5 min-w-0 cursor-text"
                 title={activeThread.title}
               >
-                <span className="text-[11px] font-semibold text-sky-400 shrink-0">
-                  Side Question:
+                <span
+                  className={
+                    activeThread.kind === 'swarm-worker'
+                      ? 'text-[11px] font-semibold text-violet-400 shrink-0'
+                      : 'text-[11px] font-semibold text-sky-400 shrink-0'
+                  }
+                >
+                  {activeThread.kind === 'swarm-worker' ? 'Swarm Worker:' : 'Side Question:'}
                 </span>
                 <span className="text-xs font-medium text-zinc-100 truncate">
-                  {activeThread.title}
+                  {activeThread.kind === 'swarm-worker' && activeThread.title.startsWith('[Swarm:')
+                    ? activeThread.swarmMemberName
+                      ? `@${activeThread.swarmMemberName}`
+                      : activeThread.title
+                    : activeThread.title}
                 </span>
               </div>
 
@@ -639,38 +796,53 @@ export function RightSidePanel({
                   </div>
                 )}
 
-                {/* Prominent Promote to Conversation Button */}
+                {/* Prominent Promote to Conversation Button (available for Side Questions & Swarm Workers) */}
                 <button
                   type="button"
                   disabled={isSideBusy || promotingSessionId === activeThread.sessionId}
                   onClick={() => void onPromoteThread(activeThread.sessionId)}
-                  className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-sky-600/20 hover:bg-sky-500/30 border border-sky-500/50 text-sky-200 hover:text-white text-[11px] font-semibold cursor-pointer transition-all disabled:opacity-45 disabled:cursor-not-allowed shadow-sm"
-                  title={tr(
-                    '将当前 Side Question 转为正式独立对话并显示到左侧工程列表',
-                    'Promote to full conversation and add to main sidebar'
-                  )}
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-semibold cursor-pointer transition-all disabled:opacity-45 disabled:cursor-not-allowed shadow-sm ${
+                    activeThread.kind === 'swarm-worker'
+                      ? 'bg-violet-600/20 hover:bg-violet-500/30 border-violet-500/50 text-violet-200 hover:text-white'
+                      : 'bg-sky-600/20 hover:bg-sky-500/30 border-sky-500/50 text-sky-200 hover:text-white'
+                  }`}
+                  title={
+                    activeThread.kind === 'swarm-worker'
+                      ? tr(
+                          '将此 Swarm Worker 原地升级为正式独立对话并显示到左侧工程列表与搜索中',
+                          'Promote Swarm Worker in place to a first-class conversation in sidebar & search'
+                        )
+                      : tr(
+                          '将当前 Side Question 转为正式独立对话并显示到左侧工程列表',
+                          'Promote to full conversation and add to main sidebar'
+                        )
+                  }
                 >
                   {promotingSessionId === activeThread.sessionId ? (
-                    <Loader2 className="w-3 h-3 animate-spin text-sky-300" />
+                    <Loader2 className="w-3 h-3 animate-spin" />
                   ) : (
-                    <ArrowUpRight className="w-3 h-3 text-sky-300" />
+                    <ArrowUpRight className="w-3 h-3" />
                   )}
                   <span>{tr('Promote to Conversation', 'Promote to Conversation')}</span>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => void onDeleteThread(activeThread.sessionId)}
-                  className="p-1.5 rounded-md text-zinc-400 hover:text-rose-400 hover:bg-rose-950/40 transition-colors cursor-pointer"
-                  title={tr('永久删除此 Side Question', 'Delete Side Question')}
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
+                {activeThread.kind !== 'swarm-worker' && (
+                  <button
+                    type="button"
+                    onClick={() => void onDeleteThread(activeThread.sessionId)}
+                    className="p-1.5 rounded-md text-zinc-400 hover:text-rose-400 hover:bg-rose-950/40 transition-colors cursor-pointer"
+                    title={tr('永久删除此 Side Question', 'Delete Side Question')}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
             </div>
 
-            {/* Started from "xxx" Show Origin Anchor Bar */}
-            {activeThread.parentSessionId && activeThread.parentSessionId !== '__draft__' && (
+            {/* Started from "xxx" Show Origin Anchor Bar (Side Questions only) */}
+            {activeThread.kind !== 'swarm-worker' &&
+              activeThread.parentSessionId &&
+              activeThread.parentSessionId !== '__draft__' && (
               <div className="flex items-center justify-between gap-2 px-2 py-1 rounded-md bg-[#171925] border border-[#242838] text-[11px] text-zinc-400">
                 <div className="flex items-center gap-1.5 min-w-0">
                   <GitBranch className="w-3 h-3 text-sky-400 shrink-0" />
@@ -693,6 +865,68 @@ export function RightSidePanel({
                 </button>
               </div>
             )}
+
+            {/* Swarm Worker Origin Jump Bar */}
+            {activeThread.kind === 'swarm-worker' && (() => {
+              const hasOwningMain = Boolean(
+                activeThread.parentSessionId && activeThread.parentSessionId !== '__draft__'
+              )
+              const isAlreadyInOwningMain = Boolean(
+                hasOwningMain && activeMainSession?.id === activeThread.parentSessionId
+              )
+              const resolvedMainTitle =
+                activeThread.parentTitle ||
+                (hasOwningMain ? sessions.find((s) => s.id === activeThread.parentSessionId)?.title : undefined) ||
+                activeThread.swarmTitle ||
+                (hasOwningMain ? activeThread.parentSessionId : tr('Swarm 协作会话', 'Swarm session'))
+
+              return (
+                <div className="flex items-center justify-between gap-2 px-2 py-1 rounded-md bg-violet-950/20 border border-violet-500/25 text-[11px] text-zinc-300">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <Network className="w-3 h-3 text-violet-400 shrink-0" />
+                    <span className="truncate" title={resolvedMainTitle}>
+                      {tr('所属主对话：', 'Main chat: ')}{' '}
+                      <span className="text-zinc-100 font-medium">{resolvedMainTitle}</span>
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {hasOwningMain && (
+                      <button
+                        type="button"
+                        onClick={() => onShowOrigin(activeThread.parentSessionId)}
+                        className={`px-2 py-0.5 rounded border text-[10px] font-medium cursor-pointer transition-colors ${
+                          isAlreadyInOwningMain
+                            ? 'bg-emerald-950/35 hover:bg-emerald-900/45 text-emerald-300 border-emerald-500/35'
+                            : 'bg-violet-600/30 hover:bg-violet-500/40 text-violet-100 hover:text-white border-violet-400/50'
+                        }`}
+                        title={
+                          isAlreadyInOwningMain
+                            ? tr('左侧当前已处于所属主对话（点击聚焦左侧）', 'Left pane is already on owning main conversation')
+                            : tr(
+                                '在左侧主窗格一键切换到该 Swarm 所属主对话',
+                                'Switch left main pane to owning main conversation'
+                              )
+                        }
+                      >
+                        {isAlreadyInOwningMain
+                          ? tr('已在主对话', 'In Main')
+                          : tr('跳回主对话', 'Jump to Main')}
+                      </button>
+                    )}
+                    {showSwarmTab && swarmNode && (
+                      <button
+                        type="button"
+                        onClick={() => onSetViewMode('swarm')}
+                        className="px-2 py-0.5 rounded bg-[#1d2233] hover:bg-[#272e45] text-zinc-200 hover:text-white border border-[#303752] text-[10px] font-medium cursor-pointer transition-colors"
+                        title={tr('返回 Swarm 面板', 'Back to Swarm panel')}
+                      >
+                        {tr('返回 Swarm', 'Swarm')}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )
+            })()}
           </div>
 
           {/* Embedded Side Question Timeline */}
@@ -887,6 +1121,28 @@ export function RightSidePanel({
           </div>
         </div>
       )}
+
+      {tabContextMenu && (
+        <TabContextMenu
+          tabId={tabContextMenu.tabId}
+          sessionTitle={tabContextMenu.title}
+          x={tabContextMenu.x}
+          y={tabContextMenu.y}
+          showPinOption={false}
+          showUnreadOption={false}
+          onClose={() => setTabContextMenu(null)}
+          onCloseTab={(sid) => onCloseTab(sid, { collapseIfEmpty: false, hasSwarmTab })}
+          onCloseOtherTabs={(sid) => onCloseOtherTabs?.(sid)}
+          onCloseTabsToRight={(sid) => onCloseTabsToRight?.(sid)}
+          onReopenClosedTab={onReopenClosedTab}
+          canReopen={canReopenClosedTab}
+          onRename={(sid) => {
+            const targetThread = threadMap.get(sid)
+            setEditingTabId(sid)
+            setEditingTitle(targetThread?.title || '')
+          }}
+        />
+      )}
     </aside>
   )
 }
@@ -983,17 +1239,19 @@ function OverviewThreadGroup({
                   >
                     <ArrowUpRight className="w-3.5 h-3.5" />
                   </button>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      onDelete(item.sessionId)
-                    }}
-                    className="p-1 rounded hover:bg-rose-950/50 text-zinc-400 hover:text-rose-400 cursor-pointer"
-                    title={tr('删除', 'Delete')}
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  {item.kind !== 'swarm-worker' && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        onDelete(item.sessionId)
+                      }}
+                      className="p-1 rounded hover:bg-rose-950/50 text-zinc-400 hover:text-rose-400 cursor-pointer"
+                      title={tr('删除', 'Delete')}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
               </div>
             )

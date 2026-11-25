@@ -37,6 +37,7 @@ import {
   isUnpromotedSideQuestionSession,
   isWithinInFlightSideQuestionFork,
 } from "../utils/side-question-helpers";
+import { isSwarmWorkerSession } from "../utils/swarm-helpers";
 
 export const DRAFT_SESSION_ID = "__draft__";
 
@@ -265,7 +266,7 @@ export function useSessions() {
         } catch {}
       }
       const sessList = rawSessList.filter(
-        (s) => !isUnpromotedSideQuestionSession(s),
+        (s) => !isUnpromotedSideQuestionSession(s) && !isSwarmWorkerSession(s),
       );
       setProjects(projList);
 
@@ -283,7 +284,11 @@ export function useSessions() {
       if (targetSessionId && !sessList.some((s) => s.id === targetSessionId)) {
         try {
           fetchedMissing = await api.getSession(targetSessionId);
-          if (fetchedMissing && !isUnpromotedSideQuestionSession(fetchedMissing)) {
+          if (
+            fetchedMissing &&
+            !isUnpromotedSideQuestionSession(fetchedMissing) &&
+            !isSwarmWorkerSession(fetchedMissing)
+          ) {
             nextSessions = [
               fetchedMissing,
               ...sessList.filter((s) => s.id !== fetchedMissing?.id),
@@ -313,7 +318,8 @@ export function useSessions() {
             res.status === "fulfilled" &&
             res.value &&
             res.value.id &&
-            !isUnpromotedSideQuestionSession(res.value)
+            !isUnpromotedSideQuestionSession(res.value) &&
+            !isSwarmWorkerSession(res.value)
           ) {
             newlyFetched.push(res.value);
           }
@@ -458,14 +464,14 @@ export function useSessions() {
 
     const unsubCreated = sseManager.on("session.created", (rawSession: any) => {
       const session = normalizeSession(rawSession);
-      if (isUnpromotedSideQuestionSession(session)) {
+      if (isUnpromotedSideQuestionSession(session) || isSwarmWorkerSession(session)) {
         return;
       }
       // Guard against the async race window between POST /fork and PATCH metadata.sideQuestion=true
       if (!session.parentID && isWithinInFlightSideQuestionFork(session.directory)) {
         const timer = setTimeout(() => {
           pendingForkTimers.delete(session.id);
-          if (isUnpromotedSideQuestionSession(session)) return;
+          if (isUnpromotedSideQuestionSession(session) || isSwarmWorkerSession(session)) return;
           setSessions((prev) => [
             session,
             ...prev.filter((s) => s.id !== session.id),
@@ -515,7 +521,7 @@ export function useSessions() {
         );
       } catch {}
 
-      if (isUnpromotedSideQuestionSession(session)) {
+      if (isUnpromotedSideQuestionSession(session) || isSwarmWorkerSession(session)) {
         setSessions((prev) => prev.filter((s) => s.id !== session.id));
         return;
       }
@@ -867,8 +873,8 @@ export function useSessions() {
       // Exclude archived sessions from active history list
       if (archivedIds.includes(s.id)) return false;
 
-      // Exclude internal child/subagent sessions spawned by daemon
-      if (s.parentID) return false;
+      // Exclude internal child/subagent and Swarm worker sessions spawned by daemon
+      if (s.parentID || isSwarmWorkerSession(s)) return false;
 
       // Filter out abandoned empty sessions created by previous instant new-session clicks
       const isAbandonedEmpty =

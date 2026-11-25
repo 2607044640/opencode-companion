@@ -15,6 +15,7 @@ import {
   Archive,
   Hash,
   Pin,
+  Network,
 } from 'lucide-react'
 import type { Session, Project } from '../../types/opencode'
 import { matchCanonicalWorkspace, api } from '../../services/api'
@@ -43,6 +44,7 @@ import {
   type SessionProjectBadge,
 } from '../../utils/session-workspace'
 import { isUnpromotedSideQuestionSession } from '../../utils/side-question-helpers'
+import { isSwarmWorkerSession } from '../../utils/swarm-helpers'
 
 import { HighlightedText } from '../map/canvas/HighlightedText'
 
@@ -55,6 +57,8 @@ export interface FloatingSearchModalProps {
   readonly initialSelectedProjectId?: string | null
   readonly unreadSessionIds?: readonly string[]
   readonly busySessionIds?: readonly string[]
+  readonly swarmWorkerSessions?: readonly Session[]
+  readonly onSelectSwarmWorker?: (session: Session) => void
 }
 
 import {
@@ -148,11 +152,14 @@ function FloatingSearchContent({
   initialSelectedProjectId,
   unreadSessionIds,
   busySessionIds,
+  swarmWorkerSessions,
+  onSelectSwarmWorker,
 }: FloatingSearchModalProps) {
   const { t, lang } = useI18n()
   const isZh = lang === 'zh-CN'
   const [archivedIds, setArchivedIds] = useState<string[]>(() => getArchivedSessionIds())
   const [pinnedIds, setPinnedIds] = useState<string[]>(() => getPinnedSessionIds())
+  const [includeSwarmWorkers, setIncludeSwarmWorkers] = useState(false)
 
   useEffect(() => {
     const handleArchivedUpdate = () => setArchivedIds(getArchivedSessionIds())
@@ -225,13 +232,23 @@ function FloatingSearchContent({
     )
   }
 
+  const searchableSwarmWorkers = useMemo(
+    () => (swarmWorkerSessions || []).filter((s) => isSwarmWorkerSession(s)),
+    [swarmWorkerSessions]
+  )
+
   const sessionProjectMap = useMemo(() => {
     const map = new Map<string, SessionProjectBadge>()
     for (const s of sessions) {
       map.set(s.id, resolveSessionProject(s, projects))
     }
+    for (const w of searchableSwarmWorkers) {
+      if (!map.has(w.id)) {
+        map.set(w.id, resolveSessionProject(w, projects))
+      }
+    }
     return map
-  }, [sessions, projects])
+  }, [sessions, searchableSwarmWorkers, projects])
 
   // Filter projects for the dropdown
   const filterProjectOptions = useMemo(() => {
@@ -246,12 +263,17 @@ function FloatingSearchContent({
   }, [projects])
 
   const projectFilteredSessions = useMemo(() => {
-    const nonSideSessions = sessions.filter((s) => !isUnpromotedSideQuestionSession(s))
-    return selectSearchCorpus(nonSideSessions, query, selectedProjectIdFilter, (session) => {
+    const baseSessions = sessions.filter((s) => !isUnpromotedSideQuestionSession(s) && !isSwarmWorkerSession(s))
+    let corpus = baseSessions
+    if (includeSwarmWorkers && searchableSwarmWorkers.length > 0) {
+      const seen = new Set(baseSessions.map((s) => s.id))
+      corpus = [...baseSessions, ...searchableSwarmWorkers.filter((w) => !seen.has(w.id))]
+    }
+    return selectSearchCorpus(corpus, query, selectedProjectIdFilter, (session) => {
       const badge = sessionProjectMap.get(session.id) || FALLBACK_SEARCH_BADGE
       return sessionBelongsToProjectFilter(session, selectedProjectIdFilter, projects, badge)
     })
-  }, [sessions, query, selectedProjectIdFilter, sessionProjectMap, projects])
+  }, [sessions, includeSwarmWorkers, searchableSwarmWorkers, query, selectedProjectIdFilter, sessionProjectMap, projects])
 
   // Titles mode: Filtered & Ranked sessions
   const filteredSessions = useMemo(() => {
@@ -458,10 +480,16 @@ function FloatingSearchContent({
 
   const handleSelectSessionAction = useCallback(
     (sessionId: string, messageId?: string) => {
+      const workerMatch = searchableSwarmWorkers.find((w) => w.id === sessionId)
+      if (workerMatch && onSelectSwarmWorker && !messageId) {
+        onSelectSwarmWorker(workerMatch)
+        onClose()
+        return
+      }
       onSelectSession(sessionId, messageId)
       onClose()
     },
-    [onSelectSession, onClose]
+    [searchableSwarmWorkers, onSelectSwarmWorker, onSelectSession, onClose]
   )
 
   const handleSelectCurrent = useCallback(() => {
@@ -785,8 +813,33 @@ function FloatingSearchContent({
           </button>
         </div>
 
-        {/* Right: Project dropdown, Result count badge, Close button */}
+        {/* Right: Swarm filter toggle, Project dropdown, Result count badge, Close button */}
         <div className="flex items-center gap-2 shrink-0">
+          {searchableSwarmWorkers.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setIncludeSwarmWorkers((p) => !p)
+                setSelectedIndex(0)
+                searchInputRef.current?.focus()
+              }}
+              className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border transition-colors cursor-pointer shrink-0 ${
+                includeSwarmWorkers
+                  ? 'bg-violet-950/50 border-violet-500/60 text-violet-200'
+                  : 'bg-[#16181e] border-[#272a31] text-zinc-400 hover:text-zinc-200 hover:bg-[#1c1f26]'
+              }`}
+              title={
+                isZh
+                  ? '在搜索结果中包含未 Promote 的 Swarm Worker 子对话'
+                  : 'Include unpromoted Swarm Worker sub-sessions in search'
+              }
+            >
+              <Network className="w-3 h-3 text-violet-400" />
+              <span>{isZh ? '含 Swarm Worker' : 'Swarm Workers'}</span>
+              <span className="font-mono text-[10px] opacity-80">{searchableSwarmWorkers.length}</span>
+            </button>
+          )}
+
           {/* Project dropdown */}
           <div className="flex items-center gap-1.5 bg-[#16181e] px-2 py-1 rounded-md border border-[#272a31]">
             <FolderGit2 className="w-3.5 h-3.5 text-sky-400 shrink-0" />
@@ -897,6 +950,16 @@ function FloatingSearchContent({
                     >
                       {projectPill}
                     </span>
+
+                    {isSwarmWorkerSession(session) && (
+                      <span
+                        className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-violet-950/50 text-violet-300 border border-violet-700/50 shrink-0 flex items-center gap-1"
+                        title={isZh ? 'Swarm Worker 子对话（点击在右侧栏打开）' : 'Swarm Worker session (opens in Right Side Panel)'}
+                      >
+                        <Network className="w-2.5 h-2.5" />
+                        <span>Swarm</span>
+                      </span>
+                    )}
 
                     {isSessionArchived(session.id, archivedIds) && (
                       <span

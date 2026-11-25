@@ -289,6 +289,7 @@ const server = http.createServer((req, res) => {
 
   if (
     reqPath.startsWith('/api/revert/') ||
+    reqPath.startsWith('/api/swarm/') ||
     reqPath === '/api/git-revert' ||
     reqPath === '/api/external-file-rollback' ||
     reqPath === '/api/git-checkpoint' ||

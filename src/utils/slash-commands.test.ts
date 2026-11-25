@@ -12,6 +12,7 @@ describe('slash-commands utilities', () => {
     const names = ANTIGRAVITY_SLASH_COMMANDS.map((c) => c.name)
     assert.ok(names.includes('plan'))
     assert.ok(names.includes('goal'))
+    assert.ok(names.includes('swarm'))
     assert.ok(names.includes('schedule'))
     assert.ok(names.includes('compact'))
     assert.ok(names.includes('browser'))
@@ -77,5 +78,22 @@ describe('slash-commands utilities', () => {
     assert.strictEqual(btwRes.isSpecialExecution, true)
     assert.strictEqual(btwRes.specialKind, 'btw')
     assert.strictEqual(btwRes.formattedText, 'what is this function?')
+  })
+
+  it('handles /swarm board and /swarm <mission> commands accurately', () => {
+    const bareRes = formatSlashCommandPrompt('/swarm')
+    assert.strictEqual(bareRes.isSpecialExecution, true)
+    assert.strictEqual(bareRes.specialKind, 'swarm-board')
+
+    const boardRes = formatSlashCommandPrompt('/swarm board')
+    assert.strictEqual(boardRes.isSpecialExecution, true)
+    assert.strictEqual(boardRes.specialKind, 'swarm-board')
+
+    const missionRes = formatSlashCommandPrompt('/swarm Audit auth routes and run tests')
+    assert.strictEqual(missionRes.isSpecialExecution, false)
+    assert.strictEqual(missionRes.specialKind, 'swarm-start')
+    assert.ok(missionRes.formattedText.includes('[Workflow Directive: /swarm]'))
+    assert.ok(missionRes.formattedText.includes('Audit auth routes and run tests'))
+    assert.ok(missionRes.formattedText.includes('sidecar://swarm/swarm_board/?auto_open=false'))
   })
 })

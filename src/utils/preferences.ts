@@ -34,6 +34,7 @@ export interface UserPreferences {
   mouseSideButtonNavigation?: boolean
   mouseSideButtonToggleDialogue?: boolean
   antigravitySidePanelMode?: boolean
+  enableSwarmMode?: boolean
   modelVisibility?: Record<string, boolean>
   providerVisibility?: Record<string, boolean>
 
@@ -122,6 +123,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   mouseSideButtonNavigation: true,
   mouseSideButtonToggleDialogue: false,
   antigravitySidePanelMode: false,
+  enableSwarmMode: true,
   modelVisibility: {},
   providerVisibility: {},
   verboseAgentChat: true,
@@ -154,6 +156,9 @@ export function getPreferences(): UserPreferences {
       }
       if (prefs.autoCollapseResponse === undefined) {
         prefs.autoCollapseResponse = true
+      }
+      if (prefs.enableSwarmMode === undefined) {
+        prefs.enableSwarmMode = true
       }
       // Explicit user request: auto-enable this setting on first boot if not yet initialized
       if (!localStorage.getItem(SIDEBAR_PREF_INITIALIZED_KEY)) {

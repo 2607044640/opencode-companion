@@ -14,6 +14,8 @@ import {
   FileUp,
   Loader2,
   HelpCircle,
+  Network,
+  PanelRight,
 } from 'lucide-react'
 import type { AgentInfo, ProviderInfo, Session, CommandItem, SkillItem, Project, TodoItem, Message } from '../../types/opencode'
 import type { PromptAttachment } from '../../hooks/useChatStream'
@@ -117,6 +119,16 @@ interface PromptInputProps {
   onSideQuestion?: (question: string) => void
   sideQuestionCount?: number
   onToggleSideQuestion?: () => void
+  showSwarmButton?: boolean
+  isSwarmPanelOpen?: boolean
+  isActiveSwarm?: boolean
+  swarmActiveCount?: number
+  swarmWorkingCount?: number
+  onOpenSwarmPanel?: () => void
+  onToggleSwarmPanel?: () => void
+  showSubagentButton?: boolean
+  isSidePanelOpen?: boolean
+  onToggleSidePanel?: () => void
   onSelectModel?: (model: { providerID: string; modelID: string; name?: string }) => void
   onSelectAgent?: (agentName: string) => void
   messages?: Message[]
@@ -148,6 +160,16 @@ export function PromptInput({
   onSideQuestion,
   sideQuestionCount = 0,
   onToggleSideQuestion,
+  showSwarmButton = false,
+  isSwarmPanelOpen = false,
+  isActiveSwarm = false,
+  swarmActiveCount = 0,
+  swarmWorkingCount = 0,
+  onOpenSwarmPanel,
+  onToggleSwarmPanel,
+  showSubagentButton = false,
+  isSidePanelOpen = false,
+  onToggleSidePanel,
   onSelectModel,
   onSelectAgent,
   paneScope = 'main',
@@ -1084,6 +1106,16 @@ export function PromptInput({
         clearComposer()
         return
       }
+
+      if (slashResult.specialKind === 'swarm-board') {
+        onOpenSwarmPanel?.()
+        clearComposer()
+        return
+      }
+    }
+
+    if (slashResult.specialKind === 'swarm-start') {
+      onOpenSwarmPanel?.()
     }
 
     // Auto-switch suggested agent if command requests it (e.g. /plan -> plan, /goal -> build)
@@ -1564,6 +1596,64 @@ export function PromptInput({
                 <span className="font-medium text-[11px]">
                   {sideQuestionCount} Side Question{sideQuestionCount > 1 ? 's' : ''}
                 </span>
+              </button>
+            )}
+
+            {/* Non-occluded Composer Swarm Pill Button */}
+            {!compactSidePanel && showSwarmButton && onToggleSwarmPanel && (
+              <button
+                type="button"
+                onClick={onToggleSwarmPanel}
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs transition-colors cursor-pointer group shadow-sm select-none ${
+                  isSwarmPanelOpen
+                    ? 'bg-violet-950/60 border-violet-500/60 text-violet-100'
+                    : isActiveSwarm
+                      ? 'bg-violet-950/30 hover:bg-violet-950/50 border-violet-500/35 text-violet-200'
+                      : `${isZenMode ? 'bg-[#101016]' : 'bg-[#13131a]'} hover:bg-[#1a1d24] border-zinc-800 text-zinc-300 hover:text-zinc-100`
+                }`}
+                title={
+                  isZh
+                    ? '在右侧栏切换 Swarm 蜂群协作面板 (/swarm | Ctrl+Shift+G)'
+                    : 'Toggle Swarm tab in Right Side Panel (/swarm | Ctrl+Shift+G)'
+                }
+              >
+                <Network
+                  className={`w-3.5 h-3.5 transition-transform group-hover:scale-110 ${
+                    swarmWorkingCount > 0 ? 'text-emerald-400 animate-pulse' : 'text-violet-400'
+                  }`}
+                />
+                <span className="font-medium text-[11px]">Swarm</span>
+                {isActiveSwarm && (
+                  <span className="px-1.5 py-0.2 rounded-full bg-violet-500/20 text-violet-200 text-[10px] font-mono leading-tight">
+                    {swarmWorkingCount > 0 ? `${swarmWorkingCount}/${swarmActiveCount}` : swarmActiveCount}
+                  </span>
+                )}
+              </button>
+            )}
+
+            {/* Right Side Panel (Subagent / Side Questions) Toggle Pill */}
+            {!compactSidePanel && showSubagentButton && onToggleSidePanel && (
+              <button
+                type="button"
+                onClick={onToggleSidePanel}
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs transition-colors cursor-pointer group shadow-sm select-none ${
+                  isSidePanelOpen && !isSwarmPanelOpen
+                    ? 'bg-sky-950/60 border-sky-500/60 text-sky-100'
+                    : `${isZenMode ? 'bg-[#101016]' : 'bg-[#13131a]'} hover:bg-[#1a1d24] border-zinc-800 text-zinc-300 hover:text-zinc-100`
+                }`}
+                title={
+                  isZh
+                    ? '开关右侧 Subagent / Side Question 面板 (Ctrl+Shift+B)'
+                    : 'Toggle Right Subagent / Side Question Panel (Ctrl+Shift+B)'
+                }
+              >
+                <PanelRight className="w-3.5 h-3.5 text-sky-400 transition-transform group-hover:scale-110" />
+                <span className="font-medium text-[11px]">Subagent</span>
+                {sideQuestionCount > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full bg-sky-500/20 text-sky-200 text-[10px] font-mono leading-tight">
+                    {sideQuestionCount}
+                  </span>
+                )}
               </button>
             )}
           </div>

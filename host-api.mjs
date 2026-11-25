@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { skillScan, resolveSkillWorkspace } from './skill-discovery.mjs'
 import { openInVSCode, openInExplorer } from './vscode-launcher.mjs'
 import { handleRevertApi } from './host-revert.mjs'
+import { handleSwarmApi } from './swarm-host-api.mjs'
 
 const PROJECTS_ROOT = process.env.PROJECTS_ROOT || '/workspace/projects/'
 const PROJECTS_JAIL_ROOT = '/home/developer/projects'
@@ -863,6 +864,7 @@ export function readFileFromWorkspace(rawPath, options = {}) {
 
 export async function handleHostApi(req, res) {
   if (await handleRevertApi(req, res)) return true
+  if (await handleSwarmApi(req, res)) return true
   const rawUrl = req.url || ''
   const queryAt = rawUrl.indexOf('?')
   const url = queryAt >= 0 ? rawUrl.slice(0, queryAt) : rawUrl

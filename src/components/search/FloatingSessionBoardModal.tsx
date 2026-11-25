@@ -8,6 +8,7 @@ import { getPinnedSessionIds, togglePinSessionId } from '../../utils/pinning'
 import { getArchivedSessionIds, toggleArchiveSessionId } from '../../utils/archiving'
 import { resolveSessionProject, sessionBelongsToProjectFilter } from '../../utils/session-workspace'
 import { isUnpromotedSideQuestionSession } from '../../utils/side-question-helpers'
+import { isSwarmWorkerSession } from '../../utils/swarm-helpers'
 import { formatCompactTime } from '../../utils/sidebar-helpers'
 import { SessionTrailingIndicator } from '../common/SessionStatusIndicator'
 import { CountdownConfirmDialog } from '../common/CountdownConfirmDialog'
@@ -180,7 +181,7 @@ export function FloatingSessionBoardModal({ sessions, projects, initialSelectedP
   const filtered = useMemo(() => {
     const tokens = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean)
     return sessions.filter(session => {
-      if (isUnpromotedSideQuestionSession(session)) return false
+      if (isUnpromotedSideQuestionSession(session) || isSwarmWorkerSession(session)) return false
       if (activeOnly && archived.includes(session.id)) return false
       if (starredOnly && !pinned.includes(session.id)) return false
       const badge = resolveSessionProject(session, projects)

@@ -17,22 +17,34 @@ import {
   unmarkKnownSideQuestionSession,
 } from './side-question-helpers'
 import {
+  buildRightPanelNavItems,
   clampSidePanelWidth,
+  closeOtherTabsInSidePanel,
   closeTabInSidePanel,
+  closeTabsToRightInSidePanel,
+  countSideQuestionsForMain,
   createDefaultSidePanelState,
+  CURRENT_GLOBAL_TABS_VERSION,
+  GLOBAL_RIGHT_PANEL_BUCKET,
+  loadSidePanelState,
   MAX_SIDE_PANEL_WIDTH,
   mergeDaemonThreads,
   MIN_SIDE_PANEL_WIDTH,
+  openSwarmInSidePanel,
   openTabInSidePanel,
   renameThreadRecord,
   reopenClosedTabInSidePanel,
   reorderSidePanelTabs,
   resolveParentBucketKey,
+  resolveSidePanelCtrlWAction,
   scrubSessionFromSidePanel,
   selectOverviewThreads,
+  SIDE_PANEL_STATE_STORAGE_KEY,
+  SWARM_PINNED_TAB_ID,
   upsertThreadRecord,
   type SideQuestionThreadRecord,
 } from './side-panel-tabs'
+import { getNextTabId, getPrevTabId, getTabIdByIndex } from './tab-navigation'
 
 function makeSession(overrides: Partial<Session> = {}): Session {
   return {
@@ -296,5 +308,160 @@ describe('Antigravity Right Side Panel helpers & Side Question tabs', () => {
     assert.equal(recovered?.parentSessionId, 'main_2')
     assert.equal(recovered?.anchorMessageId, 'msg_77')
     assert.equal(recovered?.title, 'Check build error')
+  })
+
+  it('supports opening and preserving Swarm viewMode inside the Right Side Panel', () => {
+    let state = createDefaultSidePanelState()
+    state = openTabInSidePanel(state, 'main_s', 'sq_1', true)
+    assert.equal(state.viewModeByParent['main_s'], 'chat')
+
+    state = openSwarmInSidePanel(state, 'main_s', true)
+    assert.equal(state.isOpen, true)
+    assert.equal(state.viewModeByParent['main_s'], 'swarm')
+
+    // Closing the last Side Question tab while viewing Swarm preserves Swarm view and keeps panel open
+    state = closeTabInSidePanel(state, 'main_s', 'sq_1', { collapseIfEmpty: true })
+    assert.equal(state.isOpen, true)
+    assert.equal(state.viewModeByParent['main_s'], 'swarm')
+  })
+
+  it('reuses tab-navigation for Ctrl+W stepping, close other/right, LIFO Ctrl+Shift+T reopen, Ctrl+Tab, and Ctrl+1..9', () => {
+    const bucket = GLOBAL_RIGHT_PANEL_BUCKET
+    const threads: SideQuestionThreadRecord[] = [
+      { sessionId: 'w1', parentSessionId: 'main_1', kind: 'swarm-worker', swarmMemberName: 'w1', title: '@w1', createdAt: 1, updatedAt: 1 },
+      { sessionId: 'w2', parentSessionId: 'main_1', kind: 'swarm-worker', swarmMemberName: 'w2', title: '@w2', createdAt: 2, updatedAt: 2 },
+      { sessionId: 'w3', parentSessionId: 'main_1', kind: 'swarm-worker', swarmMemberName: 'w3', title: '@w3', createdAt: 3, updatedAt: 3 },
+    ]
+
+    let state = createDefaultSidePanelState()
+    state = openTabInSidePanel(state, bucket, 'w1', true)
+    state = openTabInSidePanel(state, bucket, 'w2', true)
+    state = openTabInSidePanel(state, bucket, 'w3', true)
+
+    // Ctrl+Tab & Ctrl+1..9 include [Swarm] at index 1 followed by open tabs
+    const navItems = buildRightPanelNavItems({ showSwarmTab: true, openTabIds: state.openTabIdsByParent[bucket] })
+    assert.deepEqual(navItems, [SWARM_PINNED_TAB_ID, 'w1', 'w2', 'w3'])
+    assert.equal(getNextTabId(navItems, 'w3'), SWARM_PINNED_TAB_ID)
+    assert.equal(getPrevTabId(navItems, SWARM_PINNED_TAB_ID), 'w3')
+    assert.equal(getTabIdByIndex(navItems, 1), SWARM_PINNED_TAB_ID)
+    assert.equal(getTabIdByIndex(navItems, 3), 'w2')
+
+    // Ctrl+W step 1 on w3 -> closes w3, activates w2, keeps panel open
+    const step1 = resolveSidePanelCtrlWAction({
+      isOpen: state.isOpen,
+      viewMode: state.viewModeByParent[bucket],
+      activeSideSessionId: state.activeTabIdByParent[bucket],
+      openTabIds: state.openTabIdsByParent[bucket],
+      hasSwarmTab: true,
+    })
+    assert.deepEqual(step1, { type: 'close-tab', sessionId: 'w3', hasSwarmTab: true })
+    state = closeTabInSidePanel(state, bucket, 'w3', { collapseIfEmpty: false, hasSwarmTab: true })
+    assert.equal(state.activeTabIdByParent[bucket], 'w2')
+    assert.equal(state.isOpen, true)
+
+    // Close w2 then w1 (even while viewing chat) -> lands on 'swarm' instead of collapsing panel!
+    state = closeTabInSidePanel(state, bucket, 'w2', { collapseIfEmpty: false, hasSwarmTab: true })
+    assert.equal(state.activeTabIdByParent[bucket], 'w1')
+    state = closeTabInSidePanel(state, bucket, 'w1', { collapseIfEmpty: false, hasSwarmTab: true })
+    assert.equal(state.isOpen, true)
+    assert.equal(state.viewModeByParent[bucket], 'swarm')
+    assert.equal(state.activeTabIdByParent[bucket], null)
+
+    // Ctrl+W step on [Swarm] with no chat tab active -> now closes panel
+    const stepSwarm = resolveSidePanelCtrlWAction({
+      isOpen: state.isOpen,
+      viewMode: state.viewModeByParent[bucket],
+      activeSideSessionId: state.activeTabIdByParent[bucket],
+      openTabIds: state.openTabIdsByParent[bucket],
+      hasSwarmTab: true,
+    })
+    assert.deepEqual(stepSwarm, { type: 'close-panel' })
+
+    // Ctrl+Shift+T restores in LIFO order: w1, then w2, then w3
+    state = reopenClosedTabInSidePanel(state, bucket, threads)
+    assert.equal(state.activeTabIdByParent[bucket], 'w1')
+    state = reopenClosedTabInSidePanel(state, bucket, threads)
+    assert.equal(state.activeTabIdByParent[bucket], 'w2')
+    state = reopenClosedTabInSidePanel(state, bucket, threads)
+    assert.deepEqual(state.openTabIdsByParent[bucket], ['w1', 'w2', 'w3'])
+
+    // Close tabs to right of w1 -> pushes w2, w3 to closed stack; active becomes w1
+    state = closeTabsToRightInSidePanel(state, bucket, 'w1')
+    assert.deepEqual(state.openTabIdsByParent[bucket], ['w1'])
+    assert.equal(state.activeTabIdByParent[bucket], 'w1')
+
+    // Reopen one and test closeOtherTabsInSidePanel
+    state = reopenClosedTabInSidePanel(state, bucket, threads)
+    assert.equal(state.openTabIdsByParent[bucket].length, 2)
+    state = closeOtherTabsInSidePanel(state, bucket, 'w3')
+    assert.deepEqual(state.openTabIdsByParent[bucket], ['w3'])
+    assert.equal(state.activeTabIdByParent[bucket], 'w3')
+  })
+
+  it('loadSidePanelState moves stale legacy/v1 tabs into closed history without auto-opening them, and preserves v2 user-opened tabs', () => {
+    const prevStorage = (globalThis as { localStorage?: Storage }).localStorage
+    const store: Record<string, string> = {
+      [SIDE_PANEL_STATE_STORAGE_KEY]: JSON.stringify({
+        isOpen: true,
+        isMaximized: false,
+        panelWidth: 480,
+        openTabIdsByParent: { [GLOBAL_RIGHT_PANEL_BUCKET]: ['stale_v1'], main_a: ['t1', 't2'], main_b: ['t2', 't3'] },
+        activeTabIdByParent: { main_a: 't1', main_b: 't3' },
+        closedTabIdsByParent: { main_a: ['old_1'] },
+        viewModeByParent: { main_a: 'chat', main_b: 'swarm' },
+      }),
+    }
+    ;(globalThis as { localStorage?: unknown }).localStorage = {
+      getItem: (k: string) => store[k] ?? null,
+      setItem: (k: string, v: string) => {
+        store[k] = v
+      },
+      removeItem: (k: string) => {
+        delete store[k]
+      },
+    }
+    try {
+      const upgraded = loadSidePanelState()
+      assert.equal(upgraded.globalTabsVersion, CURRENT_GLOBAL_TABS_VERSION)
+      assert.deepEqual(upgraded.openTabIdsByParent[GLOBAL_RIGHT_PANEL_BUCKET], [])
+      assert.equal(upgraded.activeTabIdByParent[GLOBAL_RIGHT_PANEL_BUCKET], null)
+      assert.deepEqual(upgraded.closedTabIdsByParent[GLOBAL_RIGHT_PANEL_BUCKET], ['stale_v1', 't1', 't2', 't3', 'old_1'])
+      assert.equal(upgraded.viewModeByParent[GLOBAL_RIGHT_PANEL_BUCKET], 'swarm')
+
+      // Once at globalTabsVersion === CURRENT_GLOBAL_TABS_VERSION, explicitly opened tabs persist across reloads
+      store[SIDE_PANEL_STATE_STORAGE_KEY] = JSON.stringify({
+        isOpen: true,
+        isMaximized: false,
+        panelWidth: 480,
+        globalTabsVersion: CURRENT_GLOBAL_TABS_VERSION,
+        openTabIdsByParent: { [GLOBAL_RIGHT_PANEL_BUCKET]: ['active_1'] },
+        activeTabIdByParent: { [GLOBAL_RIGHT_PANEL_BUCKET]: 'active_1' },
+        closedTabIdsByParent: { [GLOBAL_RIGHT_PANEL_BUCKET]: ['old_1'] },
+        viewModeByParent: { [GLOBAL_RIGHT_PANEL_BUCKET]: 'chat' },
+      })
+      const persisted = loadSidePanelState()
+      assert.deepEqual(persisted.openTabIdsByParent[GLOBAL_RIGHT_PANEL_BUCKET], ['active_1'])
+      assert.equal(persisted.activeTabIdByParent[GLOBAL_RIGHT_PANEL_BUCKET], 'active_1')
+      assert.equal(persisted.viewModeByParent[GLOBAL_RIGHT_PANEL_BUCKET], 'chat')
+    } finally {
+      ;(globalThis as { localStorage?: Storage }).localStorage = prevStorage
+    }
+  })
+
+  it('countSideQuestionsForMain and selectOverviewThreads exclude swarm-worker threads', () => {
+    const mixed: SideQuestionThreadRecord[] = [
+      { sessionId: 'sw_1', parentSessionId: 'main_x', kind: 'swarm-worker', swarmMemberName: 'w1', title: '@w1', createdAt: 10, updatedAt: 10 },
+      { sessionId: 'sw_2', parentSessionId: 'main_x', kind: 'swarm-worker', swarmMemberName: 'w2', title: '@w2', createdAt: 20, updatedAt: 20 },
+      { sessionId: 'sq_real', parentSessionId: 'main_x', kind: 'side-question', title: 'Real Side Question', createdAt: 30, updatedAt: 30 },
+      { sessionId: 'sq_other', parentSessionId: 'main_y', title: 'Other Main SQ', createdAt: 40, updatedAt: 40 },
+    ]
+
+    assert.equal(countSideQuestionsForMain(mixed, 'main_x'), 1)
+    assert.equal(countSideQuestionsForMain(mixed, 'main_z'), 0)
+    assert.equal(countSideQuestionsForMain(mixed, '__draft__'), 0)
+
+    const ov = selectOverviewThreads(mixed, 'main_x', '')
+    assert.deepEqual(ov.currentConversation.map((t) => t.sessionId), ['sq_real'])
+    assert.deepEqual(ov.otherConversations.map((t) => t.sessionId), ['sq_other'])
   })
 })

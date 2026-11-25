@@ -18,6 +18,7 @@ describe('shortcuts matching and registration', () => {
     assert.equal(matchesShortcut(event, DEFAULT_SHORTCUTS.toggleSessionBoard), true)
     assert.equal(matchesShortcut(event, DEFAULT_SHORTCUTS.toggleSubagentTopology), false)
     assert.equal(matchesShortcut({ ...event, key: 'q' } as KeyboardEvent, DEFAULT_SHORTCUTS.toggleSubagentTopology), true)
+    assert.equal(matchesShortcut({ ...event, key: 'g' } as KeyboardEvent, DEFAULT_SHORTCUTS.toggleSwarmBoard), true)
     assert.equal(matchesShortcut({ ...event, shiftKey: false } as KeyboardEvent, DEFAULT_SHORTCUTS.toggleSessionBoard), false)
     const rightPanelEvent = { key: 'b', ctrlKey: true, shiftKey: true, altKey: false, metaKey: false } as KeyboardEvent
     assert.equal(matchesShortcut(rightPanelEvent, DEFAULT_SHORTCUTS.toggleRightSidePanel), true)
@@ -61,7 +62,9 @@ describe('shortcuts matching and registration', () => {
     }
 
     const workspaceKeys = filterShortcutKeys(DEFAULT_SHORTCUTS, 'workspace')
-    assert.equal(workspaceKeys.length, 12)
+    assert.equal(workspaceKeys.length, 14)
+    assert.ok(workspaceKeys.includes('maximizeSidePanel'))
+    assert.ok(workspaceKeys.includes('toggleSwarmBoard'))
     assert.ok(workspaceKeys.includes('toggleRightSidePanel'))
     assert.ok(workspaceKeys.includes('toggleSessionBoard'))
     assert.ok(workspaceKeys.includes('toggleSubagentTopology'))

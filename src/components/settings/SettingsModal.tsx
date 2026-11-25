@@ -561,6 +561,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                     </button>
                   </div>
 
+                  {/* Antigravity Swarm Mode */}
+                  <div className="flex items-center justify-between p-3.5 rounded-xl border border-[#21242b] bg-[#151820]">
+                    <div className="pr-3">
+                      <div className="text-xs font-medium text-zinc-200">
+                        {tr(
+                          'Antigravity Swarm 多代理蜂群模式',
+                          'Antigravity Swarm Mode',
+                          'Antigravity Swarm-Modus'
+                        )}
+                      </div>
+                      <div className="text-[11px] text-zinc-500">
+                        {tr(
+                          '启用后显示顶部 Swarm 入口与 Ctrl+Shift+G 蜂群总览/留言板/花名册面板，并自动将 Swarm Worker 会话从左侧列表隔离。',
+                          'Shows the Swarm Board toggle & Ctrl+Shift+G panel (Overview / Board / Roster) and isolates Swarm worker sessions from left project lists.',
+                          'Aktiviert das Swarm-Panel (Ctrl+Shift+G) und isoliert Worker-Sitzungen.'
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => updatePreferences({ enableSwarmMode: prefs.enableSwarmMode === false })}
+                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                        prefs.enableSwarmMode !== false ? 'bg-blue-600' : 'bg-zinc-700'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                          prefs.enableSwarmMode !== false ? 'translate-x-6' : 'translate-x-1'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
                   {/* Conversation Width */}
                   <div className="flex items-center justify-between p-3.5 rounded-xl border border-[#21242b] bg-[#151820]">
                     <div>

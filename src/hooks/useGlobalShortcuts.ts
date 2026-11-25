@@ -26,13 +26,21 @@ export interface UseGlobalShortcutsParams {
   isBackgroundTasksOpen?: boolean
   setIsBackgroundTasksOpen?: React.Dispatch<React.SetStateAction<boolean>>
   setIsSubagentTopologyOpen?: React.Dispatch<React.SetStateAction<boolean>>
+  setIsSwarmBoardOpen?: React.Dispatch<React.SetStateAction<boolean>>
+  toggleSwarmPanel?: () => void
   handleNewSession: (directory?: string) => void
   toggleSidebar: (force?: boolean) => void
   toggleHeader: (force?: boolean) => void
   toggleRightSidePanel?: (force?: boolean) => void
+  toggleMaximizeSidePanel?: () => void
   activePane?: 'main' | 'side'
   closeTab: (sessionId?: string) => void
+  closeSideTab?: () => boolean | void
   reopenClosedTab: () => void
+  reopenSideClosedTab?: () => boolean | void
+  selectNextSideTab?: () => boolean | void
+  selectPrevSideTab?: () => boolean | void
+  selectSideTabByIndex?: (index1Based: number) => boolean | void
   selectSession: (sessionId: string) => void
   handleAddSessionToMap: (sessionId: string) => void
   handleOpenMapAndLocate: (sessionId?: string | null) => void
@@ -58,13 +66,21 @@ export function useGlobalShortcuts({
   setIsModelRouterOpen,
   setIsBackgroundTasksOpen,
   setIsSubagentTopologyOpen,
+  setIsSwarmBoardOpen,
+  toggleSwarmPanel,
   handleNewSession,
   toggleSidebar,
   toggleHeader,
   toggleRightSidePanel,
+  toggleMaximizeSidePanel,
   activePane = 'main',
   closeTab,
+  closeSideTab,
   reopenClosedTab,
+  reopenSideClosedTab,
+  selectNextSideTab,
+  selectPrevSideTab,
+  selectSideTabByIndex,
   selectSession,
   handleAddSessionToMap,
   handleOpenMapAndLocate,
@@ -264,6 +280,10 @@ export function useGlobalShortcuts({
       if (isCtrlW || matchesShortcut(e, shortcuts.closeActiveTab)) {
         e.preventDefault()
         e.stopPropagation()
+        if (activePane === 'side' && closeSideTab) {
+          const handled = closeSideTab()
+          if (handled !== false) return
+        }
         const currentId = activeSessionIdRef.current
         if (currentId) {
           closeTab(currentId)
@@ -327,6 +347,11 @@ export function useGlobalShortcuts({
           (isCtrlTab && e.shiftKey) ||
           matchesShortcut(e, shortcuts.prevTab)
 
+        if (activePane === 'side') {
+          const handled = isPrev ? selectPrevSideTab?.() : selectNextSideTab?.()
+          if (handled) return
+        }
+
         const targetId = isPrev
           ? getPrevTabId(openTabIdsRef.current, activeSessionIdRef.current)
           : getNextTabId(openTabIdsRef.current, activeSessionIdRef.current)
@@ -346,6 +371,10 @@ export function useGlobalShortcuts({
       if (isCtrlShiftT || matchesShortcut(e, shortcuts.reopenClosedTab)) {
         e.preventDefault()
         e.stopPropagation()
+        if (activePane === 'side' && reopenSideClosedTab) {
+          const handled = reopenSideClosedTab()
+          if (handled !== false) return
+        }
         reopenClosedTab()
         return
       }
@@ -437,6 +466,10 @@ export function useGlobalShortcuts({
         e.preventDefault()
         e.stopPropagation()
         const digit = parseInt(e.key, 10)
+        if (activePane === 'side' && selectSideTabByIndex) {
+          const handled = selectSideTabByIndex(digit)
+          if (handled) return
+        }
         const targetId = getTabIdByIndex(openTabIdsRef.current, digit)
         if (targetId) {
           selectSession(targetId)
@@ -485,6 +518,37 @@ export function useGlobalShortcuts({
         }
       }
 
+      if (matchesShortcut(e, shortcuts.toggleSwarmBoard)) {
+        if (toggleSwarmPanel) {
+          e.preventDefault()
+          e.stopPropagation()
+          toggleSwarmPanel()
+          return
+        }
+        if (setIsSwarmBoardOpen) {
+          e.preventDefault()
+          e.stopPropagation()
+          setIsSwarmBoardOpen((prev) => !prev)
+          return
+        }
+      }
+
+      const isCtrlShiftM =
+        (e.ctrlKey || e.metaKey) &&
+        e.shiftKey &&
+        !e.altKey &&
+        ((e.key && e.key.toLowerCase() === 'm') || e.code === 'KeyM' || e.keyCode === 77)
+
+      if (
+        toggleMaximizeSidePanel &&
+        ((shortcuts.maximizeSidePanel && matchesShortcut(e, shortcuts.maximizeSidePanel)) || isCtrlShiftM)
+      ) {
+        e.preventDefault()
+        e.stopPropagation()
+        toggleMaximizeSidePanel()
+        return
+      }
+
       if (
         matchesShortcut(e, shortcuts.addSessionToMap) ||
         (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.key.toLowerCase() === 'm' || e.code === 'KeyM'))
@@ -499,7 +563,7 @@ export function useGlobalShortcuts({
 
       if (
         matchesShortcut(e, shortcuts.toggleMap) ||
-        ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'm')
+        ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'm')
       ) {
         e.preventDefault()
         e.stopPropagation()
@@ -578,9 +642,15 @@ export function useGlobalShortcuts({
     toggleSidebar,
     toggleHeader,
     toggleRightSidePanel,
+    toggleMaximizeSidePanel,
     activePane,
     closeTab,
+    closeSideTab,
     reopenClosedTab,
+    reopenSideClosedTab,
+    selectNextSideTab,
+    selectPrevSideTab,
+    selectSideTabByIndex,
     selectSession,
     handleAddSessionToMap,
     handleOpenMapAndLocate,
@@ -592,6 +662,8 @@ export function useGlobalShortcuts({
     setIsModelRouterOpen,
     setIsBackgroundTasksOpen,
     setIsSubagentTopologyOpen,
+    setIsSwarmBoardOpen,
+    toggleSwarmPanel,
   ])
 
   // Mouse Side Buttons (Back/Forward) & Alt + Left/Right Click session navigation

@@ -19,12 +19,13 @@ describe('Slash Command Guide & Palette Integration', () => {
     }
   })
 
-  it('mergeBuiltinCommands successfully includes all 13 Antigravity slash commands', () => {
+  it('mergeBuiltinCommands successfully includes all 14 Antigravity slash commands', () => {
     const merged = mergeBuiltinCommands([])
-    assert.strictEqual(merged.length, 13)
+    assert.strictEqual(merged.length, 14)
     const names = merged.map((c) => c.name)
     assert.ok(names.includes('plan'))
     assert.ok(names.includes('goal'))
+    assert.ok(names.includes('swarm'))
     assert.ok(names.includes('schedule'))
     assert.ok(names.includes('compact'))
     assert.ok(names.includes('browser'))
@@ -41,7 +42,7 @@ describe('Slash Command Guide & Palette Integration', () => {
   it('preserves existing custom commands when merging', () => {
     const custom = [{ name: 'my-custom-tool', description: 'Custom' }]
     const merged = mergeBuiltinCommands(custom)
-    assert.strictEqual(merged.length, 14)
+    assert.strictEqual(merged.length, 15)
     assert.strictEqual(merged[0].name, 'my-custom-tool')
   })
 

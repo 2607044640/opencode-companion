@@ -135,8 +135,42 @@ export const ANTIGRAVITY_SLASH_COMMANDS: readonly SlashCommandDefinition[] = [
       `[Workflow Directive: /goal]\nObjective: ${args || 'Execute until fully completed'}\nPlease operate autonomously in an execution loop. Continue diagnosing, implementing, and verifying until the goal is 100% achieved. Do not stop early or ask for unnecessary confirmation on safe actions.`,
   },
   {
+    name: 'swarm',
+    aliases: ['multi-agent', 'hive'],
+    category: 'Autonomous & Goals',
+    argumentHint: '<task to split across workers> | board',
+    description: 'Launch an Antigravity Swarm team with named workers, verifier, and shared board',
+    descriptionZh: '蜂群协作：启动多智能体 Swarm（主协调器 + 命名 Worker + Verifier + 共享留言板）',
+    icon: 'Network',
+    suggestedAgent: 'build',
+    presets: [
+      {
+        label: 'Open Swarm Panel',
+        value: 'board',
+        description: 'Open Swarm UI tab directly in Right Side Panel',
+      },
+      {
+        label: 'Parallel Feature + Verifier',
+        value: 'Split this into non-overlapping workers with a dedicated @verifier to review diffs and run tests: ',
+        description: 'Disjoint file ownership + dedicated @verifier gate',
+      },
+      {
+        label: 'Hydrogen Research & Review',
+        value: 'Use obsidian/gemini-4-hydrogen-high workers to independently investigate/review and synthesize findings on the board: ',
+        description: 'Pin independent review/research workers to Hydrogen High',
+      },
+      {
+        label: 'Multi-File Bug Hunt',
+        value: 'Assign one worker per hypothesis/module to locate and verify root causes: ',
+        description: 'Parallel root-cause localization across modules',
+      },
+    ],
+    directiveTemplate: (args) =>
+      `[Workflow Directive: /swarm]\nMission: ${args || 'Split and execute collaborative multi-agent Swarm task'}\nOperate as the Antigravity Swarm Coordinator:\n1. Call \`swarm({ action: "title", title })\` to name the swarm.\n2. Split work cleanly into non-overlapping files/packages/questions, and call \`swarm({ action: "plan", goal: { title, line }, plan_tasks, threads })\` so the Right Side Panel Overview displays progress clearly.\n3. Spawn named workers + 1 \`@verifier\` per 2–4 authors via \`swarm({ action: "add", name, brief, model?, workspace?, channels?, n?, tasks? })\`. Use \`workspace: "share"\` when multiple authors edit/build concurrently; consider \`obsidian/gemini-4-hydrogen-high\` or \`obsidian/gemini-4-hydrogen-medium\` for independent research, code review, bug hunting, or batch refactoring when helpful or requested.\n4. Delegate technical execution to workers (keep your turns short) with peer-to-peer \`@mention\` handoffs (\`@verifier\`, \`@coordinator\`). End your reply that creates or updates the swarm with this exact line:\n[Open the Swarm UI](sidecar://swarm/swarm_board/?auto_open=false)`,
+  },
+  {
     name: 'teamwork',
-    aliases: ['swarm', 'multi-agent'],
+    aliases: ['project-team'],
     category: 'Autonomous & Goals',
     argumentHint: '<project mission>',
     description: 'Coordinate multi-agent team (Planner, Researcher, Coder, Tester) in swarm',
@@ -355,6 +389,17 @@ export function formatSlashCommandPrompt(
   }
   if (def.name === 'undo') {
     return { formattedText: text, isSpecialExecution: true, specialKind: 'undo' }
+  }
+  if (def.name === 'swarm') {
+    if (!parsed.args || /^(board|ui|open|panel)$/i.test(parsed.args)) {
+      return { formattedText: '', isSpecialExecution: true, specialKind: 'swarm-board' }
+    }
+    return {
+      formattedText: def.directiveTemplate ? def.directiveTemplate(parsed.args) : text,
+      suggestedAgent: def.suggestedAgent,
+      isSpecialExecution: false,
+      specialKind: 'swarm-start',
+    }
   }
 
   if (def.directiveTemplate) {

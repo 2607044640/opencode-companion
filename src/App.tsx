@@ -48,12 +48,16 @@ import { ScheduledTasksModal } from './components/tasks/ScheduledTasksModal'
 import { BackgroundTasksModal } from './components/tasks/BackgroundTasksModal'
 import { SubagentTopologyInspector } from './components/chat/SubagentTopologyInspector'
 import { FloatingModelRouter } from './components/router/FloatingModelRouter'
+import { SwarmSidePanelView } from './components/swarm/SwarmSidePanelView'
+import { useSwarm } from './hooks/useSwarm'
+import { resolveSidePanelCtrlWAction } from './utils/side-panel-tabs'
+import { isSwarmWorkerSession } from './utils/swarm-helpers'
 import { SessionHistoryStack } from './utils/session-history'
 import { getPreferences, usePreferences } from './utils/preferences'
 import { resolveTitlebarColor, syncTitlebarThemeColor } from './utils/theme-color'
 
 export default function App() {
-  const { prefs } = usePreferences()
+  const { prefs, updatePreferences } = usePreferences()
 
   useEffect(() => {
     const color = resolveTitlebarColor({
@@ -336,11 +340,60 @@ export default function App() {
     onRefreshSessions: refresh,
   })
 
+  const isSwarmEnabled = prefs.enableSwarmMode !== false
+  const swarm = useSwarm({
+    activeSessionId,
+    activeDirectory: activeSession?.directory,
+    busySessionIds: effectiveBusySessionIds,
+    enabled: isSwarmEnabled,
+  })
+
   useEffect(() => {
     if (!isAntigravitySidePanelMode || !rightSidePanel.isOpen) {
       setActivePane('main')
     }
   }, [isAntigravitySidePanelMode, rightSidePanel.isOpen])
+
+  const openSwarmInRightPanel = useCallback(() => {
+    if (!isSwarmEnabled) return
+    if (!isAntigravitySidePanelMode) {
+      updatePreferences({ antigravitySidePanelMode: true })
+    }
+    rightSidePanel.openSwarmView()
+    setActivePane('side')
+  }, [isSwarmEnabled, isAntigravitySidePanelMode, updatePreferences, rightSidePanel])
+
+  const toggleSwarmInRightPanel = useCallback(() => {
+    if (!isSwarmEnabled) return
+    if (rightSidePanel.isOpen && rightSidePanel.viewMode === 'swarm') {
+      rightSidePanel.togglePanel(false)
+      setActivePane('main')
+      return
+    }
+    openSwarmInRightPanel()
+  }, [isSwarmEnabled, rightSidePanel, openSwarmInRightPanel])
+
+  const toggleSubagentPanel = useCallback(() => {
+    if (!isAntigravitySidePanelMode) {
+      updatePreferences({ antigravitySidePanelMode: true })
+    }
+    if (rightSidePanel.isOpen && rightSidePanel.viewMode !== 'swarm') {
+      rightSidePanel.togglePanel(false)
+      setActivePane('main')
+      return
+    }
+    rightSidePanel.setViewMode(rightSidePanel.activeSideSessionId ? 'chat' : 'overview')
+    rightSidePanel.togglePanel(true)
+    setActivePane('side')
+  }, [isAntigravitySidePanelMode, updatePreferences, rightSidePanel])
+
+  useEffect(() => {
+    const onOpenSwarmPanel = () => {
+      openSwarmInRightPanel()
+    }
+    window.addEventListener('opencode:open-swarm-panel', onOpenSwarmPanel)
+    return () => window.removeEventListener('opencode:open-swarm-panel', onOpenSwarmPanel)
+  }, [openSwarmInRightPanel])
 
   const handleSideQuestion = useCallback(
     (question: string) => {
@@ -633,6 +686,7 @@ export default function App() {
 
   const handleSelectSessionWithHistory = useCallback(
     (id: string) => {
+      setActivePane('main')
       markSessionRead(id)
       if (!isNavigatingHistory.current) {
         historyStack.current.push(id)
@@ -771,20 +825,26 @@ export default function App() {
 
   const handlePromoteSidePanelThread = useCallback(
     async (sessionId: string) => {
+      const targetThread = rightSidePanel.threads.find((t) => t.sessionId === sessionId)
+      const isSwarmWorker = targetThread?.kind === 'swarm-worker'
       try {
         const promoted = await rightSidePanel.promoteThread(sessionId)
         if (!promoted) return
         setActivePane('main')
         showToast(
-          isZh
-            ? '已 Promote 为正式对话并显示到左侧工程列表'
-            : 'Promoted to full conversation in left session list',
+          isSwarmWorker
+            ? isZh
+              ? '已将 Swarm Worker 升级为正式对话并显示到左侧列表'
+              : 'Promoted Swarm Worker to full conversation in left session list'
+            : isZh
+              ? '已 Promote 为正式对话并显示到左侧工程列表'
+              : 'Promoted to full conversation in left session list',
           3200
         )
       } catch (err) {
         console.error('[App] Failed to promote side panel thread:', err)
         showToast(
-          isZh ? 'Promote 失败，请检查后端连接' : 'Failed to promote Side Question',
+          isZh ? 'Promote 失败，请检查后端连接' : 'Failed to promote conversation',
           3200
         )
       }
@@ -891,6 +951,7 @@ export default function App() {
     isBackgroundTasksOpen,
     setIsBackgroundTasksOpen,
     setIsSubagentTopologyOpen,
+    toggleSwarmPanel: isSwarmEnabled ? toggleSwarmInRightPanel : undefined,
     handleNewSession,
     toggleSidebar,
     toggleHeader,
@@ -901,15 +962,84 @@ export default function App() {
           setActivePane(nextOpen ? 'side' : 'main')
         }
       : undefined,
+    toggleMaximizeSidePanel: () => {
+      if (!isAntigravitySidePanelMode) {
+        updatePreferences({ antigravitySidePanelMode: true })
+      }
+      if (!rightSidePanel.isOpen) {
+        rightSidePanel.togglePanel(true)
+        rightSidePanel.toggleMaximize(true)
+        setActivePane('side')
+        return
+      }
+      rightSidePanel.toggleMaximize()
+      setActivePane('side')
+    },
     activePane,
     closeTab,
+    closeSideTab: isAntigravitySidePanelMode
+      ? () => {
+          const action = resolveSidePanelCtrlWAction({
+            isOpen: rightSidePanel.isOpen,
+            viewMode: rightSidePanel.viewMode,
+            activeSideSessionId: rightSidePanel.activeSideSessionId,
+            openTabIds: rightSidePanel.openTabIds,
+            hasSwarmTab: isSwarmEnabled,
+          })
+          if (action.type === 'noop') return false
+          if (action.type === 'close-tab') {
+            rightSidePanel.closeTab(action.sessionId, {
+              collapseIfEmpty: false,
+              hasSwarmTab: action.hasSwarmTab,
+            })
+            return true
+          }
+          rightSidePanel.togglePanel(false)
+          setActivePane('main')
+          return true
+        }
+      : undefined,
     reopenClosedTab,
+    reopenSideClosedTab: isAntigravitySidePanelMode
+      ? () => {
+          if (!rightSidePanel.isOpen) return false
+          const didReopen = rightSidePanel.reopenClosedTab()
+          if (didReopen) setActivePane('side')
+          return true
+        }
+      : undefined,
+    selectNextSideTab: isAntigravitySidePanelMode
+      ? () => {
+          if (!rightSidePanel.isOpen) return false
+          rightSidePanel.selectNextTab(isSwarmEnabled)
+          return true
+        }
+      : undefined,
+    selectPrevSideTab: isAntigravitySidePanelMode
+      ? () => {
+          if (!rightSidePanel.isOpen) return false
+          rightSidePanel.selectPrevTab(isSwarmEnabled)
+          return true
+        }
+      : undefined,
+    selectSideTabByIndex: isAntigravitySidePanelMode
+      ? (digit: number) => {
+          if (!rightSidePanel.isOpen) return false
+          rightSidePanel.selectTabByIndex(digit, isSwarmEnabled)
+          return true
+        }
+      : undefined,
     selectSession,
     handleAddSessionToMap,
     handleOpenMapAndLocate,
     onHistoryBack: handleHistoryBack,
     onHistoryForward: handleHistoryForward,
   })
+
+  const searchableSwarmWorkerSessions = useMemo(
+    () => Object.values(rightSidePanel.sideSessionsCache).filter((s) => isSwarmWorkerSession(s)),
+    [rightSidePanel.sideSessionsCache]
+  )
 
   useEffect(() => {
     const handleScroll = () => {
@@ -941,8 +1071,13 @@ export default function App() {
         )}
 
         {!isZenMode && (
-          <Sidebar
-            isOpen={isSidebarOpen}
+          <div
+            className="contents"
+            onPointerDownCapture={() => setActivePane('main')}
+            onFocusCapture={() => setActivePane('main')}
+          >
+            <Sidebar
+              isOpen={isSidebarOpen}
             projects={projects}
             selectedProjectId={selectedProjectId}
             onSelectProject={setSelectedProjectId}
@@ -1000,7 +1135,8 @@ export default function App() {
             onDaemonLost={handleDaemonLost}
             onUpdateSessionTitle={(sessionId, newTitle) => updateSession(sessionId, { title: newTitle })}
             onShowInMap={handleAddSessionToMap}
-          />
+            />
+          </div>
         )}
 
         <div
@@ -1012,6 +1148,10 @@ export default function App() {
               : 'flex-1 flex flex-col min-w-0 h-full overflow-hidden'
           } transition-colors duration-300 ${
             isZenMode ? 'bg-[#101016]' : 'bg-[#13131a]'
+          } ${
+            isAntigravitySidePanelMode && rightSidePanel.isOpen && activePane === 'main'
+              ? 'shadow-[inset_0_2px_0_rgba(56,189,248,0.45)]'
+              : ''
           }`}
           onClick={() => {
             if (activeSessionId) {
@@ -1175,6 +1315,16 @@ export default function App() {
                           }
                         : toggleCard
                     }
+                    showSwarmButton={isSwarmEnabled}
+                    isSwarmPanelOpen={rightSidePanel.isOpen && rightSidePanel.viewMode === 'swarm'}
+                    isActiveSwarm={swarm.isActiveSwarm}
+                    swarmActiveCount={swarm.activeCount}
+                    swarmWorkingCount={swarm.workingCount}
+                    onOpenSwarmPanel={openSwarmInRightPanel}
+                    onToggleSwarmPanel={toggleSwarmInRightPanel}
+                    showSubagentButton
+                    isSidePanelOpen={rightSidePanel.isOpen}
+                    onToggleSidePanel={toggleSubagentPanel}
                     onAbort={abort}
                     isBusy={isBusy || isDispatchingQueue}
                     runKnown={runKnown}
@@ -1212,7 +1362,7 @@ export default function App() {
           )}
         </div>
 
-        {!isZenMode && isAntigravitySidePanelMode && (
+        {!isZenMode && (isAntigravitySidePanelMode || (isSwarmEnabled && rightSidePanel.viewMode === 'swarm' && rightSidePanel.isOpen)) && (
           <RightSidePanel
             isOpen={rightSidePanel.isOpen}
             isMaximized={rightSidePanel.isMaximized}
@@ -1242,17 +1392,16 @@ export default function App() {
             sideIsSending={rightSidePanel.sideIsSending}
             sideIsReconcilingIdle={rightSidePanel.sideIsReconcilingIdle}
             sideReverting={rightSidePanel.sideReverting}
-            onClosePanel={() => {
-              rightSidePanel.togglePanel(false)
-              setActivePane('main')
-            }}
             onToggleMaximize={() => rightSidePanel.toggleMaximize()}
             onResizeWidth={(w) => rightSidePanel.setPanelWidth(w)}
             onSetViewMode={(mode) => rightSidePanel.setViewMode(mode)}
             onSelectTab={(sid) => rightSidePanel.selectTab(sid)}
             onCloseTab={(sid, opts) => rightSidePanel.closeTab(sid, opts)}
+            onCloseOtherTabs={(sid) => rightSidePanel.closeOtherTabs(sid)}
+            onCloseTabsToRight={(sid) => rightSidePanel.closeTabsToRight(sid)}
             onReopenClosedTab={() => rightSidePanel.reopenClosedTab()}
             onReorderTabs={(src, dst, pos) => rightSidePanel.reorderTabs(src, dst, pos)}
+            maximizeShortcutLabel={shortcuts.maximizeSidePanel?.label || 'Ctrl+Shift+M'}
             onRenameThread={(sid, newTitle) => rightSidePanel.renameThread(sid, newTitle)}
             onAskNewSideQuestion={async (question, anchorOverride) => {
               await rightSidePanel.askSideQuestionInPanel(question, { anchorOverride })
@@ -1271,6 +1420,92 @@ export default function App() {
             onSendToMainDraft={handleSendSideQuestionToMainDraft}
             onInjectToMainContext={handleInjectSideQuestionToMainContext}
             draftRequest={sidePanelDraftRequest}
+            showSwarmTab={isSwarmEnabled}
+            isSwarmLive={swarm.isActiveSwarm}
+            swarmWorkingCount={swarm.workingCount}
+            swarmActiveCount={swarm.activeCount}
+            swarmNode={
+              isSwarmEnabled ? (
+                <SwarmSidePanelView
+                  swarmState={swarm.swarmState}
+                  swarmList={swarm.swarmList}
+                  selectedSwarmId={swarm.selectedSwarmId}
+                  onSelectSwarmId={swarm.setSelectedSwarmId}
+                  effectiveMembers={swarm.effectiveMembers}
+                  workingCount={swarm.workingCount}
+                  activeCount={swarm.activeCount}
+                  loading={swarm.loading}
+                  error={swarm.error}
+                  providers={providers}
+                  activeSessionId={activeSessionId}
+                  onRefresh={() => swarm.refreshSwarm()}
+                  onStartSwarm={swarm.startSwarm}
+                  onPostBoard={swarm.postToBoard}
+                  onAddWorker={swarm.addWorker}
+                  onSwitchModel={swarm.switchWorkerModel}
+                  onStopWorker={swarm.stopWorker}
+                  onKillWorker={swarm.killWorker}
+                  onNudgeWorker={swarm.nudgeWorker}
+                  onInsertSlashSwarm={() => {
+                    setDraftInjection({
+                      text: '/swarm ',
+                      timestamp: Date.now(),
+                      focus: true,
+                    })
+                    setActivePane('main')
+                  }}
+                  openSideTabIds={rightSidePanel.openTabIds}
+                  onJumpToMainSession={(sid) => {
+                    if (!sid) return
+                    if (isAntigravitySidePanelMode && rightSidePanel.isMaximized) {
+                      rightSidePanel.toggleMaximize(false)
+                    }
+                    if (activeSessionId !== sid) {
+                      handleSelectSessionWithHistory(sid)
+                    }
+                    setActivePane('main')
+                  }}
+                  onInspectWorker={(member) => {
+                    if (!member.session_id) return
+                    const owningMainId =
+                      swarm.swarmState?.swarm?.coordinator_session_id || activeSessionId || undefined
+                    const swarmTitle =
+                      swarm.swarmState?.plan?.goal?.title || swarm.swarmState?.members?.title
+                    const owningMainTitle =
+                      (owningMainId ? sessions.find((s) => s.id === owningMainId)?.title : undefined) ||
+                      swarmTitle
+                    if (member.role === 'coordinator' || member.name === 'coordinator') {
+                      if (isAntigravitySidePanelMode && rightSidePanel.isMaximized) {
+                        rightSidePanel.toggleMaximize(false)
+                      }
+                      if (activeSessionId !== member.session_id) {
+                        handleSelectSessionWithHistory(member.session_id)
+                      }
+                      setActivePane('main')
+                      return
+                    }
+                    if (member.session_id === activeSessionId) {
+                      setActivePane('main')
+                      return
+                    }
+                    if (!isAntigravitySidePanelMode) {
+                      updatePreferences({ antigravitySidePanelMode: true })
+                    }
+                    setActivePane('side')
+                    void rightSidePanel.openExternalSessionTab(member.session_id, {
+                      title: `[Swarm:${member.name}]`,
+                      parentSessionId: owningMainId,
+                      parentTitle: owningMainTitle,
+                      swarmTitle,
+                      taskSummary: swarm.swarmState?.plan?.tasks?.[member.name],
+                      directory: member.workspace_dir || activeSession?.directory,
+                      swarmId: swarm.swarmState?.swarm?.swarm_id,
+                      memberName: member.name,
+                    })
+                  }}
+                />
+              ) : undefined
+            }
           />
         )}
 
@@ -1305,6 +1540,7 @@ export default function App() {
           isOpen={isSearchOpen}
           onClose={() => setIsSearchOpen(false)}
           onSelectSession={(sessionId, messageId) => {
+            setActivePane('main')
             markSessionRead(sessionId)
             if (messageId) {
               setTargetMessageId(messageId)
@@ -1316,6 +1552,31 @@ export default function App() {
           initialSelectedProjectId={selectedProjectId}
           unreadSessionIds={unreadSessionIds}
           busySessionIds={effectiveBusySessionIds}
+          swarmWorkerSessions={searchableSwarmWorkerSessions}
+          onSelectSwarmWorker={(workerSession) => {
+            const meta = (workerSession.metadata as Record<string, unknown> | undefined) || {}
+            const owningMainId =
+              (typeof meta.parentSessionId === 'string' && meta.parentSessionId) ||
+              swarm.swarmList.find((item) => item.swarmId === meta.swarmId)?.coordinatorSessionId ||
+              undefined
+            const swarmInfo = swarm.swarmList.find((item) => item.swarmId === meta.swarmId)
+            const owningMainTitle =
+              (owningMainId ? sessions.find((s) => s.id === owningMainId)?.title : undefined) ||
+              swarmInfo?.title
+            if (!isAntigravitySidePanelMode) {
+              updatePreferences({ antigravitySidePanelMode: true })
+            }
+            setActivePane('side')
+            void rightSidePanel.openExternalSessionTab(workerSession.id, {
+              title: workerSession.title || workerSession.id,
+              parentSessionId: owningMainId,
+              parentTitle: owningMainTitle,
+              swarmTitle: swarmInfo?.title,
+              directory: workerSession.directory,
+              swarmId: typeof meta.swarmId === 'string' ? meta.swarmId : undefined,
+              memberName: typeof meta.swarmMember === 'string' ? meta.swarmMember : undefined,
+            })
+          }}
         />
 
         {isSessionBoardOpen && <FloatingSessionBoardModal

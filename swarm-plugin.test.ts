@@ -3,19 +3,38 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import {
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+const pluginPath = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../../AICore/opencode-jail/plugins/z-swarm-orchestrator.js',
+)
+const corePath = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../../AICore/opencode-jail/lib/swarm-core.js',
+)
+const pluginMod = await import(pathToFileURL(pluginPath).href)
+const coreMod = await import(pathToFileURL(corePath).href)
+const resolvedMod = pluginMod.SwarmOrchestratorPlugin ? pluginMod : pluginMod.default
+const resolvedCore = coreMod.resolveSwarmRoot ? coreMod : coreMod.default
+const { SwarmOrchestratorPlugin } = resolvedMod
+const {
   resolveSwarmRoot,
   validateWorkerName,
   expandWorkerNames,
   parseMentions,
+  parseChannelMentions,
+  expandGroupMentionTargets,
   parseScreenshotLines,
   filterBoardMessagesForMember,
+  evaluateMessageAddressing,
+  buildWakeEnvelope,
   computeWakeTargets,
   detectStall,
   parseModelSpec,
   buildSwarmSystemPrompt,
-  SwarmOrchestratorPlugin,
-} from '../../AICore/opencode-jail/plugins/z-swarm-orchestrator.js'
+  SWARM_OPEN_BOARD_LINK,
+} = resolvedCore
 
 const createdTempDirs: string[] = []
 
@@ -66,9 +85,15 @@ describe('z-swarm-orchestrator pure helpers', () => {
     ])
   })
 
-  test('parseMentions extracts @mentions and ignores emails and URLs', () => {
-    const text = 'Contact user@example.com or https://example.com/@ignored, then @coordinator and @worker-1 cc @all.'
+  test('parseMentions and parseChannelMentions extract targets and ignore URLs/emails', () => {
+    const text = 'Contact user@example.com or https://example.com/@ignored, then @coordinator and @worker-1 cc @all ask @#parser.'
     assert.deepEqual(parseMentions(text), ['coordinator', 'worker-1', 'all'])
+    assert.deepEqual(parseChannelMentions(text), ['parser'])
+    assert.deepEqual(expandGroupMentionTargets(['fix', 'worker-1'], {
+      'fix-1': { name: 'fix-1', killed: false },
+      'fix-2': { name: 'fix-2', killed: false },
+      'worker-1': { name: 'worker-1', killed: false },
+    }), ['fix-1', 'fix-2', 'worker-1'])
   })
 
   test('parseScreenshotLines extracts screenshot paths and captions', () => {
@@ -194,7 +219,10 @@ describe('z-swarm-orchestrator pure helpers', () => {
       providerID: 'opencode',
       modelID: 'big-pickle',
     })
-    assert.match(buildSwarmSystemPrompt({ role: 'coordinator', swarmId: 's1', title: 'Test' }), /<swarm_coordinator/)
+    const coordPrompt = buildSwarmSystemPrompt({ role: 'coordinator', swarmId: 's1', title: 'Test' })
+    assert.match(coordPrompt, /<swarm_coordinator/)
+    assert.ok(coordPrompt.includes(SWARM_OPEN_BOARD_LINK))
+    assert.match(coordPrompt, /gemini-4-hydrogen/)
     assert.match(
       buildSwarmSystemPrompt({ role: 'worker', memberName: 'alpha', swarmId: 's1', workspaceDir: '/tmp/wt' }),
       /<swarm_worker name="alpha"/,
@@ -240,6 +268,25 @@ describe('z-swarm-orchestrator plugin integration', () => {
       const coordCtx = { sessionID: 'ses_coord_1', directory: tempRoot, agent: 'build' }
       const titleRes = await plugin.tool.swarm.execute({ action: 'title', title: 'Alpha Swarm' }, coordCtx)
       assert.match(titleRes.output, /"titled"/)
+      assert.ok(titleRes.output.includes('sidecar://swarm/swarm_board/'))
+
+      const planRes = await plugin.tool.swarm.execute(
+        {
+          action: 'plan',
+          goal: { title: 'Test Swarm Plan', line: 'Research and verify modules.' },
+          plan_tasks: { researcher: 'Inspect docs' },
+          threads: [{ id: 't1', title: 'Research', goal: 'Docs', tasks: ['researcher'] }],
+        },
+        coordCtx,
+      )
+      assert.match(planRes.output, /"planned"/)
+      assert.ok(planRes.output.includes('sidecar://swarm/swarm_board/'))
+
+      const chCreateRes = await plugin.tool.swarm.execute(
+        { action: 'channel', op: 'create', channel: 'parser', topic: 'Parser module' },
+        coordCtx,
+      )
+      assert.match(chCreateRes.output, /"channel_created"/)
 
       const addRes = await plugin.tool.swarm.execute(
         {
@@ -247,13 +294,56 @@ describe('z-swarm-orchestrator plugin integration', () => {
           name: 'researcher',
           model: 'obsidian/gemini-4-hydrogen-high',
           workspace: 'inherit',
+          channels: ['parser'],
           brief: 'Inspect docs and report @coordinator',
         },
         coordCtx,
       )
       assert.match(addRes.output, /ses_worker_1/)
+      assert.ok(addRes.output.includes('sidecar://swarm/swarm_board/'))
 
       const workerCtx = { sessionID: 'ses_worker_1', directory: tempRoot, agent: 'build' }
+
+      // Add a numbered group of workers and test @#channel wakeup + group kill
+      const groupAddRes = await plugin.tool.swarm.execute(
+        {
+          action: 'add',
+          name: 'fix',
+          tasks: ['fix a.ts', 'fix b.ts'],
+          brief: 'Fix assigned file',
+        },
+        coordCtx,
+      )
+      assert.match(groupAddRes.output, /fix-1/)
+      assert.match(groupAddRes.output, /fix-2/)
+      await plugin.event!({ event: { type: 'session.idle', properties: { sessionID: 'ses_worker_1' } } as any })
+      const channelCallRes = await plugin.tool.post_message.execute(
+        { text: 'Ask @#parser for AST schema' },
+        coordCtx,
+      )
+      assert.match(channelCallRes.output, /"researcher"/)
+
+      const statusRes = await plugin.tool.swarm.execute({ action: 'status' }, coordCtx)
+      assert.ok(statusRes.output.includes('sidecar://swarm/swarm_board/'))
+
+      const chListRes = await plugin.tool.swarm.execute({ action: 'channel', op: 'list' }, coordCtx)
+      assert.match(chListRes.output, /"parser"/)
+
+      const chUnsubRes = await plugin.tool.swarm.execute(
+        { action: 'channel', op: 'unsubscribe', channel: 'parser', name: 'researcher' },
+        coordCtx,
+      )
+      assert.match(chUnsubRes.output, /"unsubscribed"/)
+
+      const chArchiveRes = await plugin.tool.swarm.execute(
+        { action: 'channel', op: 'archive', channel: 'parser' },
+        coordCtx,
+      )
+      assert.match(chArchiveRes.output, /"channel_archived"/)
+
+      const groupKillRes = await plugin.tool.swarm.execute({ action: 'kill', name: 'fix', reason: 'done' }, coordCtx)
+      assert.match(groupKillRes.output, /fix-1/)
+      assert.match(groupKillRes.output, /fix-2/)
 
       // Verify chat.message enforces pinned_model for non-failover turns
       const msgOutput = { message: { model: { providerID: 'obsidian', modelID: 'grok-4.7' } }, parts: [{ type: 'text', text: 'hi' }] }
@@ -286,6 +376,116 @@ describe('z-swarm-orchestrator plugin integration', () => {
       const killRes = await plugin.tool.swarm.execute({ action: 'kill', name: 'researcher', reason: 'done' }, coordCtx)
       assert.match(killRes.output, /"killed"/)
       assert.ok(fetchCalls.some((c) => c.url.includes('/session/ses_worker_1/abort')))
+
+      await plugin.dispose!()
+    } finally {
+      globalThis.fetch = origFetch
+      if (prevEnv === undefined) delete process.env.OPENCODE_SWARM_DIR
+      else process.env.OPENCODE_SWARM_DIR = prevEnv
+    }
+  })
+
+  test('kind=brief isolation, buildWakeEnvelope format, and turnParked guard against trailing session.status:busy', async () => {
+    const briefMsg = {
+      seq: 3,
+      agent: 'coordinator',
+      kind: 'brief',
+      channel: 'main',
+      text: '@verifier-1 Contingency: if fixes are needed, tag @writer-1 or @coordinator.',
+    }
+    const writerMember = { name: 'writer-1', role: 'worker', state: 'waiting', wake_mode: 'mentions', channels: ['main'], killed: false }
+    const verifierMember = { name: 'verifier-1', role: 'worker', state: 'working', wake_mode: 'working', channels: ['main'], killed: false }
+    const coordMember = { name: 'coordinator', role: 'coordinator', state: 'waiting', wake_mode: 'mentions', channels: ['main'], killed: false }
+    const membersMap = { coordinator: coordMember, 'writer-1': writerMember, 'verifier-1': verifierMember }
+
+    assert.equal(evaluateMessageAddressing({ message: briefMsg, memberName: 'writer-1', member: writerMember, members: membersMap }).matched, false)
+    assert.equal(evaluateMessageAddressing({ message: briefMsg, memberName: 'verifier-1', member: verifierMember, members: membersMap }).matched, true)
+    assert.deepEqual(computeWakeTargets({ members: membersMap, senderName: 'coordinator', message: briefMsg }), ['verifier-1'])
+
+    assert.equal(
+      detectStall({
+        members: {
+          coordinator: { role: 'coordinator', state: 'waiting', last_read_seq: 3, last_post_seq: 3 },
+          'writer-1': { role: 'worker', state: 'waiting', last_read_seq: 2, last_post_seq: 0 },
+          'verifier-1': { role: 'worker', state: 'waiting', last_read_seq: 3, last_post_seq: 3 },
+        },
+        board: [briefMsg],
+      })?.target,
+      'coordinator',
+    )
+
+    const envText = buildWakeEnvelope({
+      targetName: 'writer-1',
+      seq: 4,
+      senderName: 'investigator-1',
+      lastReadSeq: 2,
+      channel: 'main',
+      reason: '@writer-1',
+      preview: '@writer-1 [done] Investigation complete; please synthesize result.md now.',
+    })
+    assert.match(envText, /matched @writer-1/)
+    assert.match(envText, /Preview: @writer-1 \[done\] Investigation complete/)
+    assert.match(envText, /read_board\(\{ since: 2 \}\)/)
+
+    const tempRoot = makeTempDir('swarm-park-guard-')
+    const prevEnv = process.env.OPENCODE_SWARM_DIR
+    process.env.OPENCODE_SWARM_DIR = tempRoot
+    const promptAsyncCalls: Array<{ url: string; body: any }> = []
+    const origFetch = globalThis.fetch
+    let seqId = 0
+
+    globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
+      const urlStr = String(url)
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined
+      if (urlStr.endsWith('/session') || urlStr.includes('/session?')) {
+        seqId += 1
+        return new Response(JSON.stringify({ id: `ses_w_${seqId}` }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (urlStr.includes('/prompt_async')) {
+        promptAsyncCalls.push({ url: urlStr, body })
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }) as typeof fetch
+
+    try {
+      const plugin = await SwarmOrchestratorPlugin({
+        directory: tempRoot,
+        serverUrl: new URL('http://127.0.0.1:5001'),
+      })
+      const coordCtx = { sessionID: 'ses_coord_guard', directory: tempRoot, agent: 'build' }
+      await plugin.tool.swarm.execute({ action: 'add', name: 'writer-1', brief: 'Wait for findings' }, coordCtx)
+      await plugin.tool.swarm.execute({ action: 'add', name: 'verifier-1', brief: 'Wait then verify, fallback @writer-1' }, coordCtx)
+
+      const writerCtx = { sessionID: 'ses_w_1', directory: tempRoot, agent: 'build' }
+      const verifierCtx = { sessionID: 'ses_w_2', directory: tempRoot, agent: 'build' }
+
+      // writer-1 calls swarm_wait(since: 1) -> #2 is verifier-1's brief mentioning @writer-1 in contingency; MUST park!
+      const writerWait = await plugin.tool.swarm_wait.execute({ since: 1, mentions_only: true }, writerCtx)
+      assert.match(writerWait.output, /"parked"/)
+
+      // verifier-1 parks too, then receives trailing session.status: busy before session.idle
+      const verPark = await plugin.tool.swarm_wait.execute({ since: 2, mentions_only: true }, verifierCtx)
+      assert.match(verPark.output, /"parked"/)
+      await plugin.event!({ event: { type: 'session.status', properties: { sessionID: 'ses_w_2', status: { type: 'busy' } } } as any })
+
+      // Verify verifier-1 remained waiting/mentions in status (not flipped back to working)
+      const statusAfterBusy = await plugin.tool.swarm.execute({ action: 'status' }, coordCtx)
+      const parsedStatus = JSON.parse(statusAfterBusy.output)
+      assert.equal(parsedStatus.members['verifier-1'].state, 'waiting')
+      assert.equal(parsedStatus.members['verifier-1'].wake_mode, 'mentions')
+
+      // Unrelated coordinator post targeting @writer-1 ONLY must not wake verifier-1 before or at idle
+      await plugin.tool.post_message.execute({ text: '@writer-1 please begin' }, coordCtx)
+      const verCountBeforeIdle = promptAsyncCalls.filter((c) => c.url.includes('ses_w_2')).length
+      await plugin.event!({ event: { type: 'session.idle', properties: { sessionID: 'ses_w_2' } } as any })
+      const verCountAfterIdle = promptAsyncCalls.filter((c) => c.url.includes('ses_w_2')).length
+      assert.equal(verCountAfterIdle, verCountBeforeIdle)
 
       await plugin.dispose!()
     } finally {

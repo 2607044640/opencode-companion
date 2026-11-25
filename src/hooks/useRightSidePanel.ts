@@ -17,25 +17,37 @@ import {
   unmarkKnownSideQuestionSession,
 } from '../utils/side-question-helpers'
 import {
+  buildPromotedSwarmWorkerTitle,
+  buildSwarmWorkerDisplayTitle,
+  isSwarmWorkerSession,
+} from '../utils/swarm-helpers'
+import {
+  buildRightPanelNavItems,
   clampSidePanelWidth,
+  closeOtherTabsInSidePanel,
   closeTabInSidePanel,
+  closeTabsToRightInSidePanel,
+  countSideQuestionsForMain,
+  GLOBAL_RIGHT_PANEL_BUCKET,
   loadSidePanelState,
   loadSidePanelThreads,
   mergeDaemonThreads,
+  openSwarmInSidePanel,
   openTabInSidePanel,
   renameThreadRecord,
   reopenClosedTabInSidePanel,
   reorderSidePanelTabs,
-  resolveParentBucketKey,
   saveSidePanelState,
   saveSidePanelThreads,
   scrubSessionFromSidePanel,
   selectOverviewThreads,
+  SWARM_PINNED_TAB_ID,
   type SidePanelState,
   type SidePanelViewMode,
   type SideQuestionThreadRecord,
   upsertThreadRecord,
 } from '../utils/side-panel-tabs'
+import { getNextTabId, getPrevTabId, getTabIdByIndex } from '../utils/tab-navigation'
 
 export interface UseRightSidePanelParams {
   activeMainSession: Session | null
@@ -84,6 +96,8 @@ export function useRightSidePanel({
           validSideIds.add(s.id)
           cachePatch[s.id] = s
           markKnownSideQuestionSession(s.id)
+        } else if (isSwarmWorkerSession(s)) {
+          cachePatch[s.id] = s
         }
       }
 
@@ -125,7 +139,9 @@ export function useRightSidePanel({
               : t
           )
         })
-      } else if (s.metadata?.sideQuestion === false) {
+      } else if (isSwarmWorkerSession(s)) {
+        setSideSessionsCache((prev) => ({ ...prev, [s.id]: { ...prev[s.id], ...s } }))
+      } else if (s.metadata?.sideQuestion === false || s.metadata?.swarmPromoted === true) {
         // Session was promoted (possibly in another window) -> clean from panel
         unmarkKnownSideQuestionSession(s.id)
         const scrubbed = scrubSessionFromSidePanel(threadsRef.current, panelStateRef.current, s.id)
@@ -153,25 +169,28 @@ export function useRightSidePanel({
     }
   }, [])
 
-  const parentBucketKey = resolveParentBucketKey(activeMainSessionId)
+  // Q2=A: Right Side Panel uses a global tab strip across main conversations
+  const tabBucketKey = GLOBAL_RIGHT_PANEL_BUCKET
 
-  // Keep only open tabs that still belong to known Side Question threads
+  // Keep only open tabs that still belong to known Right Side Panel threads
   const openTabIds = useMemo(() => {
-    const rawOpenTabIds = panelState.openTabIdsByParent[parentBucketKey] || []
+    const rawOpenTabIds = panelState.openTabIdsByParent[tabBucketKey] || []
     const knownSet = new Set(threads.map((t) => t.sessionId))
     return rawOpenTabIds.filter((id) => knownSet.has(id))
-  }, [panelState.openTabIdsByParent, parentBucketKey, threads])
+  }, [panelState.openTabIdsByParent, tabBucketKey, threads])
 
   const activeSideSessionId = useMemo(() => {
-    const candidate = panelState.activeTabIdByParent[parentBucketKey]
+    const candidate = panelState.activeTabIdByParent[tabBucketKey]
     if (candidate && openTabIds.includes(candidate)) return candidate
     return openTabIds.length > 0 ? openTabIds[openTabIds.length - 1] : null
-  }, [panelState.activeTabIdByParent, parentBucketKey, openTabIds])
+  }, [panelState.activeTabIdByParent, tabBucketKey, openTabIds])
 
   const viewMode: SidePanelViewMode = useMemo(() => {
+    const stored = panelState.viewModeByParent[tabBucketKey]
+    if (stored === 'swarm') return 'swarm'
     if (!activeSideSessionId) return 'overview'
-    return panelState.viewModeByParent[parentBucketKey] || 'chat'
-  }, [activeSideSessionId, panelState.viewModeByParent, parentBucketKey])
+    return stored || 'chat'
+  }, [activeSideSessionId, panelState.viewModeByParent, tabBucketKey])
 
   const activeThread = useMemo(
     () => (activeSideSessionId ? threads.find((t) => t.sessionId === activeSideSessionId) || null : null),
@@ -287,36 +306,96 @@ export function useRightSidePanel({
         isOpen: true,
         viewModeByParent: {
           ...prev.viewModeByParent,
-          [parentBucketKey]: mode,
+          [tabBucketKey]: mode,
         },
       }))
     },
-    [parentBucketKey]
+    [tabBucketKey]
   )
+
+  const openSwarmView = useCallback(() => {
+    setPanelState((prev) => openSwarmInSidePanel(prev, tabBucketKey, true))
+  }, [tabBucketKey])
 
   const selectTab = useCallback(
     (sessionId: string) => {
-      setPanelState((prev) => openTabInSidePanel(prev, parentBucketKey, sessionId, true))
+      setPanelState((prev) => openTabInSidePanel(prev, tabBucketKey, sessionId, true))
     },
-    [parentBucketKey]
+    [tabBucketKey]
   )
 
   const closeTab = useCallback(
-    (sessionId: string, options?: { collapseIfEmpty?: boolean }) => {
-      setPanelState((prev) => closeTabInSidePanel(prev, parentBucketKey, sessionId, options))
+    (sessionId: string, options?: { collapseIfEmpty?: boolean; hasSwarmTab?: boolean }) => {
+      setPanelState((prev) => closeTabInSidePanel(prev, tabBucketKey, sessionId, options))
     },
-    [parentBucketKey]
+    [tabBucketKey]
   )
 
-  const reopenClosedTab = useCallback(() => {
-    setPanelState((prev) => reopenClosedTabInSidePanel(prev, parentBucketKey, threadsRef.current))
-  }, [parentBucketKey])
+  const closeOtherTabs = useCallback(
+    (keepId: string) => {
+      setPanelState((prev) => closeOtherTabsInSidePanel(prev, tabBucketKey, keepId))
+    },
+    [tabBucketKey]
+  )
+
+  const closeTabsToRight = useCallback(
+    (targetId: string) => {
+      setPanelState((prev) => closeTabsToRightInSidePanel(prev, tabBucketKey, targetId))
+    },
+    [tabBucketKey]
+  )
+
+  const reopenClosedTab = useCallback((): boolean => {
+    const hasClosed = (panelStateRef.current.closedTabIdsByParent[tabBucketKey] || []).length > 0
+    if (!hasClosed) return false
+    setPanelState((prev) => reopenClosedTabInSidePanel(prev, tabBucketKey, threadsRef.current))
+    return true
+  }, [tabBucketKey])
 
   const reorderTabs = useCallback(
     (sourceId: string, targetId: string, position: DropPosition) => {
-      setPanelState((prev) => reorderSidePanelTabs(prev, parentBucketKey, sourceId, targetId, position))
+      setPanelState((prev) => reorderSidePanelTabs(prev, tabBucketKey, sourceId, targetId, position))
     },
-    [parentBucketKey]
+    [tabBucketKey]
+  )
+
+  const selectNavTarget = useCallback(
+    (targetId: string | null): boolean => {
+      if (!targetId) return false
+      if (targetId === SWARM_PINNED_TAB_ID) {
+        openSwarmView()
+        return true
+      }
+      selectTab(targetId)
+      return true
+    },
+    [openSwarmView, selectTab]
+  )
+
+  const selectNextTab = useCallback(
+    (showSwarmTab: boolean): boolean => {
+      const items = buildRightPanelNavItems({ showSwarmTab, openTabIds })
+      const currentId = viewMode === 'swarm' && showSwarmTab ? SWARM_PINNED_TAB_ID : activeSideSessionId
+      return selectNavTarget(getNextTabId(items, currentId))
+    },
+    [openTabIds, viewMode, activeSideSessionId, selectNavTarget]
+  )
+
+  const selectPrevTab = useCallback(
+    (showSwarmTab: boolean): boolean => {
+      const items = buildRightPanelNavItems({ showSwarmTab, openTabIds })
+      const currentId = viewMode === 'swarm' && showSwarmTab ? SWARM_PINNED_TAB_ID : activeSideSessionId
+      return selectNavTarget(getPrevTabId(items, currentId))
+    },
+    [openTabIds, viewMode, activeSideSessionId, selectNavTarget]
+  )
+
+  const selectTabByIndex = useCallback(
+    (index1Based: number, showSwarmTab: boolean): boolean => {
+      const items = buildRightPanelNavItems({ showSwarmTab, openTabIds })
+      return selectNavTarget(getTabIdByIndex(items, index1Based))
+    },
+    [openTabIds, selectNavTarget]
   )
 
   const renameThread = useCallback(async (sessionId: string, newTitle: string) => {
@@ -456,7 +535,7 @@ export function useRightSidePanel({
           },
         }))
         setThreads((prev) => upsertThreadRecord(prev, record))
-        setPanelState((prev) => openTabInSidePanel(prev, parentBucketKey, forked.id, true))
+        setPanelState((prev) => openTabInSidePanel(prev, tabBucketKey, forked.id, true))
 
         const systemNotice = buildAntigravitySideQuestionSystemPrompt({
           parentSessionId: parentId,
@@ -476,18 +555,21 @@ export function useRightSidePanel({
         endInFlightSideQuestionFork(forkToken)
       }
     },
-    [activeMainSession, activeMainSessionId, mainMessages, parentBucketKey]
+    [activeMainSession, activeMainSessionId, mainMessages, tabBucketKey]
   )
 
   const sendFollowUpInSidePanel = useCallback(
     async (text: string, options?: SendPromptOptions) => {
       if (!activeSideSessionId) return false
       const thread = threadsRef.current.find((t) => t.sessionId === activeSideSessionId)
-      const systemNotice = buildAntigravitySideQuestionSystemPrompt({
-        parentSessionId: thread?.parentSessionId || activeMainSessionId || undefined,
-        parentTitle: thread?.parentTitle || activeMainSession?.title,
-        anchorMessagePreview: thread?.anchorMessagePreview,
-      })
+      const isSwarmWorker = thread?.kind === 'swarm-worker'
+      const systemNotice = isSwarmWorker
+        ? undefined
+        : buildAntigravitySideQuestionSystemPrompt({
+            parentSessionId: thread?.parentSessionId || activeMainSessionId || undefined,
+            parentTitle: thread?.parentTitle || activeMainSession?.title,
+            anchorMessagePreview: thread?.anchorMessagePreview,
+          })
 
       setThreads((prev) =>
         prev.map((t) => (t.sessionId === activeSideSessionId ? { ...t, updatedAt: Date.now() } : t))
@@ -496,7 +578,7 @@ export function useRightSidePanel({
       return sendSideStreamPrompt(text, {
         ...options,
         agent: options?.agent || activeSideSession?.agent || 'build',
-        system: systemNotice,
+        ...(systemNotice ? { system: systemNotice } : {}),
       })
     },
     [
@@ -539,33 +621,76 @@ export function useRightSidePanel({
   )
 
   const promoteThread = useCallback(
-    async (sessionId: string): Promise<Session | null> => {
+    async (sessionId: string, opts?: { promotedTitle?: string }): Promise<Session | null> => {
       if (!sessionId || promotingRef.current) return null
       const thread = threadsRef.current.find((t) => t.sessionId === sessionId)
       const cached = sideSessionsCache[sessionId]
-      const targetTitle = thread?.title || cached?.title || 'Promoted Side Question'
+      const isSwarmWorker =
+        thread?.kind === 'swarm-worker' || isSwarmWorkerSession(cached)
+      const rawTitle = thread?.title || cached?.title || 'Promoted Conversation'
+      const resolvedMemberName =
+        thread?.swarmMemberName ||
+        (cached?.metadata?.swarmMember as string | undefined) ||
+        undefined
+      const targetTitle = opts?.promotedTitle
+        ? opts.promotedTitle
+        : isSwarmWorker
+          ? buildPromotedSwarmWorkerTitle({
+              memberName: resolvedMemberName,
+              swarmTitle: thread?.swarmTitle,
+              mainSessionTitle: thread?.parentTitle,
+              taskSummary: thread?.taskSummary,
+            })
+          : rawTitle
 
       promotingRef.current = sessionId
       setPromotingSessionId(sessionId)
 
       try {
-        const promoted = await promoteSideQuestionInPlaceFlow(
-          {
-            sessionId,
-            title: targetTitle,
-            directory: thread?.directory || cached?.directory || activeMainSession?.directory,
-            existingMetadata: (cached?.metadata as Record<string, unknown> | undefined) || {
-              parentSessionId: thread?.parentSessionId,
-              parentTitle: thread?.parentTitle,
-              anchorMessageId: thread?.anchorMessageId,
-              anchorMessagePreview: thread?.anchorMessagePreview,
-            },
-          },
-          {
-            updateSession: (id, updates) => api.updateSession(id, updates),
-            switchSessionAgent: (id, agent) => api.switchSessionAgent(id, agent),
+        let promoted: Session
+        if (isSwarmWorker) {
+          const targetDir = thread?.directory || cached?.directory || activeMainSession?.directory
+          const nextMetadata: Record<string, unknown> = {
+            ...((cached?.metadata as Record<string, unknown> | undefined) || {}),
+            parentSessionId: thread?.parentSessionId,
+            parentTitle: thread?.parentTitle,
+            ...(thread?.swarmId ? { swarmId: thread.swarmId } : {}),
+            ...(resolvedMemberName ? { swarmMember: resolvedMemberName } : {}),
+            swarmPromoted: true,
+            sideQuestion: false,
+            promotedAt: Date.now(),
           }
-        )
+          const updated = await api.updateSession(sessionId, {
+            title: targetTitle,
+            directory: targetDir,
+            metadata: nextMetadata,
+          })
+          await api.switchSessionAgent(sessionId, 'build').catch(() => {})
+          promoted = {
+            ...updated,
+            title: targetTitle,
+            agent: updated.agent || 'build',
+            metadata: nextMetadata,
+          }
+        } else {
+          promoted = await promoteSideQuestionInPlaceFlow(
+            {
+              sessionId,
+              title: targetTitle,
+              directory: thread?.directory || cached?.directory || activeMainSession?.directory,
+              existingMetadata: (cached?.metadata as Record<string, unknown> | undefined) || {
+                parentSessionId: thread?.parentSessionId,
+                parentTitle: thread?.parentTitle,
+                anchorMessageId: thread?.anchorMessageId,
+                anchorMessagePreview: thread?.anchorMessagePreview,
+              },
+            },
+            {
+              updateSession: (id, updates) => api.updateSession(id, updates),
+              switchSessionAgent: (id, agent) => api.switchSessionAgent(id, agent),
+            }
+          )
+        }
 
         const scrubbed = scrubSessionFromSidePanel(threadsRef.current, panelStateRef.current, sessionId)
         setThreads(scrubbed.threads)
@@ -605,10 +730,72 @@ export function useRightSidePanel({
     }
   }, [])
 
-  const sideQuestionCountForCurrentMain = useMemo(() => {
-    if (!activeMainSessionId || activeMainSessionId === '__draft__') return 0
-    return threads.filter((t) => t.parentSessionId === activeMainSessionId).length
-  }, [threads, activeMainSessionId])
+  const sideQuestionCountForCurrentMain = useMemo(
+    () => countSideQuestionsForMain(threads, activeMainSessionId),
+    [threads, activeMainSessionId]
+  )
+
+  const openExternalSessionTab = useCallback(
+    async (
+      sessionId: string,
+      opts: {
+        title: string
+        parentSessionId?: string
+        parentTitle?: string
+        directory?: string
+        swarmId?: string
+        memberName?: string
+        swarmTitle?: string
+        taskSummary?: string
+      }
+    ) => {
+      if (!sessionId) return
+      let sessionObj = sideSessionsCache[sessionId] || null
+      if (!sessionObj) {
+        try {
+          sessionObj = await api.getSession(sessionId)
+          if (sessionObj?.id) {
+            setSideSessionsCache((prev) => ({ ...prev, [sessionObj!.id]: sessionObj! }))
+          }
+        } catch {
+          // fallback synthetic session object handled by activeSideSession memo
+        }
+      }
+      const now = Date.now()
+      const bucket = opts.parentSessionId || activeMainSessionId || '__draft__'
+      const resolvedParentTitle =
+        opts.parentTitle ||
+        (opts.parentSessionId && opts.parentSessionId !== activeMainSessionId
+          ? undefined
+          : activeMainSession?.title)
+      const resolvedDisplayTitle = opts.memberName
+        ? buildSwarmWorkerDisplayTitle({
+            memberName: opts.memberName,
+            swarmTitle: opts.swarmTitle,
+            taskSummary: opts.taskSummary,
+          })
+        : opts.title || sessionObj?.title || sessionId
+
+      setThreads((prev) =>
+        upsertThreadRecord(prev, {
+          sessionId,
+          parentSessionId: bucket,
+          parentTitle: resolvedParentTitle,
+          title: resolvedDisplayTitle,
+          directory: opts.directory || sessionObj?.directory || activeMainSession?.directory,
+          kind: 'swarm-worker',
+          swarmId: opts.swarmId,
+          swarmMemberName: opts.memberName,
+          swarmTitle: opts.swarmTitle,
+          taskSummary: opts.taskSummary,
+          createdAt: sessionObj?.time?.created || now,
+          updatedAt: now,
+        })
+      )
+      setPanelState((prev) => openTabInSidePanel(prev, tabBucketKey, sessionId, true))
+    },
+    [sideSessionsCache, activeMainSessionId, activeMainSession?.title, activeMainSession?.directory, tabBucketKey]
+  )
 
   const getOverviewSections = useCallback(
     (query = '') => selectOverviewThreads(threads, activeMainSessionId, query),
@@ -638,15 +825,21 @@ export function useRightSidePanel({
     sideReverting,
     promotingSessionId,
     sideQuestionCountForCurrentMain,
-    canReopenClosedTab: (panelState.closedTabIdsByParent[parentBucketKey] || []).length > 0,
+    canReopenClosedTab: (panelState.closedTabIdsByParent[tabBucketKey] || []).length > 0,
     togglePanel,
     toggleMaximize,
     setPanelWidth,
     setViewMode,
+    openSwarmView,
     selectTab,
     closeTab,
+    closeOtherTabs,
+    closeTabsToRight,
     reopenClosedTab,
     reorderTabs,
+    selectNextTab,
+    selectPrevTab,
+    selectTabByIndex,
     renameThread,
     askSideQuestionInPanel,
     sendFollowUpInSidePanel,
@@ -657,6 +850,7 @@ export function useRightSidePanel({
     updateActiveSideSession,
     promoteThread,
     deleteThread,
+    openExternalSessionTab,
     getOverviewSections,
     reloadSideMessages,
   }
