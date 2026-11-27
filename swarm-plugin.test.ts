@@ -157,6 +157,41 @@ describe('z-swarm-orchestrator pure helpers', () => {
     )
   })
 
+  describe('wake routing for Markdown inline mention examples', () => {
+    const members = {
+      coordinator: { name: 'coordinator', role: 'coordinator', state: 'waiting', wake_mode: 'mentions', channels: ['main'], killed: false },
+      'writer-1': { name: 'writer-1', role: 'worker', state: 'waiting', wake_mode: 'mentions', channels: ['main', 'e2e'], killed: false },
+      'verifier-1': { name: 'verifier-1', role: 'worker', state: 'waiting', wake_mode: 'mentions', channels: ['main', 'e2e', 'review'], killed: false },
+      'investigator-1': { name: 'investigator-1', role: 'worker', state: 'waiting', wake_mode: 'mentions', channels: ['main', 'e2e'], killed: false },
+    }
+    const cases = [
+      { label: 'board #4 handoff with a broadcast example', text: '@writer-1 @coordinator handoff. Resolves mentions, `@all`, and `@#channel`.', wakesVerifier: false },
+      { label: 'single-backtick member example', text: 'Example: `@verifier-1`. @writer-1 @coordinator handoff.', wakesVerifier: false },
+      { label: 'single-backtick channel example', text: 'Example: `@#review`. @writer-1 @coordinator handoff.', wakesVerifier: false },
+      { label: 'double-backtick member example containing a single backtick', text: 'Example: ``literal ` @verifier-1``. @writer-1 @coordinator handoff.', wakesVerifier: false },
+      { label: 'double-backtick channel example containing a single backtick', text: 'Example: ``literal ` @#review``. @writer-1 @coordinator handoff.', wakesVerifier: false },
+      { label: 'bare member mention after a quoted mention', text: '@writer-1 @coordinator handoff. Example: `@verifier-1`. Please check, @verifier-1.', wakesVerifier: true },
+      { label: 'bare channel mention after a quoted mention', text: '@writer-1 @coordinator handoff. Example: `@#review`. Please check, @#review.', wakesVerifier: true },
+      { label: 'bare broadcast after a quoted mention', text: '@writer-1 @coordinator handoff. Example: `@all`. Please check, @all.', wakesVerifier: true },
+    ]
+
+    for (const { label, text, wakesVerifier } of cases) {
+      test(label, () => {
+        const message = { seq: 4, agent: 'investigator-1', kind: 'post', channel: 'e2e', text }
+        assert.deepEqual(
+          computeWakeTargets({ members, senderName: message.agent, message }).sort(),
+          wakesVerifier ? ['coordinator', 'verifier-1', 'writer-1'] : ['coordinator', 'writer-1'],
+        )
+        assert.equal(evaluateMessageAddressing({
+          message,
+          memberName: 'verifier-1',
+          member: members['verifier-1'],
+          members,
+        }).matched, wakesVerifier)
+      })
+    }
+  })
+
   test('detectStall handles working non-stall, done non-stall, unread coordinator, and unanswered mention', () => {
     assert.equal(
       detectStall({
