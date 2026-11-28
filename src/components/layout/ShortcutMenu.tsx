@@ -16,6 +16,7 @@ import {
   PanelLeftOpen,
   PanelLeftClose,
   Columns3,
+  Palette,
 } from 'lucide-react'
 import { useI18n } from '../../utils/i18n'
 import type { Session, Message } from '../../types/opencode'
@@ -39,6 +40,7 @@ export interface ShortcutMenuProps {
   onToggleSidebar?: () => void
   isSidebarOpen?: boolean
   onOpenSessionBoard?: () => void
+  onOpenColorTheme?: () => void
   compact?: boolean
   popoverPlacement?: 'right' | 'top' | 'bottom' | 'right-bottom'
 }
@@ -61,6 +63,7 @@ export function ShortcutMenu({
   onToggleSidebar,
   isSidebarOpen = false,
   onOpenSessionBoard,
+  onOpenColorTheme,
   compact = true,
   popoverPlacement = 'right',
 }: ShortcutMenuProps) {
@@ -449,7 +452,27 @@ export function ShortcutMenu({
               </button>
             )}
 
-            {/* 9. Zen Mode (F11) */}
+            {/* 9. Color Theme (Markdown & @all Palette) */}
+            {onOpenColorTheme && (
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenColorTheme()
+                  setIsOpen(false)
+                }}
+                className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-zinc-200 hover:text-white hover:bg-zinc-800/80 transition-colors cursor-pointer text-left group"
+              >
+                <div className="flex items-center gap-2">
+                  <Palette className="w-3.5 h-3.5 text-[#66A6F0] group-hover:scale-110 transition-transform" />
+                  <span>{isZh ? 'Markdown 配色主题' : 'Color Theme'}</span>
+                </div>
+                <span className="text-[10px] font-mono text-[#9BBDE4] bg-[#181C25] px-1.5 py-0.5 rounded border border-[#1E2229]">
+                  {isZh ? '调色' : 'Theme'}
+                </span>
+              </button>
+            )}
+
+            {/* 10. Zen Mode (F11) */}
             {onToggleZenMode && (
               <button
                 type="button"

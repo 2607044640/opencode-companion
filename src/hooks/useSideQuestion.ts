@@ -105,7 +105,7 @@ export function useSideQuestion(activeSessionId?: string | null) {
         return initialData.selectedModel
       }
     }
-    return { providerID: 'obsidian', modelID: 'gpt-6.1-sol', name: 'gpt-6.1-sol' }
+    return { providerID: 'obsidian', modelID: 'gpt-6.2-sol', name: 'gpt-6.2-sol' }
   })
 
   // Providers list for model dropdown
@@ -115,30 +115,51 @@ export function useSideQuestion(activeSessionId?: string | null) {
 
   useEffect(() => {
     let mounted = true
-    api.getProviders().then((res) => {
+    Promise.all([
+      api.getProviders(),
+      api.getRoutingConfig().catch(() => null),
+    ]).then(([res, routing]) => {
       if (mounted && Array.isArray(res) && res.length > 0) {
         setProviders(res)
-        // Self-heal: ensure selectedModel exists in active providers and is not obsolete
+        // Self-heal: ensure selectedModel exists in active providers and is not retired
         setSideQuestionModel((curr) => {
           const mId = (curr?.modelID || '').toLowerCase()
-          const isObsolete = mId === 'claude-opus-5-5' || mId.includes('5-5') || mId.includes('opus-5.5')
+          const isObsolete =
+            mId === 'claude-opus-5-5' ||
+            mId.includes('5-5') ||
+            mId.includes('opus-5.5') ||
+            mId.includes('gpt-6.1') ||
+            mId.includes('gpt-6-1') ||
+            mId === 'gpt-6-astra'
           const provider = res.find((p) => p.id === curr?.providerID)
           const modelExists = provider && provider.models && Boolean(provider.models[curr.modelID])
 
           if (!modelExists || isObsolete) {
-            const obsidian = res.find((p) => p.id === 'obsidian')
-            if (obsidian?.models && obsidian.models['gpt-6.1-sol']) {
-              return {
-                providerID: 'obsidian',
-                modelID: 'gpt-6.1-sol',
-                name: (obsidian.models['gpt-6.1-sol'] as any)?.name || 'gpt-6.1-sol',
+            const seniorProvId = routing?.seniorModel?.providerID
+            const seniorModId = routing?.seniorModel?.modelID
+            if (seniorProvId && seniorModId) {
+              const seniorProv = res.find((p) => p.id === seniorProvId)
+              if (seniorProv?.models?.[seniorModId]) {
+                return {
+                  providerID: seniorProvId,
+                  modelID: seniorModId,
+                  name: (seniorProv.models[seniorModId] as any)?.name || routing?.seniorModel?.name || seniorModId,
+                }
               }
             }
-            if (obsidian?.models && obsidian.models['gpt-6-astra']) {
+            const obsidian = res.find((p) => p.id === 'obsidian')
+            if (obsidian?.models && obsidian.models['gpt-6.2-sol']) {
               return {
                 providerID: 'obsidian',
-                modelID: 'gpt-6-astra',
-                name: (obsidian.models['gpt-6-astra'] as any)?.name || 'gpt-6-astra',
+                modelID: 'gpt-6.2-sol',
+                name: (obsidian.models['gpt-6.2-sol'] as any)?.name || 'gpt-6.2-sol',
+              }
+            }
+            if (obsidian?.models && obsidian.models['gpt-6.2-astra']) {
+              return {
+                providerID: 'obsidian',
+                modelID: 'gpt-6.2-astra',
+                name: (obsidian.models['gpt-6.2-astra'] as any)?.name || 'gpt-6.2-astra',
               }
             }
             for (const p of res) {
@@ -375,9 +396,11 @@ export function useSideQuestion(activeSessionId?: string | null) {
         rawModel &&
         (rawModel.modelID === 'claude-opus-5-5' ||
           rawModel.modelID.includes('5-5') ||
-          rawModel.modelID.includes('opus-5.5'))
+          rawModel.modelID.includes('opus-5.5') ||
+          rawModel.modelID.includes('gpt-6.1') ||
+          rawModel.modelID === 'gpt-6-astra')
       const activeModel: SideQuestionModelConfig = isObsoleteModel
-        ? { providerID: 'obsidian', modelID: 'gpt-6.1-sol', name: 'gpt-6.1-sol' }
+        ? { providerID: 'obsidian', modelID: 'gpt-6.2-sol', name: 'gpt-6.2-sol' }
         : rawModel
 
       const { anchorMessageId, anchorMessagePreview, branchTailMessageId } =

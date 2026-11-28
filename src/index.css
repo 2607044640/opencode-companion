@@ -102,51 +102,91 @@ div.group\/code-block code {
   font-size: 0.875rem;
 }
 
-.prose :not(pre) > code {
-  background-color: #161d2b !important;
-  border: 1px solid rgba(56, 189, 248, 0.35) !important;
-  padding: 0.15rem 0.4rem !important;
-  border-radius: 0.375rem !important;
-  color: #bae6fd !important; /* sky-200 */
-  font-weight: 500 !important;
-  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.25) !important;
+:root {
+  --md-heading: #96B4D4;
+  --md-bold: #DFE5EE;
+  --md-body: #C5CCD6;
+  --md-highlight: #D6E0EC;
+  --md-code-text: #C9D2DD;
+  --md-code-bg: #20232B;
+  --md-code-border: transparent;
+  --md-marker: #8299B2;
+  --md-link: #9AB3CE;
+  --md-blockquote-border: #616E7E;
 }
 
-/* Obsidian-Style Markdown Light Blue Headings Hierarchy */
+.prose :not(pre) > code {
+  background-color: var(--md-code-bg, #20232B) !important;
+  border: 1px solid var(--md-code-border, transparent) !important;
+  padding: 0.08rem 0.36rem !important;
+  border-radius: 0.35rem !important;
+  color: var(--md-code-text, #C9D2DD) !important;
+  font-weight: 500 !important;
+  box-shadow: none !important;
+}
+
+[data-md-styling="off"] .prose :not(pre) > code {
+  background-color: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  padding: 0 0.15rem !important;
+}
+
+/* Soft Markdown Headings Hierarchy (driven by --md-* CSS custom properties) */
 .prose h1 {
-  color: #38bdf8 !important; /* sky-400 */
-  border-bottom: 1px solid rgba(56, 189, 248, 0.2) !important;
+  color: var(--md-heading, #66A6F0) !important;
+  border-bottom: 1px solid color-mix(in srgb, var(--md-heading, #66A6F0) 20%, transparent) !important;
   padding-bottom: 0.35rem;
   margin-top: 1.25rem;
   margin-bottom: 0.65rem;
 }
 .prose h2 {
-  color: #7dd3fc !important; /* sky-300 */
-  border-bottom: 1px solid rgba(56, 189, 248, 0.15) !important;
+  color: var(--md-heading, #66A6F0) !important;
+  border-bottom: 1px solid color-mix(in srgb, var(--md-heading, #66A6F0) 15%, transparent) !important;
   padding-bottom: 0.25rem;
   margin-top: 1.1rem;
   margin-bottom: 0.5rem;
 }
 .prose h3 {
-  color: #7dd3fc !important; /* sky-300 */
+  color: var(--md-heading, #66A6F0) !important;
   margin-top: 0.9rem;
   margin-bottom: 0.4rem;
 }
 .prose h4,
 .prose h5,
 .prose h6 {
-  color: #bae6fd !important; /* sky-200 */
+  color: color-mix(in srgb, var(--md-heading, #66A6F0) 86%, var(--md-body, #D8E4F2)) !important;
   margin-top: 0.75rem;
   margin-bottom: 0.35rem;
 }
 
+.prose p,
+.prose li {
+  color: var(--md-body, #D8E4F2);
+}
+
 .prose strong {
-  color: #f4f4f5 !important; /* zinc-100 */
+  color: var(--md-bold, #F0F6FC) !important;
+}
+
+.prose mark {
+  color: var(--md-highlight, #E6F1FF) !important;
+  background-color: color-mix(in srgb, var(--md-heading, #66A6F0) 14%, transparent);
+  padding: 0.05rem 0.25rem;
+  border-radius: 0.25rem;
+}
+
+.prose a {
+  color: var(--md-link, #8AA9CC);
+}
+
+.prose blockquote {
+  border-left-color: var(--md-blockquote-border, #758BA3) !important;
 }
 
 .prose ul > li::marker,
 .prose ol > li::marker {
-  color: #38bdf8 !important; /* sky-400 */
+  color: var(--md-marker, #6B8FB5) !important;
 }
 
 /* User prompt scroll jump target highlight */

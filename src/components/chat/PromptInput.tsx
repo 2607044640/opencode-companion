@@ -22,12 +22,13 @@ import type { PromptAttachment } from '../../hooks/useChatStream'
 import { api, resolveAgentName } from '../../services/api'
 import { PromptPopover, type PopoverItem } from './PromptPopover'
 import { getShortcuts, matchesShortcut, isIMEActive, type ShortcutsMap } from '../../utils/shortcuts'
-import { isCuratedModel, resolveSeniorModel } from '../../utils/model-filter'
+import { buildActiveRoutingModelSet, isModelVisible, resolveSeniorModel } from '../../utils/model-filter'
 import {
   applyAtMentionInsertion,
   buildGroupedModelsForDropdown,
   filterAndSortSelectableAgents,
   mergeBuiltinCommands,
+  resolveEffectivePromptModel,
 } from './prompt-input-helpers'
 import { usePreferences } from '../../utils/preferences'
 import { useI18n } from '../../utils/i18n'
@@ -189,6 +190,9 @@ export function PromptInput({
     modelID: '',
     name: '',
   })
+  const [activeRoutingModelIds, setActiveRoutingModelIds] = useState<Set<string>>(() => new Set())
+  const providersRef = useRef<ProviderInfo[]>([])
+  const activeRoutingModelIdsRef = useRef<Set<string>>(new Set())
   const seniorDefaultModelRef = useRef<{ providerID: string; modelID: string; name?: string } | null>(null)
   const selectedModelRef = useRef(selectedModel)
   const selectedAgentRef = useRef(selectedAgent)
@@ -407,8 +411,24 @@ export function PromptInput({
         const canonical = resolveAgentName(stored.agent) || stored.agent
         setSelectedAgent(canonical)
       }
-      if (stored.model?.modelID && isCuratedModel(stored.model.providerID, stored.model.modelID)) {
-        setSelectedModel(stored.model)
+      const resolvedDraft = resolveEffectivePromptModel({
+        providers: providersRef.current,
+        activeSessionModel: activeSessionRef.current?.model,
+        storedDraftModel: stored.model,
+        currentSelectedModel: selectedModelRef.current,
+        seniorModel: seniorDefaultModelRef.current,
+        activeRoutingModelIds: activeRoutingModelIdsRef.current,
+      })
+      if (resolvedDraft.shouldScrubDraftModel) {
+        saveStoredPromptDraft(currentSessionId, {
+          text: stored.text,
+          attachments: stored.attachments || [],
+          agent: stored.agent,
+        })
+      }
+      if (resolvedDraft.model) {
+        selectedModelRef.current = resolvedDraft.model
+        setSelectedModel(resolvedDraft.model)
       }
       requestAnimationFrame(() => {
         if (textareaRef.current) {
@@ -525,25 +545,28 @@ export function PromptInput({
           setSelectedAgent(canonical)
         }
       }
-      if (activeSession.model?.id) {
-        const prov = activeSession.model.providerID || 'obsidian'
-        const mod = activeSession.model.id
-        if (isCuratedModel(prov, mod)) {
-          setSelectedModel({
-            providerID: prov,
-            modelID: mod,
-          })
-        }
-      } else {
-        const draft = getStoredPromptDraft(activeSession.id)
-        if (draft?.model?.modelID && isCuratedModel(draft.model.providerID, draft.model.modelID)) {
-          setSelectedModel(draft.model)
-        } else if (seniorDefaultModelRef.current) {
-          setSelectedModel(seniorDefaultModelRef.current)
-        }
+      const storedDraft = getStoredPromptDraft(activeSession.id)
+      const resolved = resolveEffectivePromptModel({
+        providers,
+        activeSessionModel: activeSession.model,
+        storedDraftModel: storedDraft?.model,
+        currentSelectedModel: selectedModelRef.current,
+        seniorModel: seniorDefaultModelRef.current,
+        activeRoutingModelIds,
+      })
+      if (resolved.shouldScrubDraftModel && storedDraft) {
+        saveStoredPromptDraft(activeSession.id, {
+          text: storedDraft.text,
+          attachments: storedDraft.attachments || [],
+          agent: storedDraft.agent,
+        })
+      }
+      if (resolved.model) {
+        selectedModelRef.current = resolved.model
+        setSelectedModel(resolved.model)
       }
     }
-  }, [activeSession, agents])
+  }, [activeSession, agents, providers, activeRoutingModelIds])
 
   // Load agents, providers, commands and daemon configuration (M1 & M6)
   useEffect(() => {
@@ -557,12 +580,17 @@ export function PromptInput({
           api.getRoutingConfig(),
         ])
 
+        const routingSet = buildActiveRoutingModelSet(routingConfig)
+        providersRef.current = providerList
+        activeRoutingModelIdsRef.current = routingSet
+
         const { finalAgents, defaultAgentName } = filterAndSortSelectableAgents(
           agentList,
           daemonConfig.default_agent
         )
         setAgents(finalAgents)
         setProviders(providerList)
+        setActiveRoutingModelIds(routingSet)
         setCommands(mergeBuiltinCommands(commandList))
 
         const currentAgent = activeSessionRef.current?.agent
@@ -570,10 +598,19 @@ export function PromptInput({
           setSelectedAgent(defaultAgentName)
         }
 
-        // Curated model list with display names
+        // Curated & SSOT-active model list with display names
         const curated = providerList.flatMap((p) =>
           Object.entries(p.models || {})
-            .filter(([mKey, modelObj]) => isCuratedModel(p.id, mKey, (modelObj as any)?.name))
+            .filter(([mKey, modelObj]) =>
+              isModelVisible(
+                p.id,
+                mKey,
+                (modelObj as any)?.name,
+                undefined,
+                undefined,
+                routingSet
+              )
+            )
             .map(([mKey, modelObj]) => ({
               providerID: p.id,
               modelID: mKey,
@@ -589,9 +626,28 @@ export function PromptInput({
         })
         if (seniorResolved) {
           seniorDefaultModelRef.current = seniorResolved
-          if (!activeSessionRef.current?.model?.id) {
-            setSelectedModel(seniorResolved)
-          }
+        }
+
+        const activeSid = currentSessionIdRef.current
+        const storedDraft = getStoredPromptDraft(activeSid)
+        const reconciled = resolveEffectivePromptModel({
+          providers: providerList,
+          activeSessionModel: activeSessionRef.current?.model,
+          storedDraftModel: storedDraft?.model,
+          currentSelectedModel: selectedModelRef.current,
+          seniorModel: seniorResolved,
+          activeRoutingModelIds: routingSet,
+        })
+        if (reconciled.shouldScrubDraftModel && storedDraft) {
+          saveStoredPromptDraft(activeSid, {
+            text: storedDraft.text,
+            attachments: storedDraft.attachments || [],
+            agent: storedDraft.agent,
+          })
+        }
+        if (reconciled.model) {
+          selectedModelRef.current = reconciled.model
+          setSelectedModel(reconciled.model)
         }
       } catch (err) {
         console.warn('Could not load agents/providers/config:', err)
@@ -645,9 +701,10 @@ export function PromptInput({
         providers,
         modelSearchQuery,
         prefs.modelVisibility,
-        prefs.providerVisibility
+        prefs.providerVisibility,
+        activeRoutingModelIds
       ),
-    [providers, modelSearchQuery, prefs.modelVisibility, prefs.providerVisibility]
+    [providers, modelSearchQuery, prefs.modelVisibility, prefs.providerVisibility, activeRoutingModelIds]
   )
 
   // Compute matching popover items with title-prioritized ranking

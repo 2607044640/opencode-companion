@@ -1,6 +1,151 @@
 import type { AgentInfo, CommandItem, ProviderInfo } from '../../types/opencode'
-import { isModelVisible } from '../../utils/model-filter'
+import { isCuratedModel, isModelVisible } from '../../utils/model-filter'
 import { ANTIGRAVITY_SLASH_COMMANDS } from '../../utils/slash-commands'
+
+export interface PromptModelRef {
+  providerID: string
+  modelID: string
+  name?: string
+}
+
+export function isProviderServingModel(
+  providers: readonly ProviderInfo[],
+  providerID?: string | null,
+  modelID?: string | null
+): boolean {
+  if (!providerID || !modelID) return false
+  const prov = providers.find((p) => p.id === providerID)
+  return Boolean(prov?.models && Object.prototype.hasOwnProperty.call(prov.models, modelID))
+}
+
+function enrichPromptModel(
+  providers: readonly ProviderInfo[],
+  candidate: PromptModelRef
+): PromptModelRef {
+  const prov = providers.find((p) => p.id === candidate.providerID)
+  const modObj = prov?.models?.[candidate.modelID] as { name?: string; displayName?: string } | undefined
+  const resolvedName = modObj?.name || modObj?.displayName || candidate.name || candidate.modelID
+  return {
+    providerID: candidate.providerID,
+    modelID: candidate.modelID,
+    name: resolvedName,
+  }
+}
+
+export function resolveEffectivePromptModel(options: {
+  providers: readonly ProviderInfo[]
+  activeSessionModel?: { id?: string; modelID?: string; providerID?: string } | null
+  storedDraftModel?: PromptModelRef | null
+  currentSelectedModel?: PromptModelRef | null
+  seniorModel?: PromptModelRef | null
+  activeRoutingModelIds?: Set<string>
+}): { model: PromptModelRef | null; shouldScrubDraftModel: boolean } {
+  const {
+    providers,
+    activeSessionModel,
+    storedDraftModel,
+    currentSelectedModel,
+    seniorModel,
+    activeRoutingModelIds,
+  } = options
+
+  const sessionModelRef: PromptModelRef | null =
+    activeSessionModel && (activeSessionModel.id || activeSessionModel.modelID)
+      ? {
+          providerID: activeSessionModel.providerID || 'obsidian',
+          modelID: activeSessionModel.id || activeSessionModel.modelID || '',
+        }
+      : null
+
+  if (providers.length === 0) {
+    if (sessionModelRef?.modelID) {
+      return { model: sessionModelRef, shouldScrubDraftModel: false }
+    }
+    if (
+      storedDraftModel?.modelID &&
+      isCuratedModel(storedDraftModel.providerID, storedDraftModel.modelID, storedDraftModel.name)
+    ) {
+      return { model: storedDraftModel, shouldScrubDraftModel: false }
+    }
+    if (
+      currentSelectedModel?.modelID &&
+      isCuratedModel(
+        currentSelectedModel.providerID,
+        currentSelectedModel.modelID,
+        currentSelectedModel.name
+      )
+    ) {
+      return { model: currentSelectedModel, shouldScrubDraftModel: false }
+    }
+    return { model: seniorModel || null, shouldScrubDraftModel: false }
+  }
+
+  const isAlive = (cand?: PromptModelRef | null): cand is PromptModelRef =>
+    Boolean(cand?.providerID && cand?.modelID && isProviderServingModel(providers, cand.providerID, cand.modelID))
+
+  const draftAlive = isAlive(storedDraftModel)
+  const shouldScrubDraftModel = Boolean(storedDraftModel?.modelID && !draftAlive)
+
+  if (isAlive(sessionModelRef)) {
+    return {
+      model: enrichPromptModel(providers, sessionModelRef),
+      shouldScrubDraftModel,
+    }
+  }
+
+  if (draftAlive) {
+    return {
+      model: enrichPromptModel(providers, storedDraftModel),
+      shouldScrubDraftModel: false,
+    }
+  }
+
+  if (isAlive(currentSelectedModel)) {
+    return {
+      model: enrichPromptModel(providers, currentSelectedModel),
+      shouldScrubDraftModel,
+    }
+  }
+
+  if (isAlive(seniorModel)) {
+    return {
+      model: enrichPromptModel(providers, seniorModel),
+      shouldScrubDraftModel,
+    }
+  }
+
+  const fallbackGroups = buildGroupedModelsForDropdown(
+    providers,
+    '',
+    undefined,
+    undefined,
+    activeRoutingModelIds
+  )
+  for (const g of fallbackGroups) {
+    if (g.models.length > 0) {
+      return {
+        model: {
+          providerID: g.providerID,
+          modelID: g.models[0].id,
+          name: g.models[0].name,
+        },
+        shouldScrubDraftModel,
+      }
+    }
+  }
+
+  for (const p of providers) {
+    const keys = Object.keys(p.models || {})
+    if (keys.length > 0) {
+      return {
+        model: enrichPromptModel(providers, { providerID: p.id, modelID: keys[0] }),
+        shouldScrubDraftModel,
+      }
+    }
+  }
+
+  return { model: seniorModel || null, shouldScrubDraftModel }
+}
 
 const ALIAS_AGENT_NAMES = new Set(['prometheus', 'atlas', 'sisyphus'])
 
@@ -63,7 +208,8 @@ export function buildGroupedModelsForDropdown(
   providers: readonly ProviderInfo[],
   modelSearchQuery: string,
   modelVisibility?: Record<string, boolean>,
-  providerVisibility?: Record<string, boolean>
+  providerVisibility?: Record<string, boolean>,
+  activeRoutingModelIds?: Set<string>
 ): {
   providerID: string
   providerName: string
@@ -81,7 +227,14 @@ export function buildGroupedModelsForDropdown(
 
     for (const [mId, mObj] of Object.entries(p.models || {})) {
       const name = mObj.name || mId
-      const visible = isModelVisible(p.id, mId, name, modelVisibility, providerVisibility)
+      const visible = isModelVisible(
+        p.id,
+        mId,
+        name,
+        modelVisibility,
+        providerVisibility,
+        activeRoutingModelIds
+      )
       if (!visible) continue
 
       if (q) {

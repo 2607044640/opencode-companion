@@ -39,14 +39,14 @@ interface RelayFormData {
 
 const PRESETS = [
   {
-    label: 'Portdan (gpt-6-astra)',
+    label: 'Portdan (gpt-6.2-astra)',
     name: 'Portdan-GPT6-Astra',
     baseUrl: 'https://portdan.com',
     redeemUrl: 'https://portdan.com/redeem',
     currency: 'USD' as const,
   },
   {
-    label: 'TokenFree (gpt-6.1-sol)',
+    label: 'TokenFree (gpt-6.2-sol)',
     name: 'TokenFree',
     baseUrl: 'https://llmfree.work',
     redeemUrl: 'https://llmfree.work/usage',

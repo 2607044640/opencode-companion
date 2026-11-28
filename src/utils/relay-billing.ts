@@ -408,8 +408,8 @@ export async function syncRelayPresets(
 
     // Auto-normalize model labels in existing provider names
     for (const p of current) {
-      if (p.baseUrl.includes('llmfree.work') && !p.name.includes('gpt-6.1-sol')) {
-        p.name = 'TokenFree (gpt-6.1-sol)'
+      if (p.baseUrl.includes('llmfree.work') && !p.name.includes('gpt-6.2-sol')) {
+        p.name = 'TokenFree (gpt-6.2-sol)'
         modified = true
       }
       if (p.baseUrl.includes('xn--fiq104an1x80s.com') && p.name.includes('(')) {
@@ -418,7 +418,7 @@ export async function syncRelayPresets(
       }
       if (p.baseUrl.includes('mcdesign.cn') || p.baseUrl.includes('api.mcdesign.cn')) {
         const boundMatch = p.name.match(/\(([^)]+)\)/)
-        const boundSuffix = boundMatch ? ` (${boundMatch[1]})` : ' (gpt-6.1-sol)'
+        const boundSuffix = boundMatch ? ` (${boundMatch[1]})` : ' (gpt-6.2-sol)'
         const expectedName = `词元超市${boundSuffix}`
         if (p.name !== expectedName) {
           p.name = expectedName

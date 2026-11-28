@@ -1,12 +1,13 @@
 // Curated Model Filter Engine
-// Strictly enforces allowed models (grok-4.6, grok-4.5, gemini-3.8-flash, gemini-3.7-flash)
-// while hiding unwanted models, legacy free cascade, and all OpenCode Zen bloat.
+// Strictly enforces allowed models while dynamically accepting live models
+// declared in opencode-routing.json so model upgrades take effect immediately.
 
 export const ALLOWED_CANONICAL_MODEL_IDS = new Set([
-  'gpt-6.1-sol',
+  'gpt-6.2-sol',
+  'gpt-6.2-astra',
+  'grok-4.7',
   'grok-4.6',
   'grok-4.5',
-  'gpt-6-astra',
   'claude-opus-5',
   'gemini-3.8-flash',
   'gemini-3.7-flash',
@@ -14,11 +15,11 @@ export const ALLOWED_CANONICAL_MODEL_IDS = new Set([
 
 /**
  * Returns true if the model matches the user's curated whitelist:
- * - grok-4.6
- * - grok-4.5
- * - gemini-3.8-flash
- * - gemini-3.7-flash (Our Flash 3.7 connected to OpenCode)
- * Explicitly rejects OpenCode Zen provider, free cascade, and all unlisted models.
+ * - gpt-6.2-sol / gpt-6.2-astra
+ * - grok-4.7 / grok-4.6 / grok-4.5
+ * - claude-opus-5
+ * - gemini-3.8-flash / gemini-3.7-flash
+ * Explicitly rejects OpenCode Zen provider, retired 6.1/opus-5.5 slots, and unlisted models.
  */
 export function isCuratedModel(providerId?: string, modelId?: string, modelName?: string): boolean {
   if (!modelId) return false
@@ -32,7 +33,18 @@ export function isCuratedModel(providerId?: string, modelId?: string, modelName?
   // 1. Direct canonical match
   if (ALLOWED_CANONICAL_MODEL_IDS.has(id)) return true
 
-  // 2. Grok 4.6 & Grok 4.5
+  // 2. Grok 4.7, Grok 4.6 & Grok 4.5
+  if (
+    id === 'grok-4.7' ||
+    id === 'grok4.7' ||
+    id.includes('grok-4.7') ||
+    id.includes('grok4.7') ||
+    name.includes('grok 4.7') ||
+    name.includes('grok-4.7')
+  ) {
+    return true
+  }
+
   if (
     id === 'grok-4.6' ||
     id === 'grok4.6' ||
@@ -81,27 +93,30 @@ export function isCuratedModel(providerId?: string, modelId?: string, modelName?
     return true
   }
 
-  // 5. gpt-6.1-sol / gpt 6.1
+  // 5. gpt-6.2-sol / gpt-6.2-astra
   if (
-    id === 'gpt-6.1-sol' ||
-    id.includes('gpt-6.1') ||
-    id.includes('6.1-sol') ||
-    name.includes('gpt 6.1') ||
-    name.includes('gpt-6.1')
+    id === 'gpt-6.2-sol' ||
+    id.includes('gpt-6.2-sol') ||
+    id.includes('6.2-sol') ||
+    id.includes('gpt6.2sol') ||
+    name.includes('gpt 6.2 sol') ||
+    name.includes('gpt-6.2-sol')
   ) {
     return true
   }
 
-  // 6. gpt 6 astra (replaces the retired opus 5.5 slot) and Claude Opus 5
   if (
-    id === 'gpt-6-astra' ||
-    id.includes('gpt-6-astra') ||
-    id.includes('gpt6astra') ||
-    name.includes('gpt 6 astra') ||
-    name.includes('gpt-6-astra')
+    id === 'gpt-6.2-astra' ||
+    id.includes('gpt-6.2-astra') ||
+    id.includes('6.2-astra') ||
+    id.includes('gpt6.2astra') ||
+    name.includes('gpt 6.2 astra') ||
+    name.includes('gpt-6.2-astra')
   ) {
     return true
   }
+
+  // 6. Claude Opus 5
   if (id === 'claude-opus-5' || name === 'claude opus 5' || name === 'opus 5') {
     return true
   }
@@ -109,17 +124,48 @@ export function isCuratedModel(providerId?: string, modelId?: string, modelName?
   return false
 }
 
+export function buildActiveRoutingModelSet(routingConfig?: {
+  selectedActiveTarget?: string | null
+  activeStandaloneModelIds?: string[] | null
+  seniorModel?: { providerID?: string; modelID?: string } | null
+} | null): Set<string> {
+  const ids = new Set<string>()
+  if (!routingConfig) return ids
+
+  const addEntry = (raw?: string | null) => {
+    const val = (raw || '').trim().toLowerCase()
+    if (!val) return
+    ids.add(val)
+    if (val.includes('/')) {
+      const bare = val.split('/').slice(1).join('/')
+      if (bare) ids.add(bare)
+    }
+  }
+
+  if (routingConfig.seniorModel?.providerID && routingConfig.seniorModel?.modelID) {
+    addEntry(`${routingConfig.seniorModel.providerID}/${routingConfig.seniorModel.modelID}`)
+  }
+  addEntry(routingConfig.selectedActiveTarget)
+  if (Array.isArray(routingConfig.activeStandaloneModelIds)) {
+    for (const item of routingConfig.activeStandaloneModelIds) {
+      addEntry(item)
+    }
+  }
+  return ids
+}
+
 /**
  * Checks whether a model is visible in the model selector dropdown.
- * Checks user custom modelVisibility map first.
- * If not explicitly overridden, falls back to the curated whitelist.
+ * Checks user custom modelVisibility map first, then live routing SSOT active models,
+ * then falls back to the curated whitelist.
  */
 export function isModelVisible(
   providerId: string,
   modelId: string,
   modelName?: string,
   modelVisibility?: Record<string, boolean>,
-  providerVisibility?: Record<string, boolean>
+  providerVisibility?: Record<string, boolean>,
+  activeRoutingModelIds?: Set<string>
 ): boolean {
   if (providerVisibility && providerVisibility[providerId] === false) {
     return false
@@ -128,6 +174,14 @@ export function isModelVisible(
   const key = `${providerId}/${modelId}`
   if (modelVisibility && typeof modelVisibility[key] === 'boolean') {
     return modelVisibility[key]
+  }
+
+  if (activeRoutingModelIds && activeRoutingModelIds.size > 0 && providerId !== 'opencode') {
+    const lowerKey = key.toLowerCase()
+    const lowerId = modelId.toLowerCase()
+    if (activeRoutingModelIds.has(lowerKey) || activeRoutingModelIds.has(lowerId)) {
+      return true
+    }
   }
 
   return isCuratedModel(providerId, modelId, modelName)
@@ -156,7 +210,10 @@ export function getModelPriorityScore(_providerId?: string, modelId?: string, mo
   const id = (modelId || '').toLowerCase().trim()
   const name = (modelName || '').toLowerCase().trim()
 
+  if (id.includes('6.2-sol') || name.includes('6.2 sol')) return 1120
+  if (id.includes('6.2') || name.includes('6.2')) return 1100
   if (id.includes('6.1') || name.includes('6.1')) return 1050
+  if (id.includes('grok-4.7') || id.includes('grok4.7') || name.includes('grok 4.7')) return 1000
   if (id.includes('grok-4.6') || id.includes('grok4.6') || name.includes('grok 4.6')) return 900
   if (id.includes('grok-4.5') || id.includes('grok4.5') || name.includes('grok 4.5')) return 800
   if (id.includes('grok') || name.includes('grok')) return 750

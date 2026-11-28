@@ -1,4 +1,9 @@
 import { useState, useEffect } from 'react'
+import {
+  DEFAULT_MARKDOWN_THEME,
+  normalizeMarkdownThemeConfig,
+  type MarkdownThemeConfig,
+} from './markdown-theme'
 
 export type ConversationWidth = 'default' | 'narrow' | 'wide'
 export type ThemeMode = 'system' | 'light' | 'dark'
@@ -44,6 +49,7 @@ export interface UserPreferences {
   themeMode: ThemeMode
   darkThemePreset: string
   themeColors: ThemeColors
+  markdownTheme?: MarkdownThemeConfig
   userProfile?: {
     name: string
     email: string
@@ -131,6 +137,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   themeMode: 'dark',
   darkThemePreset: 'default-dark',
   themeColors: DEFAULT_THEME_COLORS,
+  markdownTheme: DEFAULT_MARKDOWN_THEME,
   userProfile: {
     name: 'Developer',
     email: 'developer@example.com',
@@ -159,6 +166,22 @@ export function getPreferences(): UserPreferences {
       }
       if (prefs.enableSwarmMode === undefined) {
         prefs.enableSwarmMode = true
+      }
+      prefs.markdownTheme = normalizeMarkdownThemeConfig(prefs.markdownTheme)
+      if (!localStorage.getItem('opencode_md_ice_blue_v2')) {
+        localStorage.setItem('opencode_md_ice_blue_v2', 'true')
+        if (
+          prefs.markdownTheme.presetId === 'ice-blue' &&
+          (prefs.markdownTheme.colors.heading === '#66A6F0' ||
+            prefs.markdownTheme.colors.inlineCodeText === '#9BBDE4')
+        ) {
+          prefs.markdownTheme = {
+            ...DEFAULT_MARKDOWN_THEME,
+            enabled: prefs.markdownTheme.enabled,
+            darkOnly: prefs.markdownTheme.darkOnly,
+          }
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs))
+        }
       }
       // Explicit user request: auto-enable this setting on first boot if not yet initialized
       if (!localStorage.getItem(SIDEBAR_PREF_INITIALIZED_KEY)) {

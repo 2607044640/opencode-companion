@@ -382,52 +382,52 @@ export function createMarkdownComponents(isZenMode?: boolean, onOpenFile?: (targ
       </td>
     ),
     h1: ({ children, ...props }: any) => (
-      <h1 className="text-base sm:text-lg lg:text-xl font-bold text-sky-400 mt-5 mb-2.5 pb-1 border-b border-sky-900/40 tracking-tight" {...props}>
+      <h1 className="text-base sm:text-lg lg:text-xl font-bold text-[var(--md-heading,#66A6F0)] mt-5 mb-2.5 pb-1 border-b border-[color-mix(in_srgb,var(--md-heading,#66A6F0)_20%,transparent)] tracking-tight" {...props}>
         {children}
       </h1>
     ),
     h2: ({ children, ...props }: any) => (
-      <h2 className="text-sm sm:text-base lg:text-lg font-bold text-sky-300 mt-4 mb-2 pb-0.5 border-b border-sky-900/30 tracking-tight" {...props}>
+      <h2 className="text-sm sm:text-base lg:text-lg font-bold text-[var(--md-heading,#66A6F0)] mt-4 mb-2 pb-0.5 border-b border-[color-mix(in_srgb,var(--md-heading,#66A6F0)_15%,transparent)] tracking-tight" {...props}>
         {children}
       </h2>
     ),
     h3: ({ children, ...props }: any) => (
-      <h3 className="text-xs sm:text-sm lg:text-base font-semibold text-sky-300 mt-3.5 mb-1.5 tracking-tight flex items-center gap-1.5 flex-wrap" {...props}>
+      <h3 className="text-xs sm:text-sm lg:text-base font-semibold text-[var(--md-heading,#66A6F0)] mt-3.5 mb-1.5 tracking-tight flex items-center gap-1.5 flex-wrap" {...props}>
         {children}
       </h3>
     ),
     h4: ({ children, ...props }: any) => (
-      <h4 className="text-xs sm:text-sm font-semibold text-sky-200 mt-3 mb-1 tracking-tight" {...props}>
+      <h4 className="text-xs sm:text-sm font-semibold text-[color-mix(in_srgb,var(--md-heading,#66A6F0)_86%,var(--md-body,#D8E4F2))] mt-3 mb-1 tracking-tight" {...props}>
         {children}
       </h4>
     ),
     h5: ({ children, ...props }: any) => (
-      <h5 className="text-xs font-semibold text-sky-200/90 mt-2.5 mb-1 tracking-tight" {...props}>
+      <h5 className="text-xs font-semibold text-[color-mix(in_srgb,var(--md-heading,#66A6F0)_82%,var(--md-body,#D8E4F2))] mt-2.5 mb-1 tracking-tight" {...props}>
         {children}
       </h5>
     ),
     h6: ({ children, ...props }: any) => (
-      <h6 className="text-xs font-medium text-sky-200/80 mt-2 mb-1 tracking-tight" {...props}>
+      <h6 className="text-xs font-medium text-[color-mix(in_srgb,var(--md-heading,#66A6F0)_78%,var(--md-body,#D8E4F2))] mt-2 mb-1 tracking-tight" {...props}>
         {children}
       </h6>
     ),
     strong: ({ children, ...props }: any) => (
-      <strong className="font-semibold text-zinc-100" {...props}>
+      <strong className="font-semibold text-[var(--md-bold,#F0F6FC)]" {...props}>
         {children}
       </strong>
     ),
     p: ({ children, ...props }: any) => (
-      <p className="my-2 leading-relaxed text-zinc-200" {...props}>
+      <p className="my-2 leading-relaxed text-[var(--md-body,#D8E4F2)]" {...props}>
         {children}
       </p>
     ),
     ul: ({ children, ...props }: any) => (
-      <ul className="my-2.5 ml-4 sm:ml-5 list-disc space-y-1.5 text-zinc-300 text-xs sm:text-sm marker:text-sky-400" {...props}>
+      <ul className="my-2.5 ml-4 sm:ml-5 list-disc space-y-1.5 text-[var(--md-body,#D8E4F2)] text-xs sm:text-sm marker:text-[var(--md-marker,#6B8FB5)]" {...props}>
         {children}
       </ul>
     ),
     ol: ({ children, ...props }: any) => (
-      <ol className="my-2.5 ml-4 sm:ml-5 list-decimal space-y-1.5 text-zinc-300 text-xs sm:text-sm marker:text-sky-400" {...props}>
+      <ol className="my-2.5 ml-4 sm:ml-5 list-decimal space-y-1.5 text-[var(--md-body,#D8E4F2)] text-xs sm:text-sm marker:text-[var(--md-marker,#6B8FB5)]" {...props}>
         {children}
       </ol>
     ),
@@ -440,7 +440,7 @@ export function createMarkdownComponents(isZenMode?: boolean, onOpenFile?: (targ
       <hr className="my-3 border-t border-zinc-800" {...props} />
     ),
     blockquote: ({ children, ...props }: any) => (
-      <blockquote className="my-2.5 pl-3 border-l-2 border-zinc-600 text-zinc-400 italic bg-zinc-900/40 py-1 rounded-r text-xs sm:text-sm" {...props}>
+      <blockquote className="my-2.5 pl-3 border-l-2 border-[var(--md-blockquote-border,#758BA3)] text-[color-mix(in_srgb,var(--md-body,#D8E4F2)_78%,#71717a)] italic bg-zinc-900/40 py-1 rounded-r text-xs sm:text-sm" {...props}>
         {children}
       </blockquote>
     ),
@@ -465,9 +465,9 @@ export function createMarkdownComponents(isZenMode?: boolean, onOpenFile?: (targ
                 }
               : undefined
           }
-          className={`inline-block align-baseline bg-[#161d2b] text-sky-200 border border-sky-700/40 px-1.5 py-0.5 rounded-md font-mono font-medium shadow-xs ${
+          className={`inline-block align-baseline bg-[var(--md-code-bg,#20232B)] text-[var(--md-code-text,#C9D2DD)] border border-[var(--md-code-border,transparent)] px-1.5 py-0.5 rounded-[5px] font-mono font-medium ${
             isFile
-              ? 'cursor-pointer hover:bg-sky-950/80 hover:text-sky-100 hover:border-sky-500/70 transition-colors'
+              ? 'cursor-pointer hover:brightness-125 transition-all'
               : ''
           } ${
             isZenMode ? 'text-xs sm:text-[13px]' : 'text-[11px] sm:text-xs'
@@ -562,7 +562,7 @@ export function createMarkdownComponents(isZenMode?: boolean, onOpenFile?: (targ
                   window.focus()
                 } catch {}
               }}
-              className="text-blue-400 hover:text-blue-300 underline underline-offset-2 cursor-pointer font-medium"
+              className="text-[var(--md-link,#8AA9CC)] hover:brightness-125 underline underline-offset-2 cursor-pointer font-medium transition-all"
               title={tr('点击立即切换至该会话', 'Click to switch to this session', 'Klicken, um zu dieser Sitzung zu wechseln')}
             >
               {children}
@@ -583,7 +583,7 @@ export function createMarkdownComponents(isZenMode?: boolean, onOpenFile?: (targ
                 e.stopPropagation()
                 onOpenFile(fileTarget)
               }}
-              className="text-cyan-400 hover:text-cyan-300 underline underline-offset-2 cursor-pointer font-medium transition-colors"
+              className="text-[var(--md-link,#8AA9CC)] hover:brightness-125 underline underline-offset-2 cursor-pointer font-medium transition-all"
               title={tr('点击在浮窗中查看文件', 'Click to view file in floating window', 'Klicken, um Datei im Fenster anzuzeigen')}
             >
               {children}
@@ -597,7 +597,7 @@ export function createMarkdownComponents(isZenMode?: boolean, onOpenFile?: (targ
           href={href}
           target="_blank"
           rel="noopener noreferrer"
-          className="text-blue-400 hover:text-blue-300 underline underline-offset-2"
+          className="text-[var(--md-link,#8AA9CC)] hover:brightness-125 underline underline-offset-2 transition-all"
         >
           {children}
         </a>
@@ -1474,8 +1474,8 @@ export function MessageBubble({
                         key={part.id}
                         className={`prose prose-invert max-w-none transition-all ${
                           isZenMode
-                            ? 'text-[15px] sm:text-base leading-relaxed text-zinc-100 prose-p:leading-relaxed prose-pre:my-3 prose-headings:text-sky-300'
-                            : 'text-sm text-zinc-200'
+                            ? 'text-[15px] sm:text-base leading-relaxed text-[var(--md-body,#D8E4F2)] prose-p:leading-relaxed prose-pre:my-3'
+                            : 'text-sm text-[var(--md-body,#D8E4F2)]'
                         }`}
                       >
                         <ReactMarkdown
@@ -1652,8 +1652,8 @@ export function MessageBubble({
                           key={`${part.id}_seg_${sIdx}`}
                           className={`prose prose-invert max-w-none transition-all ${
                             isZenMode
-                              ? 'text-[15px] sm:text-base leading-relaxed text-zinc-100 prose-p:leading-relaxed prose-pre:my-3 prose-headings:text-sky-300'
-                              : 'text-sm text-zinc-200'
+                              ? 'text-[15px] sm:text-base leading-relaxed text-[var(--md-body,#D8E4F2)] prose-p:leading-relaxed prose-pre:my-3'
+                              : 'text-sm text-[var(--md-body,#D8E4F2)]'
                           }`}
                         >
                           <ReactMarkdown

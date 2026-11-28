@@ -52,6 +52,18 @@ export const DEFAULT_MODEL_PROFILES: ModelProfilesData = {
     'gpt6-astra': 'gpt-6-astra',
     'gpt6astra': 'gpt-6-astra',
     'newapi/gpt-6-astra': 'gpt-6-astra',
+    'gpt-6.2-astra': 'gpt-6.2-astra',
+    'obsidian/gpt-6.2-astra': 'gpt-6.2-astra',
+    'gpt-6-2-astra': 'gpt-6.2-astra',
+    'gpt6.2astra': 'gpt-6.2-astra',
+    'gpt62astra': 'gpt-6.2-astra',
+    'newapi/gpt-6.2-astra': 'gpt-6.2-astra',
+    'gpt-6.2-sol': 'gpt-6.2-sol',
+    'obsidian/gpt-6.2-sol': 'gpt-6.2-sol',
+    'gpt-6-2-sol': 'gpt-6.2-sol',
+    'gpt6.2sol': 'gpt-6.2-sol',
+    'gpt62sol': 'gpt-6.2-sol',
+    'newapi/gpt-6.2-sol': 'gpt-6.2-sol',
     'gpt-6.1-sol': 'gpt-6.1-sol',
     'obsidian/gpt-6.1-sol': 'gpt-6.1-sol',
     'gpt-6-1-sol': 'gpt-6.1-sol',
@@ -79,6 +91,24 @@ export const DEFAULT_MODEL_PROFILES: ModelProfilesData = {
     'unknown': 'unknown',
   },
   profiles: {
+    'gpt-6.2-astra': {
+      display_name: 'GPT-6.2 Astra',
+      family: 'gpt',
+      api_context_tokens: 1050000,
+      effective_context_tokens: 922000,
+      warn_tokens: 368800,
+      human_gate_tokens: 553200,
+      reset_tokens: 922000,
+    },
+    'gpt-6.2-sol': {
+      display_name: 'GPT-6.2 Sol',
+      family: 'gpt',
+      api_context_tokens: 1050000,
+      effective_context_tokens: 922000,
+      warn_tokens: 700000,
+      human_gate_tokens: 800000,
+      reset_tokens: 900000,
+    },
     'gpt-6-astra': {
       display_name: 'GPT-6 Astra',
       family: 'gpt',
@@ -246,6 +276,12 @@ export function resolveCanonicalModelId(
   }
 
   // 5. Check model families
+  if (lower.includes('gpt-6.2-astra') || lower.includes('gpt-6-2-astra') || lower.includes('gpt6.2astra') || lower.includes('gpt62astra')) {
+    return 'gpt-6.2-astra'
+  }
+  if (lower.includes('gpt-6.2-sol') || lower.includes('gpt-6-2-sol') || lower.includes('gpt6.2sol') || lower.includes('gpt62sol')) {
+    return 'gpt-6.2-sol'
+  }
   if (lower.includes('gpt-6-astra') || lower.includes('gpt6-astra') || lower.includes('gpt6astra')) {
     return 'gpt-6-astra'
   }
@@ -306,7 +342,7 @@ export function resolveActiveSessionModelId(
   if (defaultModelId && defaultModelId.trim() && defaultModelId !== 'unknown') {
     return defaultModelId.trim()
   }
-  return 'gpt-6.1-sol'
+  return 'gpt-6.2-sol'
 }
 
 /**

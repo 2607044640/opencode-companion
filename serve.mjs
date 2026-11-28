@@ -730,7 +730,11 @@ function fetchViaProxy(targetUrl, headers = {}, proxyUrl, signal) {
             .split(',')
             .map((m) => m.trim())
             .filter(Boolean)
-          const bound = modelList.find((m) => m.toLowerCase() === 'gpt-6.1-sol') || modelList[0] || ''
+          const bound =
+            modelList.find((m) => m.toLowerCase() === 'gpt-6.2-sol') ||
+            modelList.find((m) => m.toLowerCase() === 'gpt-6.1-sol') ||
+            modelList[0] ||
+            ''
           let name = c.name || '中转站'
           if (id === 'relay_wending') {
             name = '稳定中转'
@@ -783,7 +787,7 @@ function fetchViaProxy(targetUrl, headers = {}, proxyUrl, signal) {
           presets.push(
             {
               id: 'relay_llmfree',
-              name: 'TokenFree (gpt-6.1-sol)',
+              name: 'TokenFree (gpt-6.2-sol)',
               baseUrl: 'https://llmfree.work',
               redeemUrl: 'https://llmfree.work/redeem',
               currency: 'USD',
@@ -792,7 +796,7 @@ function fetchViaProxy(targetUrl, headers = {}, proxyUrl, signal) {
             },
             {
               id: 'relay_wending',
-              name: 'Portdan-GPT6-Astra (gpt-6-astra)',
+              name: 'Portdan-GPT6-Astra (gpt-6.2-astra)',
               baseUrl: 'https://xn--fiq104an1x80s.com',
               redeemUrl: 'https://xn--fiq104an1x80s.com/redeem',
               currency: 'USD',

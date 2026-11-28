@@ -372,7 +372,7 @@ describe('Relay Billing Utilities (relay-billing.ts)', () => {
             presets: [
               {
                 id: 'relay_llmfree',
-                name: 'TokenFree (gpt-6.1-sol)',
+                name: 'TokenFree (gpt-6.2-sol)',
                 baseUrl: 'https://llmfree.work',
                 apiKey: 'sk-llmfree',
                 redeemUrl: 'https://llmfree.work/redeem',
@@ -422,7 +422,7 @@ describe('Relay Billing Utilities (relay-billing.ts)', () => {
             presets: [
               {
                 id: 'relay_llmfree',
-                name: 'TokenFree (gpt-6.1-sol)',
+                name: 'TokenFree (gpt-6.2-sol)',
                 baseUrl: 'https://llmfree.work',
                 apiKey: 'sk-updated',
                 redeemUrl: 'https://llmfree.work/redeem',
@@ -445,7 +445,7 @@ describe('Relay Billing Utilities (relay-billing.ts)', () => {
       // Existing LLMFree had empty key, updated with preset key and name
       const p = res.find((item) => item.baseUrl.includes('llmfree.work'))
       assert.equal(p?.apiKey, 'sk-updated')
-      assert.equal(p?.name, 'TokenFree (gpt-6.1-sol)')
+      assert.equal(p?.name, 'TokenFree (gpt-6.2-sol)')
       assert.equal(p?.redeemUrl, 'https://llmfree.work/redeem')
     })
 

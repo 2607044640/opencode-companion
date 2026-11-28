@@ -100,7 +100,7 @@ export function extractSubagentTopology(
 ): TopologyData {
   const rootSessionId = activeSession?.id || 'root'
   const rootAgentName = activeSession?.agent || 'Master Orchestrator'
-  const rootModel = extractModelString(activeSession?.model) || 'gpt-6.1-sol'
+  const rootModel = extractModelString(activeSession?.model) || 'gpt-6.2-sol'
 
   const subagentNodes: SubagentNode[] = []
   const communications: SubagentCommunication[] = []
@@ -143,7 +143,7 @@ export function extractSubagentTopology(
       const model =
         extractModelString(state?.metadata?.model) ||
         extractModelString(state?.input?.model) ||
-        'gpt-6.1-sol'
+        'gpt-6.2-sol'
 
       const taskDescription =
         state?.input?.description ||
@@ -236,7 +236,7 @@ export function extractSubagentTopology(
         name: cs.title || name,
         subagentType: cs.agent || 'subagent',
         role: `${role} (${roleZh})`,
-        model: extractModelString(cs.model) || 'gpt-6.1-sol',
+        model: extractModelString(cs.model) || 'gpt-6.2-sol',
         status,
         taskDescription: cs.title || `${name} Session`,
         prompt: cs.title || '',

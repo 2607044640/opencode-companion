@@ -117,6 +117,7 @@ interface SidebarProps {
   onOpenFind?: () => void
   isHeaderVisible?: boolean
   onToggleHeader?: () => void
+  onOpenColorTheme?: () => void
   onDaemonRestored?: () => void
   onDaemonLost?: () => void
 }
@@ -172,6 +173,7 @@ export function Sidebar({
   onOpenFind,
   isHeaderVisible = true,
   onToggleHeader,
+  onOpenColorTheme,
   onDaemonRestored,
   onDaemonLost,
 }: SidebarProps) {
@@ -522,6 +524,7 @@ export function Sidebar({
             onToggleSidebar={onToggleSidebar}
             isSidebarOpen={false}
             onOpenSessionBoard={onOpenSessionBoard}
+            onOpenColorTheme={onOpenColorTheme}
             compact
             popoverPlacement="right-bottom"
           />
@@ -710,6 +713,7 @@ export function Sidebar({
             onOpenFind={onOpenFind}
             isHeaderVisible={isHeaderVisible}
             onToggleHeader={onToggleHeader}
+            onOpenColorTheme={onOpenColorTheme}
             compact
             popoverPlacement="bottom"
           />

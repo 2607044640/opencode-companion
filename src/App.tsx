@@ -6,6 +6,7 @@ import { PromptInput, type DraftInjection } from './components/chat/PromptInput'
 import { SessionRevertDock } from './components/chat/SessionRevertDock'
 import { extractDraftFromMessage } from './utils/draft'
 import { SettingsModal, type SettingsTab } from './components/settings/SettingsModal'
+import { ColorThemeModal } from './components/settings/ColorThemeModal'
 import { FloatingMapModal } from './components/map/FloatingMapModal'
 import { FloatingSearchModal } from './components/search/FloatingSearchModal'
 import { FloatingSessionBoardModal } from './components/search/FloatingSessionBoardModal'
@@ -55,6 +56,7 @@ import { isSwarmWorkerSession } from './utils/swarm-helpers'
 import { SessionHistoryStack } from './utils/session-history'
 import { getPreferences, usePreferences } from './utils/preferences'
 import { resolveTitlebarColor, syncTitlebarThemeColor } from './utils/theme-color'
+import { applyMarkdownThemeToDocument } from './utils/markdown-theme'
 
 export default function App() {
   const { prefs, updatePreferences } = usePreferences()
@@ -66,6 +68,12 @@ export default function App() {
     })
     syncTitlebarThemeColor(color)
   }, [prefs.lightTitlebar, prefs.translucentUiChrome])
+
+  useEffect(() => {
+    applyMarkdownThemeToDocument(prefs.markdownTheme, document, {
+      themeMode: prefs.themeMode === 'light' ? 'light' : 'dark',
+    })
+  }, [prefs.markdownTheme, prefs.themeMode])
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(() => {
     try {
       const prefs = getPreferences()
@@ -100,11 +108,13 @@ export default function App() {
   const [isSubagentTopologyOpen, setIsSubagentTopologyOpen] = useState(false)
   const [isModelRouterOpen, setIsModelRouterOpen] = useState(false)
   const [modelRouterTab, setModelRouterTab] = useState<'workflow' | 'relay'>('workflow')
+  const [isColorThemeOpen, setIsColorThemeOpen] = useState(false)
   useEffect(() => {
     if (!isSessionBoardOpen) return
     setIsSearchOpen(false)
     setIsMapOpen(false)
     setIsSettingsOpen(false)
+    setIsColorThemeOpen(false)
     setIsSubagentTopologyOpen(false)
     setIsModelRouterOpen(false)
     setIsScheduledTasksOpen(false)
@@ -1131,6 +1141,7 @@ export default function App() {
             onOpenFind={() => setIsFindOpen(true)}
             isHeaderVisible={isHeaderVisible}
             onToggleHeader={toggleHeader}
+            onOpenColorTheme={() => setIsColorThemeOpen(true)}
             onDaemonRestored={handleDaemonRestored}
             onDaemonLost={handleDaemonLost}
             onUpdateSessionTitle={(sessionId, newTitle) => updateSession(sessionId, { title: newTitle })}
@@ -1516,6 +1527,11 @@ export default function App() {
             setSettingsInitialTab(undefined)
           }}
           initialTab={settingsInitialTab}
+        />
+
+        <ColorThemeModal
+          isOpen={isColorThemeOpen}
+          onClose={() => setIsColorThemeOpen(false)}
         />
 
         <FloatingMapModal

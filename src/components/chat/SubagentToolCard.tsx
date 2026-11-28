@@ -177,7 +177,7 @@ export function useSubagentModel(subagentType: string, part?: ToolPart) {
     const fromTarget = extractModelString(routing?.selectedActiveTarget)
     if (fromTarget) return fromTarget
 
-    return 'gpt-6.1-sol'
+    return 'gpt-6.2-sol'
   })
 
   useEffect(() => {
@@ -224,12 +224,12 @@ export function useSubagentModel(subagentType: string, part?: ToolPart) {
     }
   }, [subagentType, part])
 
-  // Clean formatting: e.g. "obsidian/gpt-6.1-sol" -> cleanModelName: "gpt-6.1-sol", providerName: "obsidian"
+  // Clean formatting: e.g. "obsidian/gpt-6.2-sol" -> cleanModelName: "gpt-6.2-sol", providerName: "obsidian"
   const cleanModelName = useMemo(() => {
-    const raw = extractModelString(modelLabel) || 'gpt-6.1-sol'
+    const raw = extractModelString(modelLabel) || 'gpt-6.2-sol'
     const parts = raw.split('/')
     const name = parts.length > 1 ? parts.slice(1).join('/') : raw
-    return name === '[object Object]' || !name ? 'gpt-6.1-sol' : name
+    return name === '[object Object]' || !name ? 'gpt-6.2-sol' : name
   }, [modelLabel])
 
   const providerName = useMemo(() => {

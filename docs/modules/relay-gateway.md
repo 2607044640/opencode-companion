@@ -31,7 +31,7 @@ Unauthenticated daemon: `http://127.0.0.1:5001`. Local New API preset: `http://1
 3. Chip text from `aggregateBalances` (`¥x + $y` when mixed).
 4. Settings Relays tab: add/edit via presets (TokenShop, GGUU, Local New API `http://127.0.0.1:3000`) or manual baseUrl/key/redeemUrl/currency/rates.
 5. Test button runs the same probe; result is ok/error copy, not the raw key.
-6. PromptInput model menu lists `GET /config/providers` filtered by `isModelVisible`. Selection is sent on the next `prompt_async` only.
+6. PromptInput model menu lists `GET /config/providers` filtered by `isModelVisible` (which checks user overrides, live `/api/routing-config` active IDs/seniorModel, and curated fallbacks). Any stored `localStorage` draft or session model absent from live `providers` is evicted and healed to `activeSession.model` or `seniorModel`. Selection is sent on the next `prompt_async` only.
 7. Optional Settings daemon token: `setAuthToken`; subsequent `api.request` headers include it.
 
 ## Side-effects API
@@ -63,7 +63,7 @@ Unauthenticated daemon: `http://127.0.0.1:5001`. Local New API preset: `http://1
 
 <adding_model_to_picker_recipe>
 1. The daemon must already expose the model on `GET /config/providers`.
-2. If it should be hidden by default, update `model-filter.ts` curated lists / visibility.
+2. Active IDs declared in `opencode-routing.json` (`selectedActiveTarget` / `activeStandaloneModelIds`) become visible automatically via `buildActiveRoutingModelSet`; update `model-filter.ts` curated defaults / priority scores and `useSideQuestion.ts` / `token-limit.ts` / `model-router.ts` / `serve.mjs` / `RelayHubSettings.tsx` fallbacks when retiring an old tier.
 3. Do not hardcode model ids in MessageBubble; that widget reads normalized `info.modelID`.
 </adding_model_to_picker_recipe>
 

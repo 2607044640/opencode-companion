@@ -17,7 +17,9 @@ There is **no** `UnifiedDiffView.tsx`. Hunk rendering is `src/components/diff/Di
 | `src/utils/timeline-grouping.ts` | Contiguous assistant turn fusion, completed empty assistant turn pruning (SSOT alignment) | Direct DOM rendering, fetch calls |
 | `src/utils/prompt-parts.ts` | `buildPromptParts`, `buildOptimisticMessage`, `reconcileHistoryWithOptimistic` | FileReader, HTTP |
 | `src/components/chat/ChatTimeline.tsx` | Scroll, 502/error banner, find-in-page host, revert confirm diffs | `sendPrompt` HTTP |
-| `MessageBubble.tsx` | Per-message agent badge, model pill, `react-markdown` + `remark-gfm` + `rehype-highlight` | Prompt target dropdown (next-send, not author) |
+| `MessageBubble.tsx` | Per-message agent badge, model pill, `react-markdown` + `remark-gfm` + `rehype-highlight`, `--md-*` theme vars | Prompt target dropdown (next-send, not author) |
+| `src/utils/markdown-theme.ts` | Curated Markdown color presets (`Ice Blue (Soft Sky)` default), hex validation, `--md-*` CSS var mapping | React state, HTTP |
+| `src/components/settings/ColorThemeModal.tsx` | Floating Live-Preview Markdown `Color Theme` editor modal (opened via `···` `ShortcutMenu`) | Session CRUD, daemon writes |
 | `src/utils/worked-summary.ts` | `classifyTool`, `partitionAssistantTurn`, `<think>` split, duration labels, diff line counts | HTTP |
 | `WorkedSummaryCard.tsx` | Collapsed explore/command/thought groups; per-edit cards | Session CRUD |
 | `src/utils/tool-diff.ts` | `parseUnifiedHunks`, `buildUnifiedDiff` (skip files >20k lines), `collapseUnchangedLines` | Drawer chrome |
@@ -65,6 +67,9 @@ There is **no** `UnifiedDiffView.tsx`. Hunk rendering is `src/components/diff/Di
   - Multi-tier fuzzy and canonical file matcher that safely resolves file preview links across POSIX jail paths (`/home/developer/...`), Windows absolute paths (`C:\...`), relative workspace paths, and paths with trailing anchors/line numbers (`#L10-20`, `:15`). Blocks sensitive files (`.env`, `one-api.db`).
 - **Pasted Snippet Cards (`pasted-snippets.ts`, `PastedSnippetCard.tsx`, `PastedContentModal.tsx`)**:
   - Identifies long pasted code/text blocks in user inputs and compacts them into Claude Web-style pill badges (`p1`, `p2`) with full-screen inspect modals, keeping prompt streams clean.
+- **Markdown Color Theme (`markdown-theme.ts`, `ColorThemeModal.tsx`, `index.css`)**:
+  - Live CSS custom properties (`--md-heading`, `--md-bold`, `--md-body`, `--md-highlight`, `--md-code-text`, `--md-code-bg`, `--md-code-border`, `--md-marker`, `--md-link`, `--md-blockquote-border`) on `:root`, defaulting to soft `Ice Blue (Soft Sky)` so headings and inline-code pills (such as `@all`) remain low-glare across main chat, Side Question cards, and Swarm worker panes.
+  - Opened from the `···` menu (`ShortcutMenu.tsx`) via `Color Theme`, syncing edits at 0ms latency to both the Live Preview pane and `:root`.
 
 ## Numbered Data Flow
 
@@ -110,6 +115,8 @@ There is **no** `UnifiedDiffView.tsx`. Hunk rendering is `src/components/diff/Di
 | `partitionAssistantTurn` | `(parts, info?, now?) => WorkedTurn` | Pure |
 | `formatWorkedLabel` | `(ms, isLive) => string` | Pure |
 | `countDiffLines` | `(unified: string) => { additions, deletions }` | Pure |
+| `applyMarkdownThemeToDocument` | `(config, doc?, options?) => void` | Sets `--md-*` vars & `data-md-styling` on `documentElement` |
+| `normalizeMarkdownThemeConfig` | `(raw?) => MarkdownThemeConfig` | Pure; defaults missing fields to `ice-blue` preset & uppercases hex |
 | `parseUnifiedHunks` | `(unified: string) => DiffHunk[]` | Pure; skips `diff --git` / `---` / `+++` preamble |
 | `collapseUnchangedLines` | `(lines, { pad=3, minCollapse=4, revealed? }) => DiffViewRow[]` | Pure; `line` vs `collapse` rows |
 | `buildUnifiedDiff` | `(filePath, oldStr?, newStr?) => string` | Pure; >20k lines → stub hunk |
