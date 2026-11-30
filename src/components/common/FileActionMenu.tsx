@@ -161,7 +161,7 @@ export function FileActionMenu({
         triggerFeedback(res.error || tr('打开失败', 'Failed to open'), 1500)
       }
     } catch (err) {
-      triggerFeedback(tr('请求异常', 'Request error'), 1500)
+      triggerFeedback(tr('请求失败', 'Request error'), 1500)
     } finally {
       setLoadingAction(null)
     }
@@ -178,7 +178,7 @@ export function FileActionMenu({
         triggerFeedback(res.error || tr('打开失败', 'Failed to open'), 1500)
       }
     } catch (err) {
-      triggerFeedback(tr('请求异常', 'Request error'), 1500)
+      triggerFeedback(tr('请求失败', 'Request error'), 1500)
     } finally {
       setLoadingAction(null)
     }

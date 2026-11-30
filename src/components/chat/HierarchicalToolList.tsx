@@ -211,7 +211,10 @@ function CommandGroupCard({ items }: { items: CommandItem[] }) {
   const [copiedOutId, setCopiedOutId] = useState<string | null>(null)
 
   const hasRunning = items.some((c) => c.status === 'running' || c.status === 'pending')
-  const hasError = items.some((c) => c.status === 'error')
+  const errorCount = items.filter((c) => c.status === 'error' && !c.warningKind).length
+  const warningCount = items.filter((c) => c.status === 'error' && Boolean(c.warningKind)).length
+  const hasRealError = errorCount > 0
+  const hasGuardrailWarning = warningCount > 0
 
   const handleCopyCommand = (id: string, text?: string) => {
     if (!text) return
@@ -243,10 +246,29 @@ function CommandGroupCard({ items }: { items: CommandItem[] }) {
         <div className="flex items-center gap-2 shrink-0 ml-2">
           {hasRunning ? (
             <Loader2 className="w-3 h-3 text-sky-400 animate-spin" />
-          ) : hasError ? (
-            <DelayedTooltip content={tr('命令执行失败', 'Command execution failed')} variant="error" placement="top-end">
-              <span className="flex items-center text-rose-400">
+          ) : hasRealError ? (
+            <DelayedTooltip
+              content={tr(`${errorCount} 条命令执行失败`, `${errorCount} ${errorCount === 1 ? 'command' : 'commands'} failed`)}
+              variant="error"
+              placement="top-end"
+            >
+              <span className="flex items-center gap-0.5 text-rose-400 font-mono text-[10px]">
                 <XCircle className="w-3 h-3" />
+                {errorCount > 1 && <span>({errorCount})</span>}
+              </span>
+            </DelayedTooltip>
+          ) : hasGuardrailWarning ? (
+            <DelayedTooltip
+              content={tr(
+                `安全规则自动拦截了 ${warningCount} 次命令调用（按警告处理）`,
+                `${warningCount} ${warningCount === 1 ? 'command' : 'commands'} intercepted by guardrail (treated as warning)`
+              )}
+              variant="amber"
+              placement="top-end"
+            >
+              <span className="flex items-center gap-0.5 text-amber-400 font-mono text-[10px]">
+                <AlertTriangle className="w-3 h-3" />
+                <span>({warningCount})</span>
               </span>
             </DelayedTooltip>
           ) : (
@@ -260,22 +282,33 @@ function CommandGroupCard({ items }: { items: CommandItem[] }) {
 
       {expanded && (
         <div className="p-2 border-t border-zinc-800/50 bg-[#090b0d]/70 space-y-2 font-mono text-[11px] select-text cursor-text">
-          {items.map((cmd) => (
+          {items.map((cmd) => {
+            const isGuardWarning = cmd.status === 'error' && Boolean(cmd.warningKind)
+            const isRealCmdError = cmd.status === 'error' && !isGuardWarning
+            return (
             <div
               key={cmd.partId}
               className={`rounded p-2.5 border ${
-                cmd.status === 'error'
+                isRealCmdError
                   ? 'border-rose-900/60 bg-rose-950/20'
-                  : 'bg-zinc-950 border-zinc-800/40'
+                  : isGuardWarning
+                    ? 'border-amber-700/50 bg-amber-950/20'
+                    : 'bg-zinc-950 border-zinc-800/40'
               }`}
             >
               {/* Command Row: Full Command + Copy Command Button */}
               <div className="flex items-start justify-between gap-2 text-zinc-300">
                 <div className="flex items-start gap-1.5 min-w-0 flex-1 leading-relaxed">
-                  {cmd.status === 'error' ? (
+                  {isRealCmdError ? (
                     <DelayedTooltip content={cmd.error || tr('命令执行失败', 'Command execution failed')} variant="error" placement="top-end">
                       <span className="flex items-center text-rose-400 shrink-0 mt-0.5 cursor-help">
                         <XCircle className="w-3.5 h-3.5" />
+                      </span>
+                    </DelayedTooltip>
+                  ) : isGuardWarning ? (
+                    <DelayedTooltip content={cmd.warningTooltip || tr('安全护栏已拦截', 'Intercepted by guardrail')} variant="amber" placement="top-end">
+                      <span className="flex items-center text-amber-400 shrink-0 mt-0.5 cursor-help">
+                        <AlertTriangle className="w-3.5 h-3.5" />
                       </span>
                     </DelayedTooltip>
                   ) : (
@@ -312,8 +345,20 @@ function CommandGroupCard({ items }: { items: CommandItem[] }) {
               {cmd.outputPreview && (
                 <div className="mt-2 pt-1.5 border-t border-zinc-800/50">
                   <div className="flex items-center justify-between mb-1">
-                    <span className={`text-[9px] uppercase font-sans font-bold select-none ${cmd.status === 'error' ? 'text-rose-400' : 'text-zinc-500'}`}>
-                      {cmd.status === 'error' ? tr('错误输出:', 'Error Output:') : tr('输出:', 'Output:')}
+                    <span
+                      className={`text-[9px] uppercase font-sans font-bold select-none ${
+                        isRealCmdError
+                          ? 'text-rose-400'
+                          : isGuardWarning
+                            ? 'text-amber-400'
+                            : 'text-zinc-500'
+                      }`}
+                    >
+                      {isRealCmdError
+                        ? tr('错误输出:', 'Error Output:')
+                        : isGuardWarning
+                          ? tr('拦截警告:', 'Guardrail Warning:')
+                          : tr('输出:', 'Output:')}
                     </span>
                     <button
                       type="button"
@@ -338,16 +383,19 @@ function CommandGroupCard({ items }: { items: CommandItem[] }) {
                     </button>
                   </div>
                   <pre className={`text-[10px] whitespace-pre-wrap break-all max-h-40 overflow-y-auto p-2 rounded border select-text cursor-text ${
-                    cmd.status === 'error'
+                    isRealCmdError
                       ? 'text-rose-300 bg-rose-950/30 border-rose-900/40'
-                      : 'text-zinc-400 bg-black/50 border-zinc-900'
+                      : isGuardWarning
+                        ? 'text-amber-200/90 bg-amber-950/25 border-amber-800/40'
+                        : 'text-zinc-400 bg-black/50 border-zinc-900'
                   }`}>
                     {cmd.outputPreview}
                   </pre>
                 </div>
               )}
             </div>
-          ))}
+            )
+          })}
         </div>
       )}
     </div>

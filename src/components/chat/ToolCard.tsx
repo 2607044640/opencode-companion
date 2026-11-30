@@ -13,8 +13,10 @@ import {
   Copy,
   Check,
   AlertCircle,
+  AlertTriangle,
 } from 'lucide-react'
 import type { ToolPart } from '../../types/opencode'
+import { classifyToolError } from '../../utils/worked-summary'
 import { SubagentToolCard, isSubagentTool } from './SubagentToolCard'
 import { WebSearchToolCard, isWebSearchTool } from './WebSearchToolCard'
 
@@ -24,6 +26,10 @@ interface ToolCardProps {
 }
 
 export function ToolCard({ part, isLive }: ToolCardProps) {
+  const [isExpanded, setIsExpanded] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const [copiedSection, setCopiedSection] = useState<'input' | 'output' | null>(null)
+
   if (isSubagentTool(part)) {
     return <SubagentToolCard part={part} isLive={isLive} />
   }
@@ -31,15 +37,21 @@ export function ToolCard({ part, isLive }: ToolCardProps) {
     return <WebSearchToolCard part={part} isLive={isLive} />
   }
 
-  const [isExpanded, setIsExpanded] = useState(false)
-  const [copied, setCopied] = useState(false)
-  const [copiedSection, setCopiedSection] = useState<'input' | 'output' | null>(null)
-
   const { tool, state } = part
   const status = state?.status || 'completed'
   const isRunning = (isLive ?? true) && (status === 'running' || status === 'pending')
   const isInterrupted = !(isLive ?? true) && (status === 'running' || status === 'pending')
   const isError = status === 'error'
+  const issueClassification = isError
+    ? classifyToolError({
+        tool,
+        rawPart: part,
+        error: state?.error,
+        output: state?.output,
+      })
+    : null
+  const isWarningOnly = isError && issueClassification?.severity === 'warning'
+  const isRealError = isError && !isWarningOnly
 
   // Extract primary display info based on tool
   let title = state?.title || part.callID || tool
@@ -121,7 +133,12 @@ export function ToolCard({ part, isLive }: ToolCardProps) {
               <AlertCircle className="w-3 h-3" />
               <span className="text-[10px]">Interrupted</span>
             </span>
-          ) : isError ? (
+          ) : isWarningOnly ? (
+            <span className="flex items-center gap-1 text-amber-400">
+              <AlertTriangle className="w-3 h-3" />
+              <span className="text-[10px]">Warning</span>
+            </span>
+          ) : isRealError ? (
             <span className="flex items-center gap-1 text-rose-400">
               <XCircle className="w-3 h-3" />
               <span className="text-[10px]">Failed</span>
@@ -191,7 +208,7 @@ export function ToolCard({ part, isLive }: ToolCardProps) {
             <div>
               <div className="flex items-center justify-between mb-1">
                 <span className="text-zinc-500 uppercase text-[9px] font-sans font-bold block">
-                  {isError ? 'Error Output:' : 'Output:'}
+                  {isWarningOnly ? 'Warning:' : isRealError ? 'Error Output:' : 'Output:'}
                 </span>
                 <button
                   type="button"
@@ -214,7 +231,7 @@ export function ToolCard({ part, isLive }: ToolCardProps) {
               </div>
               <pre
                 className={`whitespace-pre-wrap break-all select-text cursor-text ${
-                  isError ? 'text-rose-400' : 'text-zinc-300'
+                  isWarningOnly ? 'text-amber-300' : isRealError ? 'text-rose-400' : 'text-zinc-300'
                 }`}
               >
                 {output}

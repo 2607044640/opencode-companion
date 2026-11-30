@@ -1682,7 +1682,7 @@ export function MessageBubble({
               <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
               <div className="flex-1 space-y-1.5">
                 <div className="font-semibold text-red-400 flex items-center justify-between">
-                  <span>{tr('中转服务响应异常 (已停止自动重试)', 'Relay Response Error (Auto-Retry Stopped)', 'Relay-Antwortfehler (Auto-Retry gestoppt)')}</span>
+                  <span>{tr('中转服务连接错误 (已停止自动重试)', 'Relay Response Error (Auto-Retry Stopped)', 'Relay-Antwortfehler (Auto-Retry gestoppt)')}</span>
                 </div>
                 <div className="text-zinc-300 break-words whitespace-pre-wrap font-sans text-xs select-text leading-relaxed">
                   {errorMessage}

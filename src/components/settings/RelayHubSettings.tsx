@@ -267,7 +267,7 @@ export const RelayHubSettings: React.FC = () => {
       setTestResult({
         id: p.id,
         ok: false,
-        message: `测试异常: ${msg}`,
+        message: `测试失败: ${msg}`,
       })
     } finally {
       setTestingId(null)

@@ -544,7 +544,7 @@ export function extractRelayErrorMessage(err: any): string {
     return relayMsg
   }
 
-  return err.name || '中转服务响应异常 (Relay response error)'
+  return err.name || '中转服务响应错误 (Relay response error)'
 }
 
 export function normalizeMessagePart(raw: any): MessagePart {

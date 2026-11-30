@@ -41,11 +41,11 @@ export class ErrorBoundary extends Component<Props, State> {
           <div className="max-w-xl w-full bg-[#15171c] border border-rose-900/50 rounded-xl p-6 shadow-2xl space-y-4">
             <div className="flex items-center gap-3 text-rose-400">
               <AlertOctagon className="w-6 h-6 shrink-0" />
-              <h2 className="text-base font-semibold">渲染异常保护 (Render Protected)</h2>
+              <h2 className="text-base font-semibold">渲染错误保护 (Render Protected)</h2>
             </div>
 
             <p className="text-xs text-zinc-400 leading-relaxed">
-              检测到组件渲染异常，已拦截整页黑屏崩溃。请尝试刷新页面。
+              检测到组件渲染错误，已拦截整页黑屏崩溃。请尝试刷新页面。
             </p>
 
             {this.state.error && (

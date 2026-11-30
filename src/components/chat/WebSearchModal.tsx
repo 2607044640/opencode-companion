@@ -278,9 +278,9 @@ export function WebSearchModal({
                 <span>抓取进行中</span>
               </span>
             ) : isError ? (
-              <span className="flex items-center gap-1.5 text-rose-400 font-mono text-[11px]">
+              <span className="flex items-center gap-1.5 text-amber-400 font-mono text-[11px]">
                 <AlertCircle className="w-3 h-3" />
-                <span>执行异常</span>
+                <span>请求未完成</span>
               </span>
             ) : (
               <span className="flex items-center gap-1.5 text-emerald-400 font-mono text-[11px]">

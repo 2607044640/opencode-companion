@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { Wrench, ChevronDown, ChevronRight, CheckCircle2, XCircle, Loader2 } from 'lucide-react'
+import { Wrench, ChevronDown, ChevronRight, CheckCircle2, AlertTriangle, Loader2 } from 'lucide-react'
 import type { ToolPart } from '../../types/opencode'
+import { classifyToolError } from '../../utils/worked-summary'
 import { ToolCard } from './ToolCard'
 
 interface ToolBatchCardProps {
@@ -11,7 +12,18 @@ export function ToolBatchCard({ tools }: ToolBatchCardProps) {
   const hasRunning = tools.some(
     (t) => t.state?.status === 'running' || t.state?.status === 'pending'
   )
-  const hasError = tools.some((t) => t.state?.status === 'error')
+  const issueCount = tools.filter((t) => t.state?.status === 'error').length
+  const realErrorCount = tools.filter(
+    (t) =>
+      t.state?.status === 'error' &&
+      classifyToolError({
+        tool: t.tool,
+        rawPart: t,
+        error: t.state?.error,
+        output: t.state?.output,
+      }).severity === 'error'
+  ).length
+  const hasIssues = issueCount > 0
 
   // Collapsed by default per user requirement; click header to toggle
   const [isExpanded, setIsExpanded] = useState(false)
@@ -53,10 +65,10 @@ export function ToolBatchCard({ tools }: ToolBatchCardProps) {
               <Loader2 className="w-3 h-3 animate-spin" />
               <span>运行中</span>
             </span>
-          ) : hasError ? (
-            <span className="flex items-center gap-1 text-rose-400 font-mono text-[10px]">
-              <XCircle className="w-3 h-3" />
-              <span>有异常</span>
+          ) : hasIssues ? (
+            <span className="flex items-center gap-1 text-amber-400 font-mono text-[10px]">
+              <AlertTriangle className="w-3 h-3" />
+              <span>({realErrorCount > 0 ? realErrorCount : issueCount})</span>
             </span>
           ) : (
             <span className="flex items-center gap-1 text-emerald-400/90 font-mono text-[10px]">

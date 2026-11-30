@@ -1,4 +1,4 @@
-import { ChevronRight, XCircle } from 'lucide-react'
+import { ChevronRight, XCircle, AlertTriangle } from 'lucide-react'
 import { FileTypeIcon } from '../common/FileTypeIcon'
 import { DelayedTooltip } from '../common/DelayedTooltip'
 import type { EditItem } from '../../utils/worked-summary'
@@ -61,12 +61,12 @@ export function EditRow({ item, messageId }: EditRowProps) {
         )}
         {item.toolStatus === 'error' && (
           <DelayedTooltip
-            content={item.error || 'File edit failed'}
-            variant="error"
+            content={item.warningTooltip || item.error || 'File edit failed'}
+            variant={item.warningKind ? 'amber' : 'error'}
             placement="top-end"
           >
-            <span className="flex items-center text-rose-400">
-              <XCircle className="w-3.5 h-3.5" />
+            <span className={`flex items-center ${item.warningKind ? 'text-amber-400' : 'text-rose-400'}`}>
+              {item.warningKind ? <AlertTriangle className="w-3.5 h-3.5" /> : <XCircle className="w-3.5 h-3.5" />}
             </span>
           </DelayedTooltip>
         )}

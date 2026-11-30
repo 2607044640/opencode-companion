@@ -3,7 +3,7 @@ import {
   ChevronDown,
   ChevronRight,
   Loader2,
-  XCircle,
+  AlertTriangle,
   AlertCircle,
   FileCode,
 } from 'lucide-react'
@@ -191,10 +191,17 @@ export function WorkedSummaryCard({
               </span>
             </DelayedTooltip>
           ) : turn.hasRealError ? (
-            <DelayedTooltip content={tr('遇到执行错误', 'Execution error encountered')} variant="error" placement="top-end">
-              <span className="flex items-center gap-1 text-rose-400 font-mono text-[10px]">
-                <XCircle className="w-3 h-3" />
-                <span className="hidden sm:inline">{tr('异常', 'Issues')}</span>
+            <DelayedTooltip
+              content={tr(
+                `遇到 ${turn.realErrorCount} 项执行问题`,
+                `${turn.realErrorCount} execution ${turn.realErrorCount === 1 ? 'issue' : 'issues'} encountered`
+              )}
+              variant="amber"
+              placement="top-end"
+            >
+              <span className="flex items-center gap-1 text-amber-400 font-mono text-[10px]">
+                <AlertTriangle className="w-3 h-3" />
+                <span>({turn.realErrorCount})</span>
               </span>
             </DelayedTooltip>
           ) : null}

@@ -8,7 +8,7 @@ export interface DelayedTooltipProps {
   /** Delay before appearing in milliseconds. Defaults to 0ms */
   delayShowMs?: number
   placement?: 'top' | 'top-end' | 'top-start' | 'bottom' | 'bottom-end' | 'bottom-start'
-  variant?: 'default' | 'error' | 'warning'
+  variant?: 'default' | 'error' | 'warning' | 'amber'
   className?: string
   tooltipClassName?: string
   disabled?: boolean
@@ -90,6 +90,7 @@ export function DelayedTooltip({
     default: 'bg-[#12141a]/95 border-[#2a2e38] text-zinc-200 shadow-black/80',
     error: 'bg-[#160d10]/95 border-rose-900/70 text-rose-200 shadow-rose-950/50',
     warning: 'bg-[#12141a]/95 border-sky-800/60 text-sky-200 shadow-sky-950/50',
+    amber: 'bg-[#1a150b]/95 border-amber-700/60 text-amber-200 shadow-amber-950/50',
   }
 
   return (

@@ -121,6 +121,97 @@ export function isNonFatalToolFailure(item: {
   return false
 }
 
+export type ToolErrorSeverity = 'warning' | 'error'
+
+export interface ToolErrorClassification {
+  severity: ToolErrorSeverity
+  kind?: 'guardrail' | 'non_fatal' | 'execution_error'
+  tooltip?: string
+}
+
+const GUARDRAIL_PREFIX_RE =
+  /\[(?:sandboxguard|toolguard|securityguard|policyguard|permissionguard|opencodeguard|guard|hook)\]/i
+
+const GUARDRAIL_PHRASE_RE =
+  /\b(?:sandboxguard|blocked\s+(?:bash|command|shell|edit|write|patch|tool|action|operation)|is\s+read-only\s+in\s+jail|read-only\s+in\s+jail|blocked\s+by\s+(?:sandbox|guard|hook|policy|jail|rule|security)|intercepted\s+by\s+(?:sandbox|guard|hook|policy|jail|rule)|(?:action|command|tool|execution|operation)\s+(?:blocked|intercepted)\s+by|auto-?(?:blocked|intercepted|cut)|violates?\s+sandbox|not\s+in\s+allowlist|outside\s+allowed\s+(?:workspace|paths?)|protected\s+path)\b/i
+
+const ALLOWED_LIST_BLOCK_RE =
+  /\ballowed:\s+[\w-]+(?:\s*,\s*[\w-]+)+/i
+
+const BLOCK_OR_READONLY_HINT_RE =
+  /\b(?:blocked|denied|read-only|not\s+allowed|forbidden|disallowed|rejected)\b/i
+
+/**
+ * Identifies intentional safety / sandbox / hook guardrail interceptions
+ * (e.g. "[SandboxGuard] blocked bash: ..."). These are expected auto-cutoffs
+ * and should surface as amber warnings rather than red execution failures.
+ */
+export function isGuardrailInterception(text?: string, secondaryText?: string): boolean {
+  const combined = [text, secondaryText]
+    .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+    .join('\n')
+  if (!combined) return false
+
+  if (GUARDRAIL_PREFIX_RE.test(combined) || GUARDRAIL_PHRASE_RE.test(combined)) {
+    return true
+  }
+  if (ALLOWED_LIST_BLOCK_RE.test(combined) && BLOCK_OR_READONLY_HINT_RE.test(combined)) {
+    return true
+  }
+  return false
+}
+
+/**
+ * Classifies any failed tool part into 'warning' (amber, suppressed from turn-level
+ * red alert) vs 'error' (genuine severe failure).
+ */
+export function classifyToolError(item: {
+  tool: string
+  rawPart?: ToolPart
+  error?: string
+  output?: string
+}): ToolErrorClassification {
+  const errorText = item.error ?? item.rawPart?.state?.error
+  const outputText = item.output ?? item.rawPart?.state?.output
+
+  if (isGuardrailInterception(errorText, outputText)) {
+    return {
+      severity: 'warning',
+      kind: 'guardrail',
+      tooltip: 'Intercepted by sandbox guardrail (treated as warning)',
+    }
+  }
+
+  if (isNonFatalToolFailure(item)) {
+    return {
+      severity: 'warning',
+      kind: 'non_fatal',
+      tooltip: 'Non-fatal exploratory tool notice',
+    }
+  }
+
+  // Subagent delegation calls ('task', 'subagent') that fail mid-turn while the parent
+  // turn handles it are surfaced directly on SubagentToolCard as non-fatal notices.
+  const toolLower = (item.tool || '').toLowerCase()
+  const input = (item.rawPart?.state?.input || {}) as Record<string, any>
+  if (
+    toolLower === 'task' ||
+    toolLower === 'subagent' ||
+    Boolean(input.subagent_type || input.subagent)
+  ) {
+    return {
+      severity: 'warning',
+      kind: 'non_fatal',
+      tooltip: 'Subagent task did not complete',
+    }
+  }
+
+  return {
+    severity: 'error',
+    kind: 'execution_error',
+  }
+}
+
 export type ExploreWarningKind = 'not_found' | 'no_match' | 'blocked' | 'warning'
 
 export function classifyExploreIssue(item: {
@@ -213,6 +304,8 @@ export interface CommandItem {
   outputPreview?: string
   status: 'pending' | 'running' | 'completed' | 'error'
   error?: string
+  warningKind?: 'guardrail' | 'warning'
+  warningTooltip?: string
 }
 
 export interface ThoughtItem {
@@ -226,6 +319,8 @@ export interface OtherItem {
   tool: string
   title: string
   status: 'pending' | 'running' | 'completed' | 'error'
+  warningKind?: 'guardrail' | 'non_fatal'
+  warningTooltip?: string
   rawPart: ToolPart
 }
 
@@ -242,6 +337,8 @@ export interface EditItem {
   source: 'metadata' | 'output' | 'strings' | 'write' | 'empty'
   toolStatus: 'pending' | 'running' | 'completed' | 'error'
   error?: string
+  warningKind?: 'guardrail' | 'warning'
+  warningTooltip?: string
   rawPart: ToolPart
 }
 
@@ -267,6 +364,8 @@ export interface WorkedTurn {
   hasError: boolean
   hasRealError: boolean
   hasWarnings: boolean
+  realErrorCount: number
+  warningCount: number
 }
 
 /**
@@ -426,6 +525,17 @@ export function extractEditItem(part: ToolPart): EditItem {
     if (typeof input.deletions === 'number') deletions = input.deletions
   }
 
+  const toolStatus = part.state?.status || 'completed'
+  const editIssue =
+    toolStatus === 'error'
+      ? classifyToolError({
+          tool: toolName,
+          rawPart: part,
+          error: part.state?.error,
+          output: typeof output === 'string' ? output : undefined,
+        })
+      : null
+
   return {
     partId: part.id,
     tool: toolName,
@@ -437,8 +547,10 @@ export function extractEditItem(part: ToolPart): EditItem {
     deletions,
     unified,
     source,
-    toolStatus: part.state?.status || 'completed',
+    toolStatus,
     error: part.state?.error,
+    warningKind: editIssue?.severity === 'warning' ? 'guardrail' : undefined,
+    warningTooltip: editIssue?.severity === 'warning' ? editIssue.tooltip : undefined,
     rawPart: part,
   }
 }
@@ -714,12 +826,23 @@ export function partitionAssistantTurn(
           flushCurrent()
         }
         const cmd = input.command || input.cmd || input.CommandLine || tp.state?.title || 'command'
+        const cmdIssue =
+          status === 'error'
+            ? classifyToolError({
+                tool: tp.tool,
+                rawPart: tp,
+                error: tp.state?.error,
+                output: tp.state?.output,
+              })
+            : null
         const commandItem: CommandItem = {
           partId: tp.id,
           command: String(cmd),
           outputPreview: tp.state?.output || tp.state?.error,
           status,
           error: tp.state?.error,
+          warningKind: cmdIssue?.severity === 'warning' ? 'guardrail' : undefined,
+          warningTooltip: cmdIssue?.severity === 'warning' ? cmdIssue.tooltip : undefined,
         }
 
         if (!currentCommandGroup) {
@@ -737,11 +860,27 @@ export function partitionAssistantTurn(
       if (currentExploreGroup || currentCommandGroup || currentThoughtGroup) {
         flushCurrent()
       }
+      const otherIssue =
+        status === 'error'
+          ? classifyToolError({
+              tool: tp.tool,
+              rawPart: tp,
+              error: tp.state?.error,
+              output: tp.state?.output,
+            })
+          : null
       const otherItem: OtherItem = {
         partId: tp.id,
         tool: tp.tool,
         title: tp.state?.title || tp.tool,
         status,
+        warningKind:
+          otherIssue?.severity === 'warning'
+            ? otherIssue.kind === 'guardrail'
+              ? 'guardrail'
+              : 'non_fatal'
+            : undefined,
+        warningTooltip: otherIssue?.severity === 'warning' ? otherIssue.tooltip : undefined,
         rawPart: tp,
       }
       if (!currentOtherGroup) {
@@ -849,35 +988,49 @@ export function partitionAssistantTurn(
       hasError: false,
       hasRealError: false,
       hasWarnings: false,
+      realErrorCount: 0,
+      warningCount: 0,
     }
   }
 
-  // Differentiate true execution errors (crashes, failed commands, failed edits, other critical tool errors)
-  // from benign exploration warnings (file not found, 0 search matches, web search/fetch misses, doc query misses).
+  // Differentiate true execution errors (turn/relay crashes, real failed commands/edits, critical tool errors)
+  // from sandbox/hook guardrail interceptions and benign exploration/web/subagent notices.
   const hasTurnError = Boolean(info?.error) && !isAborted
-  const hasCommandError = groups.some(
-    (g) => g.kind === 'command' && g.items.some((c) => c.status === 'error')
-  )
-  const hasEditError = groups.some(
-    (g) => g.kind === 'edit' && g.item.toolStatus === 'error'
-  )
-  const hasOtherRealError = groups.some(
-    (g) =>
-      g.kind === 'other' &&
-      g.items.some((o) => o.status === 'error' && !isNonFatalToolFailure(o))
-  )
-  const hasNonFatalOtherIssue = groups.some(
-    (g) =>
-      g.kind === 'other' &&
-      g.items.some((o) => o.status === 'error' && isNonFatalToolFailure(o))
-  )
+  let realErrorCount = hasTurnError ? 1 : 0
+  let warningCount = 0
 
-  const hasRealError = hasTurnError || hasCommandError || hasEditError || hasOtherRealError
-  const hasWarnings =
-    hasNonFatalOtherIssue ||
-    groups.some(
-      (g) => g.kind === 'explore' && g.items.some((i) => i.status === 'error' || Boolean(i.warningKind))
-    )
+  for (const g of groups) {
+    if (g.kind === 'command') {
+      for (const c of g.items) {
+        if (c.status !== 'error') continue
+        if (c.warningKind) warningCount += 1
+        else realErrorCount += 1
+      }
+    } else if (g.kind === 'edit') {
+      if (g.item.toolStatus === 'error') {
+        if (g.item.warningKind) warningCount += 1
+        else realErrorCount += 1
+      }
+    } else if (g.kind === 'other') {
+      for (const o of g.items) {
+        if (o.status !== 'error') continue
+        if (o.warningKind || classifyToolError(o).severity === 'warning') {
+          warningCount += 1
+        } else {
+          realErrorCount += 1
+        }
+      }
+    } else if (g.kind === 'explore') {
+      for (const item of g.items) {
+        if (item.status === 'error' || Boolean(item.warningKind)) {
+          warningCount += 1
+        }
+      }
+    }
+  }
+
+  const hasRealError = realErrorCount > 0
+  const hasWarnings = warningCount > 0
   const hasError = hasRealError
 
   let totalWorkItems = 0
@@ -901,5 +1054,7 @@ export function partitionAssistantTurn(
     hasError,
     hasRealError,
     hasWarnings,
+    realErrorCount,
+    warningCount,
   }
 }

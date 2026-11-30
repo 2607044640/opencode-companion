@@ -3,7 +3,7 @@ import {
   Bot,
   Sparkles,
   CheckCircle2,
-  XCircle,
+  AlertTriangle,
   AlertCircle,
   Loader2,
   ChevronDown,
@@ -354,9 +354,9 @@ export function SubagentToolCard({ part, isLive }: SubagentToolCardProps) {
               <span>已中断</span>
             </span>
           ) : isError ? (
-            <span className="flex items-center gap-1 text-rose-400 font-mono text-[10px]">
-              <XCircle className="w-3 h-3" />
-              <span>调用异常</span>
+            <span className="flex items-center gap-1 text-amber-400 font-mono text-[10px]">
+              <AlertTriangle className="w-3 h-3" />
+              <span>未完成</span>
             </span>
           ) : (
             <span className="flex items-center gap-1 text-emerald-400">

@@ -8,6 +8,8 @@ import {
   normalizePath,
   partitionAssistantTurn,
   classifyExploreIssue,
+  classifyToolError,
+  isGuardrailInterception,
   extractEditItem,
 } from './worked-summary'
 
@@ -893,5 +895,128 @@ describe('WorkedSummary Unit Tests (Prometheus T0 Specification)', () => {
       '/home/developer/projects/AICore/opencode-jail/instructions/opencode-agent.md'
     )
     assert.equal(item.relativeDir, 'opencode-jail/instructions')
+  })
+
+  test('(u) SandboxGuard and guardrail interceptions classify as amber warnings and keep turn normal', () => {
+    const sandboxErr =
+      "[SandboxGuard] blocked bash: git is read-only in jail (verb 'grep'). Allowed: status, diff, log, show, blame, rev-parse, ls-files, rev-list, merge-base, describe, check-ignore, cat-file, shortlog."
+    assert.equal(isGuardrailInterception(sandboxErr), true)
+    assert.equal(
+      classifyToolError({ tool: 'bash', error: sandboxErr }).severity,
+      'warning'
+    )
+    assert.equal(
+      classifyToolError({ tool: 'edit', error: '[PolicyGuard] protected path blocked' }).severity,
+      'warning'
+    )
+    // Genuine severe failures remain errors
+    assert.equal(
+      isGuardrailInterception('ECONNREFUSED 127.0.0.1:3000 relay disconnected'),
+      false
+    )
+    assert.equal(
+      classifyToolError({
+        tool: 'bash',
+        error: 'ECONNREFUSED 127.0.0.1:3000 relay disconnected',
+      }).severity,
+      'error'
+    )
+
+    const parts: MessagePart[] = [
+      {
+        id: 't_guard_bash',
+        sessionID: 'ses_1',
+        messageID: 'msg_1',
+        type: 'tool',
+        tool: 'bash',
+        state: {
+          status: 'error',
+          error: sandboxErr,
+          input: { command: "git -C /home/developer/projects/AICore grep -in 'foo'" },
+        },
+      },
+      {
+        id: 't_edit_after_guard',
+        sessionID: 'ses_1',
+        messageID: 'msg_1',
+        type: 'tool',
+        tool: 'edit',
+        state: {
+          status: 'completed',
+          input: { path: 'src/index.ts', oldString: 'a', newString: 'b' },
+        },
+      },
+    ]
+
+    const turn = partitionAssistantTurn(parts)
+    assert.equal(turn.hasWarnings, true)
+    assert.equal(turn.warningCount, 1)
+    assert.equal(turn.hasRealError, false)
+    assert.equal(turn.hasError, false)
+    assert.equal(turn.realErrorCount, 0)
+
+    const cmdGroup = turn.groups.find((g) => g.kind === 'command')
+    assert.ok(cmdGroup && cmdGroup.kind === 'command')
+    assert.equal(cmdGroup.items[0].warningKind, 'guardrail')
+  })
+
+  test('(v) recoverable subagent failure without turn crash does not trip outer realErrorCount, while real relay/command errors count accurately', () => {
+    const subagentParts: MessagePart[] = [
+      {
+        id: 't_sub_fail',
+        sessionID: 'ses_1',
+        messageID: 'msg_1',
+        type: 'tool',
+        tool: 'task',
+        state: {
+          status: 'error',
+          error: 'Subagent failed: {"message":"Unable to forward upstream stream","type":"upstream_error"}',
+          input: { subagent_type: 'worker', description: 'Migrate revert frontend pipeline' },
+        },
+      },
+      {
+        id: 't_edit_done',
+        sessionID: 'ses_1',
+        messageID: 'msg_1',
+        type: 'tool',
+        tool: 'write',
+        state: {
+          status: 'completed',
+          input: { path: 'src/done.ts', content: 'export const done = true' },
+        },
+      },
+    ]
+
+    const recoveredTurn = partitionAssistantTurn(subagentParts)
+    assert.equal(recoveredTurn.hasRealError, false)
+    assert.equal(recoveredTurn.realErrorCount, 0)
+    assert.equal(recoveredTurn.hasWarnings, true)
+    assert.equal(recoveredTurn.warningCount, 1)
+
+    const severeTurn = partitionAssistantTurn(
+      [
+        {
+          id: 't_fail_cmd',
+          sessionID: 'ses_1',
+          messageID: 'msg_2',
+          type: 'tool',
+          tool: 'bash',
+          state: {
+            status: 'error',
+            error: 'Process exited with code 1',
+            input: { command: 'npm run build' },
+          },
+        },
+      ],
+      {
+        id: 'msg_2',
+        sessionID: 'ses_1',
+        role: 'assistant',
+        error: { name: 'APIError', data: { message: 'Relay connection dropped' } },
+      } as unknown as MessageInfo
+    )
+
+    assert.equal(severeTurn.hasRealError, true)
+    assert.equal(severeTurn.realErrorCount, 2)
   })
 })

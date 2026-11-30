@@ -20,8 +20,8 @@ There is **no** `UnifiedDiffView.tsx`. Hunk rendering is `src/components/diff/Di
 | `MessageBubble.tsx` | Per-message agent badge, model pill, `react-markdown` + `remark-gfm` + `rehype-highlight`, `--md-*` theme vars | Prompt target dropdown (next-send, not author) |
 | `src/utils/markdown-theme.ts` | Curated Markdown color presets (`Ice Blue (Soft Sky)` default), hex validation, `--md-*` CSS var mapping | React state, HTTP |
 | `src/components/settings/ColorThemeModal.tsx` | Floating Live-Preview Markdown `Color Theme` editor modal (opened via `···` `ShortcutMenu`) | Session CRUD, daemon writes |
-| `src/utils/worked-summary.ts` | `classifyTool`, `partitionAssistantTurn`, `<think>` split, duration labels, diff line counts | HTTP |
-| `WorkedSummaryCard.tsx` | Collapsed explore/command/thought groups; per-edit cards | Session CRUD |
+| `src/utils/worked-summary.ts` | `classifyTool`, `classifyToolError`, `isGuardrailInterception`, `partitionAssistantTurn`, `<think>` split, duration labels, diff line counts | HTTP |
+| `WorkedSummaryCard.tsx` | Collapsed explore/command/thought groups; per-edit cards; amber issue count `⚠ (N)` only for real errors | Session CRUD |
 | `src/utils/tool-diff.ts` | `parseUnifiedHunks`, `buildUnifiedDiff` (skip files >20k lines), `collapseUnchangedLines` | Drawer chrome |
 | `src/components/diff/DiffViewer.tsx` | Hunk headers, line numbers, `+N more lines` / `+10` fold UI | Prompt send, session CRUD |
 | `src/components/diff/DiffSidebarDrawer.tsx` | Floating overlay vs right drawer, turn-mode file accordion, Esc close | Hunk parse |
@@ -112,6 +112,8 @@ There is **no** `UnifiedDiffView.tsx`. Hunk rendering is `src/components/diff/Di
 | `computeDialogueTicks` | `(container, userElements) => DialogueTick[]` | Pure; derives dialogue dot percentages, snippets, and active states |
 | `computeViewportThumb` | `(container, options?) => { topPct, heightPct }` | Pure; maps scroll viewport to dynamic thumb geometry on navigation rail |
 | `classifyTool` | `(tool: string) => 'explore' \| 'edit' \| 'command' \| 'other'` | Pure |
+| `classifyToolError` | `({ tool, rawPart?, error?, output? }) => ToolErrorClassification` | Pure; separates `[SandboxGuard]`/hook guardrails, non-fatal web/subagent notices (`warning`) from severe errors (`error`) |
+| `isGuardrailInterception` | `(text?, secondaryText?) => boolean` | Pure; detects sandbox/hook/policy interception blocks |
 | `partitionAssistantTurn` | `(parts, info?, now?) => WorkedTurn` | Pure |
 | `formatWorkedLabel` | `(ms, isLive) => string` | Pure |
 | `countDiffLines` | `(unified: string) => { additions, deletions }` | Pure |
