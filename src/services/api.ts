@@ -1481,4 +1481,98 @@ export const api = {
       return false
     }
   },
+
+  /**
+   * List pending interactive question requests from OpenCode daemon (`GET /question`).
+   */
+  async listQuestions(directory?: string): Promise<QuestionRequest[]> {
+    const canonicalDir = directory ? canonicalizeDirectory(directory) : undefined
+    const query = canonicalDir ? `?directory=${encodeURIComponent(canonicalDir)}` : ''
+    try {
+      const raw = await request<unknown>(`/question${query}`)
+      const rows = Array.isArray(raw)
+        ? raw
+        : raw && typeof raw === 'object' && Array.isArray((raw as any).data)
+          ? (raw as any).data
+          : []
+      return rows
+        .map(normalizeQuestionRequest)
+        .filter((item: QuestionRequest | null): item is QuestionRequest => item !== null)
+    } catch (err) {
+      console.warn('[api.listQuestions] Failed to fetch pending questions:', err)
+      return []
+    }
+  },
+
+  /**
+   * Reply to an interactive question request (`POST /question/{requestID}/reply`).
+   */
+  async replyQuestion(
+    requestID: string,
+    answers: string[][],
+    directory?: string
+  ): Promise<boolean> {
+    const canonicalDir = directory ? canonicalizeDirectory(directory) : undefined
+    const query = canonicalDir ? `?directory=${encodeURIComponent(canonicalDir)}` : ''
+    await request<unknown>(`/question/${encodeURIComponent(requestID)}/reply${query}`, {
+      method: 'POST',
+      body: JSON.stringify({ answers }),
+    })
+    return true
+  },
+
+  /**
+   * Reject / skip an interactive question request (`POST /question/{requestID}/reject`).
+   */
+  async rejectQuestion(requestID: string, directory?: string): Promise<boolean> {
+    const canonicalDir = directory ? canonicalizeDirectory(directory) : undefined
+    const query = canonicalDir ? `?directory=${encodeURIComponent(canonicalDir)}` : ''
+    await request<unknown>(`/question/${encodeURIComponent(requestID)}/reject${query}`, {
+      method: 'POST',
+    })
+    return true
+  },
+}
+
+export function normalizeQuestionRequest(raw: any): QuestionRequest | null {
+  if (!raw || typeof raw !== 'object') return null
+  const id = typeof raw.id === 'string' ? raw.id.trim() : ''
+  const sessionID = typeof raw.sessionID === 'string' ? raw.sessionID.trim() : ''
+  if (!id || !sessionID) return null
+
+  const rawQuestions = Array.isArray(raw.questions) ? raw.questions : []
+  const questions: QuestionInfo[] = rawQuestions
+    .filter((q: any) => q && typeof q === 'object' && typeof q.question === 'string')
+    .map((q: any) => {
+      const rawOptions = Array.isArray(q.options) ? q.options : []
+      const options: QuestionOption[] = rawOptions
+        .filter((o: any) => o && typeof o === 'object' && (o.label != null || o.description != null))
+        .map((o: any) => ({
+          label: String(o.label ?? ''),
+          description: o.description != null ? String(o.description) : undefined,
+        }))
+        .filter((o: QuestionOption) => o.label.length > 0)
+      return {
+        question: String(q.question),
+        header: typeof q.header === 'string' ? q.header : undefined,
+        options,
+        multiple: Boolean(q.multiple),
+        custom: q.custom === false ? false : true,
+      }
+    })
+
+  const tool =
+    raw.tool &&
+    typeof raw.tool === 'object' &&
+    typeof raw.tool.messageID === 'string' &&
+    typeof raw.tool.callID === 'string'
+      ? { messageID: raw.tool.messageID, callID: raw.tool.callID }
+      : undefined
+
+  return {
+    id,
+    sessionID,
+    questions,
+    ...(tool ? { tool } : {}),
+  }
 }
