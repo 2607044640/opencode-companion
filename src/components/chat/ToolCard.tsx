@@ -17,8 +17,9 @@ import {
 } from 'lucide-react'
 import type { ToolPart } from '../../types/opencode'
 import { classifyToolError } from '../../utils/worked-summary'
-import { SubagentToolCard, isSubagentTool } from './SubagentToolCard'
-import { WebSearchToolCard, isWebSearchTool } from './WebSearchToolCard'
+import { isSubagentTool, isWebSearchTool } from '../../utils/tool-classifiers'
+import { SubagentToolCard } from './SubagentToolCard'
+import { WebSearchToolCard } from './WebSearchToolCard'
 
 interface ToolCardProps {
   part: ToolPart

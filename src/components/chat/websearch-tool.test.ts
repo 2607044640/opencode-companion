@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import type { ToolPart } from '../../types/opencode'
-import { isWebSearchTool, parseWebSearchData } from './WebSearchToolCard'
+import { isWebSearchTool, parseWebSearchData } from '../../utils/tool-classifiers'
 
 describe('WebSearchToolCard & websearch parser tests', () => {
   it('accurately identifies web search and web fetch tools', () => {

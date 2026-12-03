@@ -10,9 +10,6 @@ import type {
   SSEEventSessionStatus,
   SSEEventSessionError,
   SSEEventSessionIdle,
-  SSEEventQuestionAsked,
-  SSEEventQuestionReplied,
-  SSEEventQuestionRejected,
   SSEPayload,
 } from '../types/opencode'
 
@@ -399,33 +396,6 @@ class GlobalEventStreamManager {
 
   public onMessageRemoved(cb: (data: { sessionID: string; messageID: string }) => void) {
     return this.on<{ sessionID: string; messageID: string }>('message.removed', cb)
-  }
-
-  public onQuestionAsked(cb: (data: SSEEventQuestionAsked) => void) {
-    const offV1 = this.on<SSEEventQuestionAsked>('question.asked', cb)
-    const offV2 = this.on<SSEEventQuestionAsked>('question.v2.asked', cb)
-    return () => {
-      offV1()
-      offV2()
-    }
-  }
-
-  public onQuestionReplied(cb: (data: SSEEventQuestionReplied) => void) {
-    const offV1 = this.on<SSEEventQuestionReplied>('question.replied', cb)
-    const offV2 = this.on<SSEEventQuestionReplied>('question.v2.replied', cb)
-    return () => {
-      offV1()
-      offV2()
-    }
-  }
-
-  public onQuestionRejected(cb: (data: SSEEventQuestionRejected) => void) {
-    const offV1 = this.on<SSEEventQuestionRejected>('question.rejected', cb)
-    const offV2 = this.on<SSEEventQuestionRejected>('question.v2.rejected', cb)
-    return () => {
-      offV1()
-      offV2()
-    }
   }
 }
 

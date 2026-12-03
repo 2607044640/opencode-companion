@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import type { ToolPart } from '../../types/opencode'
-import { isSubagentTool, parseSubagentResult, extractModelString } from './SubagentToolCard'
+import { isSubagentTool, parseSubagentResult, extractModelString } from '../../utils/tool-classifiers'
 
 describe('SubagentToolCard logic & output parser', () => {
   it('detects subagent tool invocations correctly', () => {

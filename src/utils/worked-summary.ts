@@ -7,6 +7,11 @@ import type {
   FilePart,
 } from '../types/opencode'
 import { cleanRawPath } from './path-resolver'
+import {
+  isSubagentTool,
+  WEB_FETCH_TOOLS,
+  WEB_SEARCH_TOOLS,
+} from './tool-classifiers'
 
 export type ToolKind = 'explore' | 'edit' | 'command' | 'thought' | 'other'
 
@@ -58,28 +63,8 @@ export function classifyTool(tool: string): Exclude<ToolKind, 'thought'> {
 }
 
 export const NON_FATAL_TOOL_NAMES = new Set([
-  // Web search tools
-  'websearch',
-  'web_search',
-  'search_web',
-  'google_search',
-  'brave_search',
-  'bing_search',
-  'ddg_search',
-  'duckduckgo_search',
-  // Web fetch & scraping tools
-  'webfetch',
-  'web_fetch',
-  'fetch_web',
-  'read_url_content',
-  'read_url',
-  'url_fetch',
-  'fetch',
-  'browser',
-  'browse',
-  'browser_action',
-  'web_scrape',
-  'scrape',
+  ...WEB_SEARCH_TOOLS,
+  ...WEB_FETCH_TOOLS,
   // Documentation search & knowledge query tools
   'doc_search',
   'docs_search',
@@ -192,13 +177,7 @@ export function classifyToolError(item: {
 
   // Subagent delegation calls ('task', 'subagent') that fail mid-turn while the parent
   // turn handles it are surfaced directly on SubagentToolCard as non-fatal notices.
-  const toolLower = (item.tool || '').toLowerCase()
-  const input = (item.rawPart?.state?.input || {}) as Record<string, any>
-  if (
-    toolLower === 'task' ||
-    toolLower === 'subagent' ||
-    Boolean(input.subagent_type || input.subagent)
-  ) {
+  if (isSubagentTool(item.rawPart ?? ({ tool: item.tool, state: { input: {} } } as ToolPart))) {
     return {
       severity: 'warning',
       kind: 'non_fatal',

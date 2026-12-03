@@ -21,6 +21,7 @@ There is **no** `UnifiedDiffView.tsx`. Hunk rendering is `src/components/diff/Di
 | `src/utils/markdown-theme.ts` | Curated Markdown color presets (`Ice Blue (Soft Sky)` default), hex validation, `--md-*` CSS var mapping | React state, HTTP |
 | `src/components/settings/ColorThemeModal.tsx` | Floating Live-Preview Markdown `Color Theme` editor modal (opened via `···` `ShortcutMenu`) | Session CRUD, daemon writes |
 | `src/utils/worked-summary.ts` | `classifyTool`, `classifyToolError`, `isGuardrailInterception`, `partitionAssistantTurn`, `<think>` split, duration labels, diff line counts | HTTP |
+| `src/utils/tool-classifiers.ts` | Single pure SSOT predicates & parsers (`isQuestionTool`, `isSubagentTool`, `isWebSearchTool`, `parseSubagentResult`, `parseWebSearchData`, `extractModelString`) | React state, HTTP |
 | `WorkedSummaryCard.tsx` | Collapsed explore/command/thought groups; per-edit cards; amber issue count `⚠ (N)` only for real errors | Session CRUD |
 | `src/utils/tool-diff.ts` | `parseUnifiedHunks`, `buildUnifiedDiff` (skip files >20k lines), `collapseUnchangedLines` | Drawer chrome |
 | `src/components/diff/DiffViewer.tsx` | Hunk headers, line numbers, `+N more lines` / `+10` fold UI | Prompt send, session CRUD |

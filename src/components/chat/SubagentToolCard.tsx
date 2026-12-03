@@ -19,6 +19,7 @@ import {
 import type { ToolPart } from '../../types/opencode'
 import { api, getCachedRoutingConfig } from '../../services/api'
 import { tr } from '../../utils/i18n'
+import { extractModelString, parseSubagentResult } from '../../utils/tool-classifiers'
 import { SubagentSessionModal } from './SubagentSessionModal'
 
 export interface SubagentToolCardProps {
@@ -26,134 +27,10 @@ export interface SubagentToolCardProps {
   isLive?: boolean
 }
 
-export interface ParsedSubagentResult {
-  taskId?: string
-  taskState?: string
-  cleanResult: string
-  rawOutput: string
-  hasStructuredResult: boolean
-  lineCount: number
-  charCount: number
-}
-
-/**
- * Parses subagent raw output to extract clean task result, taskId, and metadata.
- * Strips host protocol markers (e.g. GROK_TOOL_RESULT, No disk change, etc.)
- */
-export function parseSubagentResult(rawOutput?: string): ParsedSubagentResult {
-  const output = rawOutput || ''
-  if (!output.trim()) {
-    return {
-      cleanResult: '',
-      rawOutput: '',
-      hasStructuredResult: false,
-      lineCount: 0,
-      charCount: 0,
-    }
-  }
-
-  // 1. Extract task ID and task state if present
-  const taskIdMatch = output.match(/<task[^>]*\bid=["']([^"']+)["']/i)
-  const taskId = taskIdMatch ? taskIdMatch[1] : undefined
-
-  const taskStateMatch = output.match(/<task[^>]*\bstate=["']([^"']+)["']/i)
-  const taskState = taskStateMatch ? taskStateMatch[1] : undefined
-
-  // 2. Extract <task_result>...</task_result>
-  const resultMatch = output.match(/<task_result>([\s\S]*?)<\/task_result>/i)
-  let cleanResult = ''
-  let hasStructuredResult = false
-
-  if (resultMatch && resultMatch[1].trim()) {
-    cleanResult = resultMatch[1].trim()
-    hasStructuredResult = true
-  } else {
-    // If no <task_result> tags, strip standard wrapper boilerplate lines
-    const cleaned = output
-      .replace(/^GROK_TOOL_RESULT[^\n]*\n?/gm, '')
-      .replace(/^No disk change\.[^\n]*\n?/gm, '')
-      .replace(/^NOTE:[^\n]*\n?/gm, '')
-      .replace(/<\/?task[^>]*>/gi, '')
-      .replace(/<\/?task_result>/gi, '')
-      .trim()
-    cleanResult = cleaned || output
-  }
-
-  const lines = cleanResult.split('\n')
-  const lineCount = cleanResult ? lines.length : 0
-  const charCount = cleanResult.length
-
-  return {
-    taskId,
-    taskState,
-    cleanResult,
-    rawOutput: output,
-    hasStructuredResult,
-    lineCount,
-    charCount,
-  }
-}
-
-/**
- * Checks if a given tool part is a subagent execution (e.g. OpenCode task tool).
- */
-export function isSubagentTool(part: ToolPart): boolean {
-  if (!part) return false
-  const toolName = (part.tool || '').toLowerCase()
-  if (toolName === 'task' || toolName === 'subagent') return true
-  if (part.state?.input && typeof part.state.input === 'object') {
-    if (part.state.input.subagent_type || part.state.input.subagent) return true
-  }
-  return false
-}
-
-/**
- * Safely extracts a normalized string representation from any model format:
- * - { providerID: 'obsidian', modelID: 'gpt-6.1-sol' } -> 'obsidian/gpt-6.1-sol'
- * - { id: 'obsidian/gpt-6.1-sol' } -> 'obsidian/gpt-6.1-sol'
- * - { modelID: 'gpt-6.1-sol' } -> 'gpt-6.1-sol'
- * - 'obsidian/gpt-6.1-sol' -> 'obsidian/gpt-6.1-sol'
- * - Prevents any accidental '[object Object]'
- */
-export function extractModelString(raw: unknown): string {
-  if (!raw) return ''
-  if (typeof raw === 'string') {
-    const trimmed = raw.trim()
-    if (trimmed === '[object Object]' || trimmed === 'undefined' || trimmed === 'null') return ''
-    return trimmed
-  }
-  if (typeof raw === 'object' && raw !== null) {
-    const obj = raw as Record<string, any>
-    if (obj.providerID && obj.modelID) {
-      return `${obj.providerID}/${obj.modelID}`
-    }
-    if (obj.modelID && typeof obj.modelID === 'string') {
-      return obj.modelID
-    }
-    if (obj.id && typeof obj.id === 'string') {
-      return obj.id
-    }
-    if (obj.name && typeof obj.name === 'string') {
-      return obj.name
-    }
-    if (obj.targetModelId && typeof obj.targetModelId === 'string') {
-      return obj.targetModelId
-    }
-    if (obj.targetId && typeof obj.targetId === 'string') {
-      return obj.targetId
-    }
-    if (obj.model) {
-      const nested = extractModelString(obj.model)
-      if (nested) return nested
-    }
-  }
-  return ''
-}
-
 /**
  * Hook to resolve subagent model and role metadata.
  */
-export function useSubagentModel(subagentType: string, part?: ToolPart) {
+function useSubagentModel(subagentType: string, part?: ToolPart) {
   const [modelLabel, setModelLabel] = useState<string>(() => {
     // 1. Check explicit metadata/input with safe string extraction
     const fromMeta = extractModelString(part?.state?.metadata?.model)

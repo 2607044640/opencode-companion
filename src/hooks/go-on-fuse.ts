@@ -9,6 +9,7 @@ import {
   MAX_AUTO_RECOVERY_ATTEMPTS,
 } from './empty-idle-fuse'
 import { sanitizeMessageRepetition } from '../utils/repetition-fuse'
+import { isQuestionTool } from '../utils/tool-classifiers'
 
 /**
  * Silence must outlast a tool call and a thinking pause.
@@ -38,8 +39,6 @@ const FINISH_MEANING_CONTINUE = new Set([
   'max_tokens',
   'max-tokens',
 ])
-
-const QUESTION_TOOLS = new Set(['question', 'ask', 'ask_user', 'askuser'])
 
 export type GoOnActivity = 'delta' | 'part' | 'message' | 'status' | 'error' | 'idle' | 'send'
 
@@ -79,10 +78,6 @@ function finishMeansCut(finish: string | undefined): boolean {
   const value = finish.trim().toLowerCase()
   if (value === 'abort') return false
   return FINISH_MEANING_CONTINUE.has(value)
-}
-
-function isQuestionTool(part: ToolPart): boolean {
-  return QUESTION_TOOLS.has((part.tool || '').trim().toLowerCase())
 }
 
 function hasOpenTool(message: Message): boolean {

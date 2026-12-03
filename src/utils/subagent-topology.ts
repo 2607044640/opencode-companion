@@ -1,5 +1,5 @@
 import type { Message, Session, ToolPart } from '../types/opencode'
-import { isSubagentTool, parseSubagentResult, extractModelString } from '../components/chat/SubagentToolCard'
+import { isSubagentTool, parseSubagentResult, extractModelString } from './tool-classifiers'
 
 export interface SubagentNode {
   id: string
