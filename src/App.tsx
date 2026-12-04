@@ -945,6 +945,7 @@ export default function App() {
   const { isZenMode, toggleZenMode, shortcuts } = useGlobalShortcuts({
     activeSessionId,
     openTabIds,
+    sessions,
     isSettingsOpen,
     setIsSettingsOpen,
     isMapOpen,
@@ -1032,14 +1033,7 @@ export default function App() {
           return true
         }
       : undefined,
-    selectSideTabByIndex: isAntigravitySidePanelMode
-      ? (digit: number) => {
-          if (!rightSidePanel.isOpen) return false
-          rightSidePanel.selectTabByIndex(digit, isSwarmEnabled)
-          return true
-        }
-      : undefined,
-    selectSession,
+    selectSession: handleSelectSessionWithHistory,
     handleAddSessionToMap,
     handleOpenMapAndLocate,
     onHistoryBack: handleHistoryBack,

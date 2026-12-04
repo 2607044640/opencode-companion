@@ -2,6 +2,8 @@
  * Session Pinning (置顶与星标收藏) Persistence & Sorting Utility
  */
 
+import { getArchivedSessionIds } from './archiving'
+
 export const PINNED_SESSIONS_STORAGE_KEY = 'opencode_pinned_sessions'
 
 /**
@@ -173,5 +175,84 @@ export function sortProjectsByLatestActivity<
     const nameB = getDisplayName ? getDisplayName(b) : (b.name || b.id)
     return nameA.localeCompare(nameB)
   })
+}
+
+/**
+ * Returns visible non-archived pinned sessions in pinnedIds order.
+ * Shared SSOT between Sidebar display and global Ctrl+1..0 shortcut switching.
+ */
+export function getVisiblePinnedSessions<T extends { id: string }>(
+  sessions: readonly T[],
+  pinnedIds: readonly string[],
+  archivedIds: readonly string[]
+): T[] {
+  if (pinnedIds.length === 0 || sessions.length === 0) return []
+  const archivedSet = new Set(archivedIds)
+  const sessionMap = new Map<string, T>()
+  for (const s of sessions) {
+    sessionMap.set(s.id, s)
+  }
+
+  const visible: T[] = []
+  for (const id of pinnedIds) {
+    if (archivedSet.has(id)) continue
+    const sess = sessionMap.get(id)
+    if (sess) visible.push(sess)
+  }
+  return visible
+}
+
+/**
+ * Resolves the ordered list of visible pinned session IDs from storage.
+ */
+export function resolveVisiblePinnedIds<T extends { id: string }>(
+  sessions: readonly T[],
+  storage?: Storage
+): string[] {
+  const pinnedIds = getPinnedSessionIds(storage)
+  const archivedIds = getArchivedSessionIds(storage)
+  return getVisiblePinnedSessions(sessions, pinnedIds, archivedIds).map((s) => s.id)
+}
+
+/**
+ * Maps key/code ('1'..'9', '0' / 'Digit1'..'Digit0' / 'Numpad1'..'Numpad0')
+ * to 0-based pinned slot index (0..9), or null for non-digit keys.
+ */
+export function parsePinnedShortcutDigit(key: string, code?: string): number | null {
+  if (key >= '1' && key <= '9') {
+    return parseInt(key, 10) - 1
+  }
+  if (key === '0') {
+    return 9
+  }
+  if (code) {
+    const m = /^(?:Digit|Numpad)([0-9])$/.exec(code)
+    if (m) {
+      const digit = parseInt(m[1], 10)
+      return digit === 0 ? 9 : digit - 1
+    }
+  }
+  return null
+}
+
+/**
+ * Formats the shortcut pill label ('Ctrl+1'..'Ctrl+9', 'Ctrl+0') for 0-based pinned index.
+ */
+export function formatPinnedShortcutLabel(index0Based: number): string | null {
+  if (index0Based < 0 || index0Based > 9) return null
+  return index0Based === 9 ? 'Ctrl+0' : `Ctrl+${index0Based + 1}`
+}
+
+/**
+ * Resolves the target session ID for a Ctrl+1..0 shortcut against visible pinned IDs.
+ */
+export function resolvePinnedShortcutTarget(
+  visiblePinnedIds: readonly string[],
+  key: string,
+  code?: string
+): string | null {
+  const slot = parsePinnedShortcutDigit(key, code)
+  if (slot === null) return null
+  return visiblePinnedIds[slot] ?? null
 }
 

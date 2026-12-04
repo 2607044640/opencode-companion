@@ -1,7 +1,12 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { getShortcuts, matchesShortcut, type ShortcutsMap } from '../utils/shortcuts'
-import { getNextTabId, getPrevTabId, getTabIdByIndex } from '../utils/tab-navigation'
-import { togglePinSessionId } from '../utils/pinning'
+import { getNextTabId, getPrevTabId } from '../utils/tab-navigation'
+import {
+  parsePinnedShortcutDigit,
+  resolveVisiblePinnedIds,
+  togglePinSessionId,
+} from '../utils/pinning'
+import type { Session } from '../types/opencode'
 import { zoomIn, zoomOut, resetZoom } from '../utils/timeline-zoom'
 import { getPreferences } from '../utils/preferences'
 import { isValidTextSelection } from '../components/chat/selection-copy'
@@ -10,6 +15,7 @@ import { toggleAllDialogues } from '../utils/dialogue-collapse-cache'
 export interface UseGlobalShortcutsParams {
   activeSessionId: string | null
   openTabIds: string[]
+  sessions?: Session[]
   isSettingsOpen: boolean
   setIsSettingsOpen: React.Dispatch<React.SetStateAction<boolean>>
   isMapOpen: boolean
@@ -40,7 +46,6 @@ export interface UseGlobalShortcutsParams {
   reopenSideClosedTab?: () => boolean | void
   selectNextSideTab?: () => boolean | void
   selectPrevSideTab?: () => boolean | void
-  selectSideTabByIndex?: (index1Based: number) => boolean | void
   selectSession: (sessionId: string) => void
   handleAddSessionToMap: (sessionId: string) => void
   handleOpenMapAndLocate: (sessionId?: string | null) => void
@@ -51,6 +56,7 @@ export interface UseGlobalShortcutsParams {
 export function useGlobalShortcuts({
   activeSessionId,
   openTabIds,
+  sessions = [],
   isSettingsOpen,
   setIsSettingsOpen,
   isMapOpen,
@@ -80,7 +86,6 @@ export function useGlobalShortcuts({
   reopenSideClosedTab,
   selectNextSideTab,
   selectPrevSideTab,
-  selectSideTabByIndex,
   selectSession,
   handleAddSessionToMap,
   handleOpenMapAndLocate,
@@ -99,6 +104,11 @@ export function useGlobalShortcuts({
   useEffect(() => {
     activeSessionIdRef.current = activeSessionId
   }, [activeSessionId])
+
+  const sessionsRef = useRef(sessions)
+  useEffect(() => {
+    sessionsRef.current = sessions
+  }, [sessions])
 
   const isZenModeRef = useRef(isZenMode)
   useEffect(() => {
@@ -459,18 +469,15 @@ export function useGlobalShortcuts({
         return
       }
 
-      const isDigit = e.key >= '1' && e.key <= '9'
-      const isCtrlDigit = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && isDigit
+      const pinnedSlotIndex = parsePinnedShortcutDigit(e.key, e.code)
+      const isCtrlDigit =
+        (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && pinnedSlotIndex !== null
 
-      if (isCtrlDigit) {
+      if (isCtrlDigit && !isSettingsOpen && !isMapOpen && !isSearchOpen) {
         e.preventDefault()
         e.stopPropagation()
-        const digit = parseInt(e.key, 10)
-        if (activePane === 'side' && selectSideTabByIndex) {
-          const handled = selectSideTabByIndex(digit)
-          if (handled) return
-        }
-        const targetId = getTabIdByIndex(openTabIdsRef.current, digit)
+        const visiblePinnedIds = resolveVisiblePinnedIds(sessionsRef.current)
+        const targetId = visiblePinnedIds[pinnedSlotIndex]
         if (targetId) {
           selectSession(targetId)
         }
@@ -605,9 +612,9 @@ export function useGlobalShortcuts({
           return
         }
         if (
-          e.key === '0' ||
-          e.code === 'Digit0' ||
-          e.code === 'Numpad0' ||
+          e.key !== '0' &&
+          e.code !== 'Digit0' &&
+          e.code !== 'Numpad0' &&
           matchesShortcut(e, shortcuts.zoomReset)
         ) {
           e.preventDefault()
@@ -650,7 +657,6 @@ export function useGlobalShortcuts({
     reopenSideClosedTab,
     selectNextSideTab,
     selectPrevSideTab,
-    selectSideTabByIndex,
     selectSession,
     handleAddSessionToMap,
     handleOpenMapAndLocate,

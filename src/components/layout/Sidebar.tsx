@@ -53,7 +53,9 @@ import {
   SessionTrailingIndicator,
 } from '../common/SessionStatusIndicator'
 import {
+  formatPinnedShortcutLabel,
   getPinnedSessionIds,
+  getVisiblePinnedSessions,
   togglePinSessionId,
   isSessionPinned,
   reorderPinnedSessionIds,
@@ -204,6 +206,53 @@ export function Sidebar({
   const [pinnedIds, setPinnedIds] = useState<string[]>(() => getPinnedSessionIds())
   const [archivedIds, setArchivedIds] = useState<string[]>(() => getArchivedSessionIds())
   const [previewTarget, setPreviewTarget] = useState<{ session: Session; mouseX: number; mouseY: number } | null>(null)
+  const [isCtrlHeld, setIsCtrlHeld] = useState(false)
+
+  useEffect(() => {
+    if (!isOpen) {
+      return
+    }
+    const clearCtrl = () => setIsCtrlHeld(false)
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return
+      if (document.querySelector('[role="dialog"], [data-floating-modal]')) {
+        setIsCtrlHeld(false)
+        return
+      }
+      if ((e.key === 'Control' || e.key === 'Meta' || e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
+        setIsCtrlHeld(true)
+      } else if (e.altKey || e.shiftKey) {
+        setIsCtrlHeld(false)
+      }
+    }
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (!e.ctrlKey && !e.metaKey) {
+        setIsCtrlHeld(false)
+      }
+    }
+    const onPointerDown = (e: PointerEvent) => {
+      if (!e.ctrlKey && !e.metaKey) {
+        setIsCtrlHeld(false)
+      }
+    }
+    const onVisibilityChange = () => {
+      if (document.hidden) setIsCtrlHeld(false)
+    }
+
+    window.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('keyup', onKeyUp, true)
+    window.addEventListener('pointerdown', onPointerDown, true)
+    window.addEventListener('blur', clearCtrl)
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => {
+      setIsCtrlHeld(false)
+      window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('keyup', onKeyUp, true)
+      window.removeEventListener('pointerdown', onPointerDown, true)
+      window.removeEventListener('blur', clearCtrl)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
+  }, [isOpen])
 
   useEffect(() => {
     const handleStorage = (e: StorageEvent) => {
@@ -282,10 +331,7 @@ export function Sidebar({
 
   // Pinned sessions list (strictly excluding archived; filtered by search query if any)
   const pinnedSessions = useMemo(() => {
-    const list = pinnedIds
-      .filter((id) => !archivedIds.includes(id))
-      .map((id) => sessionMap.get(id))
-      .filter((s): s is Session => Boolean(s))
+    const list = getVisiblePinnedSessions(sessions, pinnedIds, archivedIds)
     if (!searchQuery.trim()) return list
     const q = searchQuery.toLowerCase()
     return list.filter(
@@ -293,7 +339,7 @@ export function Sidebar({
         (s.title || '').toLowerCase().includes(q) ||
         s.id.toLowerCase().includes(q)
     )
-  }, [pinnedIds, archivedIds, sessionMap, searchQuery])
+  }, [sessions, pinnedIds, archivedIds, searchQuery])
 
   // Archived sessions list
   const archivedSessions = useMemo(() => {
@@ -771,13 +817,15 @@ export function Sidebar({
             </div>
 
             <div className="space-y-1">
-              {pinnedSessions.map((session) => {
+              {pinnedSessions.map((session, idx) => {
                 const isActive = activeSessionId === session.id
                 const projectName = getSessionProjectName(session)
                 const timeLabel = formatCompactTime(session.time?.updated || session.time?.created)
                 const isDragging = draggingSessionId === session.id
                 const isDragOver = dragOverSessionId === session.id && !isDragging
                 const safeTitle = (session.title && session.title.trim()) || (isZh ? '未命名会话' : 'Untitled session')
+                const shortcutLabel = !searchQuery.trim() ? formatPinnedShortcutLabel(idx) : null
+                const showShortcutBadge = isCtrlHeld && Boolean(shortcutLabel)
 
                 return (
                   <div
@@ -857,29 +905,40 @@ export function Sidebar({
                         </span>
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
-                        <SessionTrailingIndicator
-                          isRunning={Boolean(busySessionIds?.includes(session.id))}
-                          isUnread={isSessionUnread(session.id, unreadSessionIds || [])}
-                          runningTitle={isZh ? '正在进行中…' : 'In progress…'}
-                          unreadTitle={isZh ? '新消息未读' : 'Unread'}
-                          fallback={<span className="text-[10px] text-zinc-500 font-mono">{timeLabel}</span>}
-                        />
-                        <button
-                          type="button"
-                          onClick={(e) => handleArchive(session.id, e)}
-                          className="opacity-0 group-hover:opacity-100 p-0.5 text-zinc-400 hover:text-zinc-200 rounded transition-opacity cursor-pointer"
-                          title={isZh ? '归档会话' : 'Archive session'}
-                        >
-                          <Archive className="w-3 h-3" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(e) => handleTogglePin(session.id, e)}
-                          className="opacity-0 group-hover:opacity-100 p-0.5 text-zinc-400 hover:text-zinc-200 rounded transition-opacity cursor-pointer"
-                          title={isZh ? '取消置顶' : 'Unpin'}
-                        >
-                          <PinOff className="w-3 h-3" />
-                        </button>
+                        {showShortcutBadge ? (
+                          <kbd
+                            data-testid={`pinned-shortcut-${idx === 9 ? 0 : idx + 1}`}
+                            className="px-2 py-0.5 rounded-full bg-[#1e222e] border border-[#343b50] text-[10px] font-mono font-medium text-zinc-300 shadow-xs shrink-0 select-none"
+                          >
+                            {shortcutLabel}
+                          </kbd>
+                        ) : (
+                          <>
+                            <SessionTrailingIndicator
+                              isRunning={Boolean(busySessionIds?.includes(session.id))}
+                              isUnread={isSessionUnread(session.id, unreadSessionIds || [])}
+                              runningTitle={isZh ? '正在进行中…' : 'In progress…'}
+                              unreadTitle={isZh ? '新消息未读' : 'Unread'}
+                              fallback={<span className="text-[10px] text-zinc-500 font-mono">{timeLabel}</span>}
+                            />
+                            <button
+                              type="button"
+                              onClick={(e) => handleArchive(session.id, e)}
+                              className="opacity-0 group-hover:opacity-100 p-0.5 text-zinc-400 hover:text-zinc-200 rounded transition-opacity cursor-pointer"
+                              title={isZh ? '归档会话' : 'Archive session'}
+                            >
+                              <Archive className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => handleTogglePin(session.id, e)}
+                              className="opacity-0 group-hover:opacity-100 p-0.5 text-zinc-400 hover:text-zinc-200 rounded transition-opacity cursor-pointer"
+                              title={isZh ? '取消置顶' : 'Unpin'}
+                            >
+                              <PinOff className="w-3 h-3" />
+                            </button>
+                          </>
+                        )}
                       </div>
                     </div>
 

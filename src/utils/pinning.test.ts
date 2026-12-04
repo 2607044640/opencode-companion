@@ -9,6 +9,10 @@ import {
   reorderPinnedSessionIds,
   unpinSessionId,
   sortProjectsByLatestActivity,
+  getVisiblePinnedSessions,
+  parsePinnedShortcutDigit,
+  formatPinnedShortcutLabel,
+  resolvePinnedShortcutTarget,
   PINNED_SESSIONS_STORAGE_KEY,
 } from './pinning'
 
@@ -212,6 +216,61 @@ describe('Session Pinning Utilities (pinning.ts)', () => {
       ['APISpace', 'ObsidianDev', 'EmptyProject'],
       'APISpace must rank above ObsidianDev when top session is unpinned and returns'
     )
+  })
+
+  it('resolves visible pinned order and Ctrl+1..0 shortcut targets cleanly', () => {
+    const sessions = Array.from({ length: 12 }, (_, i) => ({
+      id: `ses_${i + 1}`,
+      title: `Session ${i + 1}`,
+    }))
+    const pinnedIds = [
+      'ses_missing',
+      'ses_2',
+      'ses_4',
+      'ses_1',
+      'ses_3',
+      'ses_5',
+      'ses_6',
+      'ses_7',
+      'ses_8',
+      'ses_9',
+      'ses_10',
+      'ses_11',
+      'ses_12',
+    ]
+    const archivedIds = ['ses_4']
+
+    const visible = getVisiblePinnedSessions(sessions, pinnedIds, archivedIds)
+    const visibleIds = visible.map((s) => s.id)
+    assert.deepEqual(visibleIds, [
+      'ses_2',
+      'ses_1',
+      'ses_3',
+      'ses_5',
+      'ses_6',
+      'ses_7',
+      'ses_8',
+      'ses_9',
+      'ses_10',
+      'ses_11',
+      'ses_12',
+    ])
+
+    assert.equal(formatPinnedShortcutLabel(0), 'Ctrl+1')
+    assert.equal(formatPinnedShortcutLabel(8), 'Ctrl+9')
+    assert.equal(formatPinnedShortcutLabel(9), 'Ctrl+0')
+    assert.equal(formatPinnedShortcutLabel(10), null)
+
+    assert.equal(parsePinnedShortcutDigit('1'), 0)
+    assert.equal(parsePinnedShortcutDigit('9'), 8)
+    assert.equal(parsePinnedShortcutDigit('0'), 9)
+    assert.equal(parsePinnedShortcutDigit('!', 'Digit1'), 0)
+    assert.equal(parsePinnedShortcutDigit('a', 'KeyA'), null)
+
+    assert.equal(resolvePinnedShortcutTarget(visibleIds, '1'), 'ses_2')
+    assert.equal(resolvePinnedShortcutTarget(visibleIds, '5'), 'ses_6')
+    assert.equal(resolvePinnedShortcutTarget(visibleIds, '0', 'Digit0'), 'ses_11')
+    assert.equal(resolvePinnedShortcutTarget(visibleIds.slice(0, 3), '0'), null)
   })
 })
 
