@@ -588,7 +588,7 @@ export function useChatStream(
   )
 
   const loadSessionData = useCallback(
-    async (id: string) => {
+    async (id: string, opts?: { fresh?: boolean }) => {
       if (currentSessionIdRef.current !== id) return
       const peeked = api.peekMessages(id)
       const statusEpoch = statusEpochRef.current
@@ -622,7 +622,7 @@ export function useChatStream(
       setError(null)
       const todosPromise = api.getTodos(id)
       try {
-        const history = await api.getMessages(id)
+        const history = await api.getMessages(id, opts)
         const runStatus = await statusPromise
         if (currentSessionIdRef.current !== id) return
         if (runStatus === null && statusEpochRef.current === statusEpoch) {
@@ -743,7 +743,8 @@ export function useChatStream(
 
     const unsubPartUpdated = sseManager.onPartUpdated((data) => {
       const activeId = currentSessionIdRef.current || sessionId
-      if (data.sessionID !== activeId) return
+      const sid = data.sessionID || data.part?.sessionID
+      if (sid !== activeId) return
       noteActivity('part')
       const cleanPart = normalizeMessagePart(data.part)
       console.warn('[CHAT_STREAM_DEBUG] ⚡ onPartUpdated received:', {
@@ -756,7 +757,7 @@ export function useChatStream(
         applyPartUpdatedToMessages(
           prev,
           cleanPart,
-          data.sessionID,
+          sid,
           pendingOptimisticIdRef.current,
           stopRepetitionLoop
         )
@@ -765,7 +766,8 @@ export function useChatStream(
 
     const unsubMsgUpdated = sseManager.onMessageUpdated((data) => {
       const activeId = currentSessionIdRef.current || sessionId
-      if (data.sessionID !== activeId) return
+      const sid = data.sessionID || data.info?.sessionID
+      if (sid !== activeId) return
       noteActivity('message')
       const cleanInfo = normalizeMessageInfo(data.info)
 

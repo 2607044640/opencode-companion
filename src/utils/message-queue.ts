@@ -91,7 +91,9 @@ export function promoteAndMarkWaitingBoundary(
  */
 export function isParagraphBoundaryEvent(eventType: string, eventData: any): boolean {
   if (eventType === 'session.idle') return true
+  if (eventType === 'session.step.ended') return true
   if (eventType === 'session.status' && eventData?.status?.type === 'idle') return true
+  if (eventType === 'message.updated' && Boolean(eventData?.info?.finish)) return true
   if (eventType === 'message.part.updated' || eventType === 'part.updated') {
     const part = eventData?.part
     if (!part) return false

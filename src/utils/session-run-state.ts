@@ -33,7 +33,7 @@ export function normalizeSessionStatus(raw: unknown): SessionStatusPayload {
     message?: unknown
     next?: unknown
   }
-  if (row.type === 'busy') return { type: 'busy' }
+  if (row.type === 'busy' || row.type === 'running') return { type: 'busy' }
   if (row.type === 'retry') {
     return {
       type: 'retry',

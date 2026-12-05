@@ -1,4 +1,4 @@
-import { api, getAuthToken, resolveDaemonBaseUrl } from './api'
+import { api, getAuthToken, getDaemonApiMode, resolveDaemonBaseUrl } from './api'
 
 export type RevertMode = 'both' | 'conversation_only' | 'code_only' | 'summarize'
 export type RevertConflictPolicy = 'abort' | 'skip' | 'force'
@@ -174,12 +174,42 @@ export async function resolveRevertScope(sessionId: string): Promise<string[]> {
     let children: unknown
     if (typeof apiWithChildren.getSessionChildren === 'function') {
       children = await apiWithChildren.getSessionChildren(current)
+    } else if (getDaemonApiMode() === 'v2') {
+      const token = getAuthToken()
+      const headers = token ? { Authorization: `Bearer ${token}`, 'X-OpenCode-Token': token } : undefined
+      let resolved: unknown = null
+      try {
+        const direct = await fetchRevertJson<unknown>(
+          `${resolveDaemonBaseUrl()}/api/session?parentID=${encodeURIComponent(current)}`,
+          { headers }
+        )
+        const directRows = normalizeChildRows(direct)
+        if (directRows.length > 0) {
+          resolved = directRows
+        }
+      } catch {
+        // fall back to full list scan below
+      }
+      if (!resolved) {
+        const all = await api.getSessions().catch(() => [])
+        resolved = all.filter((s) => s.parentID === current)
+      }
+      children = resolved
     } else {
       const url = `${resolveDaemonBaseUrl()}/session/${encodeURIComponent(current)}/children`
       const token = getAuthToken()
-      children = await fetchRevertJson<unknown>(url, {
-        headers: token ? { Authorization: `Bearer ${token}`, 'X-OpenCode-Token': token } : undefined,
-      })
+      try {
+        children = await fetchRevertJson<unknown>(url, {
+          headers: token ? { Authorization: `Bearer ${token}`, 'X-OpenCode-Token': token } : undefined,
+        })
+      } catch (err) {
+        if (err instanceof RevertApiError && err.code === 'INVALID_RESPONSE') {
+          const all = await api.getSessions().catch(() => [])
+          children = all.filter((s) => s.parentID === current)
+        } else {
+          throw err
+        }
+      }
     }
     for (const childId of normalizeChildRows(children)) {
       if (!ids.has(childId)) pending.push(childId)

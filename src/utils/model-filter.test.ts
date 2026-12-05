@@ -11,10 +11,10 @@ import {
 
 describe('Curated Model Filter Engine', () => {
   test('ALLOWS canonical approved models and blocks retired 6.1/5.5 slots', () => {
-    // 0. grok-4.7 (active)
-    assert.equal(isCuratedModel('obsidian', 'grok-4.7'), true)
-    assert.equal(isCuratedModel('obsidian', 'grok4.7'), true)
-    assert.equal(isCuratedModel('custom', 'grok-4.7', 'Grok 4.7 (Official)'), true)
+    // 0. grok-4.7 (retired, blocked)
+    assert.equal(isCuratedModel('obsidian', 'grok-4.7'), false)
+    assert.equal(isCuratedModel('obsidian', 'grok4.7'), false)
+    assert.equal(isCuratedModel('custom', 'grok-4.7', 'Grok 4.7 (Official)'), false)
 
     // 1. grok-4.6
     assert.equal(isCuratedModel('obsidian', 'grok-4.6'), true)
@@ -95,12 +95,12 @@ describe('Curated Model Filter Engine', () => {
     assert.equal(isCuratedModel(undefined, undefined), false)
   })
 
-  test('canonical model IDs set contains the expected 8 IDs', () => {
-    assert.equal(ALLOWED_CANONICAL_MODEL_IDS.size, 8)
+  test('canonical model IDs set contains the expected 7 IDs', () => {
+    assert.equal(ALLOWED_CANONICAL_MODEL_IDS.size, 7)
     assert.ok(ALLOWED_CANONICAL_MODEL_IDS.has('gpt-6.2-sol'))
     assert.ok(ALLOWED_CANONICAL_MODEL_IDS.has('gpt-6.2-astra'))
     assert.ok(!ALLOWED_CANONICAL_MODEL_IDS.has('gpt-6.1-sol'))
-    assert.ok(ALLOWED_CANONICAL_MODEL_IDS.has('grok-4.7'))
+    assert.ok(!ALLOWED_CANONICAL_MODEL_IDS.has('grok-4.7'))
     assert.ok(ALLOWED_CANONICAL_MODEL_IDS.has('grok-4.6'))
     assert.ok(ALLOWED_CANONICAL_MODEL_IDS.has('grok-4.5'))
     assert.ok(ALLOWED_CANONICAL_MODEL_IDS.has('claude-opus-5'))

@@ -181,8 +181,13 @@ export function applyPartUpdatedToMessages(
   onRepetitionDetected?: (messageId: string) => void
 ): Message[] {
   let msgFound = false
+  const isAssistantPart = cleanPart.type === 'tool' || cleanPart.type === 'reasoning'
   const next = prev.map((msg) => {
-    const isPendingMatch = Boolean(pendingOptimisticId && msg.info.id === pendingOptimisticId)
+    const isPendingMatch = Boolean(
+      pendingOptimisticId &&
+        msg.info.id === pendingOptimisticId &&
+        (msg.info.role !== 'user' || !isAssistantPart)
+    )
     if (msg.info.id !== cleanPart.messageID && !isPendingMatch) return msg
     msgFound = true
 
@@ -193,7 +198,48 @@ export function applyPartUpdatedToMessages(
     for (const p of msg.parts) {
       if (p.id === cleanPart.id) {
         partFound = true
-        nextParts.push(cleanPart)
+        if (p.type === 'tool' && cleanPart.type === 'tool') {
+          const prevTool = p as any
+          const nextTool = cleanPart as any
+          const nextInput =
+            nextTool.state?.input && Object.keys(nextTool.state.input).length > 0
+              ? nextTool.state.input
+              : prevTool.state?.input || {}
+          nextParts.push({
+            ...cleanPart,
+            tool: nextTool.tool || prevTool.tool || '',
+            state: {
+              ...(prevTool.state || {}),
+              ...(nextTool.state || {}),
+              input: nextInput,
+              ...(nextTool.state?.title || prevTool.state?.title
+                ? { title: nextTool.state?.title || prevTool.state?.title }
+                : {}),
+              ...(nextTool.state?.metadata || prevTool.state?.metadata
+                ? { metadata: nextTool.state?.metadata || prevTool.state?.metadata }
+                : {}),
+              ...(prevTool.state?.time || nextTool.state?.time
+                ? { time: { ...(prevTool.state?.time || {}), ...(nextTool.state?.time || {}) } }
+                : {}),
+            },
+          } as MessagePart)
+        } else if (
+          (p.type === 'reasoning' || p.type === 'text') &&
+          cleanPart.type === p.type
+        ) {
+          const prevText = typeof (p as any).text === 'string' ? (p as any).text : ''
+          const nextText = typeof (cleanPart as any).text === 'string' ? (cleanPart as any).text : ''
+          nextParts.push({
+            ...p,
+            ...cleanPart,
+            text: nextText.length > 0 ? nextText : prevText,
+            ...(p.type === 'reasoning' && ((p as any).time || (cleanPart as any).time)
+              ? { time: { ...((p as any).time || {}), ...((cleanPart as any).time || {}) } }
+              : {}),
+          } as MessagePart)
+        } else {
+          nextParts.push(cleanPart)
+        }
       } else if ((p as any).isOptimistic && p.type === cleanPart.type && !replacedOptimistic) {
         partFound = true
         replacedOptimistic = true

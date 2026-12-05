@@ -280,18 +280,19 @@ export function ChatTimeline({
     }
   }, [isZh, isActivePane])
 
-const READ_ONLY_REVERT_TOOLS = new Set([
-  'read', 'grep', 'glob', 'list', 'webfetch', 'websearch', 'todoread', 'todo_read', 'todowrite', 'skill',
+const FILE_EDIT_REVERT_TOOLS = new Set([
+  'edit', 'write', 'patch', 'apply_patch', 'create_file', 'edit_file', 'write_file',
+  'modify_file', 'file_editor', 'str_replace_editor', 'apply_diff', 'save_file',
 ])
 
-function hasMutatingToolCallsSince(messages: Message[], targetMessageId: string): boolean {
+function hasFileEditToolCallsSince(messages: Message[], targetMessageId: string): boolean {
   const startIndex = messages.findIndex((m) => m.info.id === targetMessageId)
   if (startIndex < 0) return false
   for (let i = startIndex; i < messages.length; i++) {
     for (const part of messages[i].parts || []) {
       if (part.type !== 'tool') continue
       const toolName = String((part as { tool?: unknown }).tool || '').toLowerCase().split(/[./:]/).pop() || ''
-      if (toolName && !READ_ONLY_REVERT_TOOLS.has(toolName)) return true
+      if (toolName && FILE_EDIT_REVERT_TOOLS.has(toolName)) return true
     }
   }
   return false
@@ -326,7 +327,7 @@ function hasMutatingToolCallsSince(messages: Message[], targetMessageId: string)
           const plan = await previewRevert(activeSession.id, target.info.time.created)
           setRevertPlan(plan)
         } catch (error) {
-          if (error instanceof RevertApiError && error.code === 'NO_RECORD_FOR_TURN' && !hasMutatingToolCallsSince(messages, messageId)) {
+          if (error instanceof RevertApiError && error.code === 'NO_RECORD_FOR_TURN' && !hasFileEditToolCallsSince(messages, messageId)) {
             setRevertPlan({
               planId: 'noop',
               sessionId: activeSession.id,

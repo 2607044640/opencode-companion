@@ -16,6 +16,7 @@ import {
   aggregateBalances,
   formatBalance,
   DEFAULT_REFRESH_INTERVAL_MS,
+  RELAY_PROVIDERS_UPDATED_EVENT,
   type RelayProvider,
 } from '../../utils/relay-billing'
 import { recordRelaySnapshot } from '../../utils/relay-history'
@@ -131,7 +132,11 @@ export const RelayHubDropdown: React.FC<RelayHubDropdownProps> = ({
       }
     }
     window.addEventListener('storage', handleStorage)
-    return () => window.removeEventListener('storage', handleStorage)
+    window.addEventListener(RELAY_PROVIDERS_UPDATED_EVENT, reloadProviders)
+    return () => {
+      window.removeEventListener('storage', handleStorage)
+      window.removeEventListener(RELAY_PROVIDERS_UPDATED_EVENT, reloadProviders)
+    }
   }, [reloadProviders])
 
   // Close dropdown on outside click

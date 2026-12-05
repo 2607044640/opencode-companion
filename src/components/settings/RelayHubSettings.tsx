@@ -67,6 +67,7 @@ export const RelayHubSettings: React.FC = () => {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [showKey, setShowKey] = useState(false)
   const [testingId, setTestingId] = useState<string | null>(null)
+  const [isSavingAndTesting, setIsSavingAndTesting] = useState(false)
   const [testResult, setTestResult] = useState<{ id: string; ok: boolean; message: string } | null>(null)
   const [isSyncing, setIsSyncing] = useState(false)
 
@@ -179,37 +180,65 @@ export const RelayHubSettings: React.FC = () => {
       return
     }
 
+    const nextName = form.name.trim()
+    const nextBaseUrl = form.baseUrl.trim()
+    const nextApiKey = form.apiKey.trim()
+    const nextRedeemUrl = form.redeemUrl.trim() || undefined
     let savedProvider: RelayProvider
 
     if (editingId) {
+      const existing = getRelayProviders().find((p) => p.id === editingId)
+      const keyOrUrlChanged = Boolean(
+        existing && (existing.apiKey !== nextApiKey || existing.baseUrl !== nextBaseUrl)
+      )
       updateRelayProvider(editingId, {
-        name: form.name.trim(),
-        baseUrl: form.baseUrl.trim(),
-        apiKey: form.apiKey.trim(),
-        redeemUrl: form.redeemUrl.trim() || undefined,
+        name: nextName,
+        baseUrl: nextBaseUrl,
+        apiKey: nextApiKey,
+        redeemUrl: nextRedeemUrl,
         currency: form.currency,
         quotaRate: Number(form.quotaRate) || DEFAULT_QUOTA_RATE,
         cnyRate: Number(form.cnyRate) || DEFAULT_CNY_RATE,
+        manualOverride: true,
+        ...(keyOrUrlChanged
+          ? { status: undefined, error: undefined, balance: undefined, lastUpdated: undefined }
+          : {}),
       })
       savedProvider = getRelayProviders().find((p) => p.id === editingId)!
     } else {
       savedProvider = addRelayProvider({
-        name: form.name.trim(),
-        baseUrl: form.baseUrl.trim(),
-        apiKey: form.apiKey.trim(),
-        redeemUrl: form.redeemUrl.trim() || undefined,
+        name: nextName,
+        baseUrl: nextBaseUrl,
+        apiKey: nextApiKey,
+        redeemUrl: nextRedeemUrl,
         currency: form.currency,
         quotaRate: Number(form.quotaRate) || DEFAULT_QUOTA_RATE,
         cnyRate: Number(form.cnyRate) || DEFAULT_CNY_RATE,
+        manualOverride: true,
       })
     }
 
     reload()
 
     if (andTest && savedProvider) {
-      await handleTestProvider(savedProvider)
+      setIsSavingAndTesting(true)
+      try {
+        const testOk = await handleTestProvider(savedProvider)
+        if (testOk) {
+          setIsEditing(false)
+          setEditingId(null)
+        }
+      } finally {
+        setIsSavingAndTesting(false)
+      }
+      return
     }
 
+    setTestResult({
+      id: savedProvider.id,
+      ok: true,
+      message: '已保存配置到本地（F5 刷新不会覆盖）',
+    })
     setIsEditing(false)
     setEditingId(null)
   }
@@ -221,7 +250,7 @@ export const RelayHubSettings: React.FC = () => {
     }
   }
 
-  const handleTestProvider = async (p: RelayProvider) => {
+  const handleTestProvider = async (p: RelayProvider): Promise<boolean> => {
     setTestingId(p.id)
     setTestResult(null)
     updateRelayProvider(p.id, { status: 'loading' })
@@ -247,6 +276,7 @@ export const RelayHubSettings: React.FC = () => {
             ? `连接成功！中转节点正常运行 (${res.note || '点卡直连'})`
             : `连接成功！当前可用余额: ${formatBalance(res.balance, res.currency)}`,
         })
+        return true
       } else {
         updateRelayProvider(p.id, {
           status: 'error',
@@ -257,6 +287,7 @@ export const RelayHubSettings: React.FC = () => {
           ok: false,
           message: `连接失败: ${res.error || '未能获取额度'}`,
         })
+        return false
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
@@ -269,6 +300,7 @@ export const RelayHubSettings: React.FC = () => {
         ok: false,
         message: `测试失败: ${msg}`,
       })
+      return false
     } finally {
       setTestingId(null)
       reload()
@@ -492,25 +524,46 @@ export const RelayHubSettings: React.FC = () => {
             </div>
           </div>
 
+          {testResult && (
+            <div
+              className={`p-2.5 rounded-lg border text-xs flex items-center gap-2 ${
+                testResult.ok
+                  ? 'bg-emerald-950/30 border-emerald-800/60 text-emerald-300'
+                  : 'bg-rose-950/30 border-rose-800/60 text-rose-300'
+              }`}
+            >
+              {testResult.ok ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
+              ) : (
+                <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
+              )}
+              <span>{testResult.message}</span>
+            </div>
+          )}
+
           <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#232731]">
             <button
               type="button"
+              disabled={isSavingAndTesting}
               onClick={() => setIsEditing(false)}
-              className="px-3 py-1.5 rounded-lg text-xs text-zinc-400 hover:text-zinc-200 hover:bg-[#1e222b] transition-colors"
+              className="px-3 py-1.5 rounded-lg text-xs text-zinc-400 hover:text-zinc-200 hover:bg-[#1e222b] transition-colors disabled:opacity-50"
             >
               取消
             </button>
             <button
               type="button"
+              disabled={isSavingAndTesting}
               onClick={() => handleSave(true)}
-              className="px-3 py-1.5 rounded-lg text-xs bg-emerald-600 hover:bg-emerald-500 text-white font-medium transition-colors shadow-sm"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs bg-emerald-600 hover:bg-emerald-500 text-white font-medium transition-colors shadow-sm disabled:opacity-60"
             >
-              保存并测试
+              {isSavingAndTesting && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+              <span>{isSavingAndTesting ? '保存并测试中...' : '保存并测试'}</span>
             </button>
             <button
               type="button"
+              disabled={isSavingAndTesting}
               onClick={() => handleSave(false)}
-              className="px-3 py-1.5 rounded-lg text-xs bg-blue-600 hover:bg-blue-500 text-white font-medium transition-colors shadow-sm"
+              className="px-3 py-1.5 rounded-lg text-xs bg-blue-600 hover:bg-blue-500 text-white font-medium transition-colors shadow-sm disabled:opacity-50"
             >
               保存
             </button>
@@ -519,7 +572,7 @@ export const RelayHubSettings: React.FC = () => {
       )}
 
       {/* Test Result Banner */}
-      {testResult && (
+      {!isEditing && testResult && (
         <div
           className={`p-3 rounded-xl border text-xs flex items-center gap-2 animate-in fade-in duration-200 ${
             testResult.ok

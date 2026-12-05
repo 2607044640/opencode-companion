@@ -56,7 +56,7 @@ export function classifyTool(tool: string): Exclude<ToolKind, 'thought'> {
   ) {
     return 'edit'
   }
-  if (['bash', 'shell', 'exec', 'run_command'].includes(t)) {
+  if (['bash', 'shell', 'execute', 'exec', 'run_command'].includes(t)) {
     return 'command'
   }
   return 'other'

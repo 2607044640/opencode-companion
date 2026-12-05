@@ -85,34 +85,34 @@ describe('model router composite chain', () => {
 
   it('single-target selection narrows the workflow chain without changing the global queue inputs', () => {
     const cfg = settings({
-      selectedActiveTarget: 'model:obsidian/gpt-6-astra',
-      activeStandaloneModelIds: ['obsidian/gpt-6.1-sol', 'obsidian/gpt-6-astra'],
+      selectedActiveTarget: 'model:obsidian/gpt-6.2-astra',
+      activeStandaloneModelIds: ['obsidian/gpt-6.2-sol', 'obsidian/gpt-6.2-astra'],
     })
     const focused = chainForSelection(cfg)
-    assert.deepEqual(focused.map((m) => m.id), ['obsidian/gpt-6-astra'])
+    assert.deepEqual(focused.map((m) => m.id), ['obsidian/gpt-6.2-astra'])
     const global = buildCompositeChain(cfg)
-    assert.deepEqual(global.map((m) => m.id), ['obsidian/gpt-6.1-sol', 'obsidian/gpt-6-astra'])
+    assert.deepEqual(global.map((m) => m.id), ['obsidian/gpt-6.2-sol', 'obsidian/gpt-6.2-astra'])
   })
 })
 
 describe('model router circuit breaker', () => {
   it('opens a 60s cooldown on simulated 503 and clears every breaker on reset', () => {
     const now = 1_700_000_000_000
-    const opened = recordFailure(createDefaultSettings(), 'obsidian/gpt-6.1-sol', '503', now)
-    const rec = opened.circuitBreakers['obsidian/gpt-6.1-sol']
+    const opened = recordFailure(createDefaultSettings(), 'obsidian/gpt-6.2-sol', '503', now)
+    const rec = opened.circuitBreakers['obsidian/gpt-6.2-sol']
     assert.equal(rec.state, 'open')
     assert.equal(rec.failures, 1)
     assert.equal(rec.cooldownUntil, now + COOLDOWN_503_MS)
     assert.equal(COOLDOWN_503_MS, 60_000)
 
     const chain = buildCompositeChain(opened, now + 1000)
-    const topModel = chain.find((m) => m.id === 'obsidian/gpt-6.1-sol')
+    const topModel = chain.find((m) => m.id === 'obsidian/gpt-6.2-sol')
     assert.ok(topModel)
     assert.equal(isModelCooling(topModel, now + 1000), true)
     assert.equal(getModelRemainingSeconds(topModel, now + 1000), 59)
 
     const elapsed = buildCompositeChain(opened, now + COOLDOWN_503_MS)
-    const probed = elapsed.find((m) => m.id === 'obsidian/gpt-6.1-sol')
+    const probed = elapsed.find((m) => m.id === 'obsidian/gpt-6.2-sol')
     assert.equal(probed?.circuitBreaker?.state, 'half-open')
     assert.equal(isModelCooling(probed!, now + COOLDOWN_503_MS), false)
 
@@ -129,7 +129,7 @@ describe('model router circuit breaker', () => {
     const good = parseSSOT(JSON.stringify(createDefaultSettings()))
     assert.equal(good.success, true)
     if (!good.success) return
-    assert.equal(good.data.standaloneModels[0]?.id, 'obsidian/gpt-6.1-sol')
+    assert.equal(good.data.standaloneModels[0]?.id, 'obsidian/gpt-6.2-sol')
 
     const { jsonString } = serializeSSOT('{"revision":4,"extra":true}', { version: '1.1.0' })
     const again = JSON.parse(jsonString) as { revision: number; extra: boolean }

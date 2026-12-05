@@ -15,6 +15,8 @@ export interface RelayProvider {
   lastUpdated?: number // Timestamp ms of last successful fetch
   status?: 'ok' | 'error' | 'loading'
   error?: string
+  manualOverride?: boolean // True when edited/created by user in UI; protects fields from F5 preset overwrite
+  syncedPresetKey?: string // Last apiKey auto-populated from /api/relays/presets
 }
 
 export interface RelayQuotaResult {
@@ -31,6 +33,7 @@ export interface RelayQuotaResult {
 }
 
 export const RELAY_PROVIDERS_STORAGE_KEY = 'opencode_relay_providers'
+export const RELAY_PROVIDERS_UPDATED_EVENT = 'opencode:relay-providers-updated'
 export const RELAY_REFRESH_INTERVAL_KEY = 'opencode_relay_refresh_interval'
 export const DEFAULT_REFRESH_INTERVAL_MS = 10 * 60 * 1000 // 10 minutes (only active when app is open)
 
@@ -82,6 +85,9 @@ export function saveRelayProviders(providers: RelayProvider[], storage?: Storage
   if (!targetStorage) return
 
   targetStorage.setItem(RELAY_PROVIDERS_STORAGE_KEY, JSON.stringify(providers))
+  if (typeof window !== 'undefined' && (!storage || storage === window.localStorage)) {
+    window.dispatchEvent(new CustomEvent(RELAY_PROVIDERS_UPDATED_EVENT))
+  }
 }
 
 /**
@@ -386,7 +392,7 @@ export async function syncRelayPresets(
     let current = getRelayProviders(storage)
     let modified = false
 
-    // 1. Purge outdated, exhausted (< $1), or invalid presets (e.g. tokenshop, moniker, autorouter, novai, dead gguu)
+    // 1. Purge outdated, exhausted (< $1), or invalid presets (unless explicitly preserved via manualOverride)
     const cleaned = current.filter(
       (p) =>
         !p.baseUrl.includes('once-cf.novai.su') &&
@@ -399,15 +405,16 @@ export async function syncRelayPresets(
         p.id !== 'relay_tokenshop' &&
         p.id !== 'relay_moniker' &&
         p.id !== 'relay_autorouter' &&
-        !(typeof p.balance === 'number' && p.balance < 1 && !p.isUnmetered && p.status === 'ok')
+        (p.manualOverride || !(typeof p.balance === 'number' && p.balance < 1 && !p.isUnmetered && p.status === 'ok'))
     )
     if (cleaned.length !== current.length) {
       current = cleaned
       modified = true
     }
 
-    // Auto-normalize model labels in existing provider names
+    // Auto-normalize model labels in existing non-manual provider names
     for (const p of current) {
+      if (p.manualOverride) continue
       if (p.baseUrl.includes('llmfree.work') && !p.name.includes('gpt-6.2-sol')) {
         p.name = 'TokenFree (gpt-6.2-sol)'
         modified = true
@@ -432,7 +439,7 @@ export async function syncRelayPresets(
       }
     }
 
-    // 2. Merge latest presets from server
+    // 2. Merge latest presets from server without clobbering user-edited fields
     for (const preset of json.presets) {
       const pBase = (preset.baseUrl || '').trim().replace(/\/+$/, '')
       const existingIndex = current.findIndex(
@@ -442,22 +449,32 @@ export async function syncRelayPresets(
       if (existingIndex === -1) {
         current.push({
           ...preset,
+          syncedPresetKey: preset.apiKey || undefined,
           quotaRate: preset.quotaRate ?? DEFAULT_QUOTA_RATE,
           cnyRate: preset.cnyRate ?? DEFAULT_CNY_RATE,
         })
         modified = true
       } else {
-        const presetName = preset.name
-        if (presetName && current[existingIndex].name !== presetName) {
-          current[existingIndex].name = presetName
-          modified = true
+        const existing = current[existingIndex]
+        if (!existing.manualOverride) {
+          const presetName = preset.name
+          if (presetName && existing.name !== presetName) {
+            existing.name = presetName
+            modified = true
+          }
+          if (preset.redeemUrl && existing.redeemUrl !== preset.redeemUrl) {
+            existing.redeemUrl = preset.redeemUrl
+            modified = true
+          }
         }
-        if (preset.apiKey && current[existingIndex].apiKey !== preset.apiKey) {
-          current[existingIndex].apiKey = preset.apiKey
-          modified = true
-        }
-        if (preset.redeemUrl && current[existingIndex].redeemUrl !== preset.redeemUrl) {
-          current[existingIndex].redeemUrl = preset.redeemUrl
+        // Only apply preset apiKey when the stored key is empty or still matches the previously synced preset key
+        const hasExistingKey = Boolean(existing.apiKey && existing.apiKey.trim())
+        const canUpdateKey =
+          !existing.manualOverride &&
+          (!hasExistingKey || (existing.syncedPresetKey && existing.apiKey === existing.syncedPresetKey))
+        if (preset.apiKey && canUpdateKey && existing.apiKey !== preset.apiKey) {
+          existing.apiKey = preset.apiKey
+          existing.syncedPresetKey = preset.apiKey
           modified = true
         }
       }

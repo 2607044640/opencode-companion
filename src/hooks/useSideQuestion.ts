@@ -542,7 +542,8 @@ export function useSideQuestion(activeSessionId?: string | null) {
 
     // 3. Process authoritative part updates
     const unsubUpdated = sseManager.onPartUpdated((data) => {
-      const targetMeta = shadowSessionMapRef.current.get(data.sessionID)
+      const sid = data.sessionID || data.part?.sessionID
+      const targetMeta = sid ? shadowSessionMapRef.current.get(sid) : undefined
       if (!targetMeta) return
 
       const part = data.part

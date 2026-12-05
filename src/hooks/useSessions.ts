@@ -514,7 +514,10 @@ export function useSessions() {
     );
 
     const unsubUpdated = sseManager.on("session.updated", (rawSession: any) => {
-      const session = normalizeSession(rawSession);
+      if (!rawSession || typeof rawSession !== "object") return;
+      const incomingId = String(rawSession.id || rawSession.sessionID || "");
+      if (!incomingId) return;
+      const session = normalizeSession({ ...rawSession, id: incomingId });
       try {
         window.dispatchEvent(
           new CustomEvent("opencode:session-updated-raw", { detail: session }),
@@ -529,7 +532,33 @@ export function useSessions() {
       setSessions((prev) => {
         const exists = prev.some((s) => s.id === session.id);
         if (exists) {
-          return prev.map((s) => (s.id === session.id ? { ...s, ...session } : s));
+          return prev.map((s) => {
+            if (s.id !== session.id) return s;
+            const mergedModel = rawSession.model
+              ? session.model
+              : s.model;
+            const mergedTokens = rawSession.tokens
+              ? session.tokens
+              : s.tokens;
+            const mergedRevert = "revert" in rawSession ? session.revert : s.revert;
+            return {
+              ...s,
+              ...(rawSession.projectID || rawSession.project_id ? { projectID: session.projectID } : {}),
+              ...("parentID" in rawSession ? { parentID: session.parentID } : {}),
+              ...(rawSession.directory || rawSession.location?.directory ? { directory: session.directory } : {}),
+              ...(rawSession.title ? { title: session.title } : {}),
+              ...("agent" in rawSession ? { agent: session.agent } : {}),
+              ...(mergedModel ? { model: mergedModel } : {}),
+              ...(mergedTokens ? { tokens: mergedTokens } : {}),
+              ...("cost" in rawSession ? { cost: session.cost } : {}),
+              ...("metadata" in rawSession ? { metadata: session.metadata } : {}),
+              revert: mergedRevert,
+              time: {
+                created: rawSession.time?.created ? session.time.created : s.time.created,
+                updated: rawSession.time?.updated ? session.time.updated : s.time.updated,
+              },
+            };
+          });
         }
         if (!session.parentID && session.metadata?.sideQuestion === false) {
           return [session, ...prev];

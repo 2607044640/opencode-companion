@@ -2,7 +2,8 @@
 // Features Multi-Tab Single Leader Hub (navigator.locks + BroadcastChannel)
 // to prevent Chromium 6-connection HTTP/1.1 pool exhaustion.
 
-import { resolveDaemonBaseUrl } from './api'
+import { detectDaemonApiMode, getDaemonApiMode, resolveDaemonBaseUrl } from './api'
+import { V2SseTranslator } from './v2-adapter'
 import type {
   SSEEventMessagePartDelta,
   SSEEventMessagePartUpdated,
@@ -42,6 +43,7 @@ class GlobalEventStreamManager {
   private closedWatchdogTimeout: number | null = null
   private isDestroyed: boolean = false
   private windowListenersAttached: boolean = false
+  private readonly v2Translator = new V2SseTranslator()
 
   constructor() {
     this.initHub()
@@ -198,72 +200,89 @@ class GlobalEventStreamManager {
 
   public connect() {
     if (typeof window === 'undefined' || typeof EventSource === 'undefined') return
-    if (this.eventSource || this.isConnecting) return
+    if (this.eventSource || this.isConnecting || this.isDestroyed) return
     this.isConnecting = true
 
-    try {
-      const url = `${resolveDaemonBaseUrl()}/global/event`
-      console.log(`[SSE Hub] [sse] Connecting EventSource to ${url}...`)
-      const es = new EventSource(url)
-      this.eventSource = es
-
-      es.onopen = () => {
-        console.log(`[SSE Hub] [sse] EventSource connection opened (url: ${url})`)
-        if (this.closedWatchdogTimeout) {
-          clearTimeout(this.closedWatchdogTimeout)
-          this.closedWatchdogTimeout = null
+    void (async () => {
+      try {
+        const mode = await detectDaemonApiMode().catch(() => getDaemonApiMode())
+        if (this.isDestroyed || this.eventSource) {
+          this.isConnecting = false
+          return
         }
-        this.isConnected = true
-        this.isConnecting = false
-        this.retryDelay = 2000
-        this.emit('connection.change', { connected: true })
-        this.broadcastStatus(true)
-      }
+        const eventPath = mode === 'v2' ? '/api/event' : '/global/event'
+        const url = `${resolveDaemonBaseUrl()}${eventPath}`
+        console.log(`[SSE Hub] [sse] Connecting EventSource (${mode}) to ${url}...`)
+        const es = new EventSource(url)
+        this.eventSource = es
 
-      es.onmessage = (event) => {
-        try {
-          if (!event.data) return
-          const parsed = JSON.parse(event.data)
-          const payload: SSEPayload = parsed.payload || parsed
-          if (payload && payload.type) {
+        es.onopen = () => {
+          console.log(`[SSE Hub] [sse] EventSource connection opened (url: ${url})`)
+          if (this.closedWatchdogTimeout) {
+            clearTimeout(this.closedWatchdogTimeout)
+            this.closedWatchdogTimeout = null
+          }
+          this.isConnected = true
+          this.isConnecting = false
+          this.retryDelay = 2000
+          this.emit('connection.change', { connected: true })
+          this.broadcastStatus(true)
+        }
+
+        es.onmessage = (event) => {
+          try {
+            if (!event.data) return
+            const parsed = JSON.parse(event.data)
+            const payload: SSEPayload & { data?: any } = parsed.payload || parsed
+            if (!payload || !payload.type) return
+
+            // V2 wire event { id, created, type, data } -> translate to V1 internal events + emit raw
+            if ('data' in payload && !('properties' in payload)) {
+              const translated = this.v2Translator.translate(payload)
+              for (const item of translated) {
+                this.emit(item.type, item.properties)
+                this.emit('*', { type: item.type, properties: item.properties })
+                this.broadcastEvent(item.type, item.properties)
+              }
+              return
+            }
+
             this.emit(payload.type, payload.properties)
             this.emit('*', payload)
             this.broadcastEvent(payload.type, payload.properties)
+          } catch (err) {
+            console.error('[SSE Hub] [sse] Failed to parse event data:', err, event.data)
           }
-        } catch (err) {
-          console.error('[SSE Hub] [sse] Failed to parse event data:', err, event.data)
         }
-      }
 
-      es.onerror = (err) => {
-        console.warn(`[SSE Hub] [sse] stream error (readyState: ${es.readyState})`, err)
-        this.isConnected = false
+        es.onerror = (err) => {
+          console.warn(`[SSE Hub] [sse] stream error (readyState: ${es.readyState})`, err)
+          this.isConnected = false
+          this.isConnecting = false
+          this.emit('connection.change', { connected: false })
+          this.broadcastStatus(false)
+
+          if (es.readyState === EventSource.CLOSED) {
+            if (this.isLeader && !this.closedWatchdogTimeout) {
+              this.closedWatchdogTimeout = window.setTimeout(() => {
+                this.closedWatchdogTimeout = null
+                if (this.isLeader && (!this.eventSource || this.eventSource.readyState === EventSource.CLOSED)) {
+                  console.warn(`[SSE Hub] [${this.tabId}] EventSource remained CLOSED for 8s. Releasing leader lock to re-elect.`)
+                  this.relinquishLeader()
+                }
+              }, 8000)
+            }
+
+            this.cleanup()
+            this.scheduleReconnect()
+          }
+        }
+      } catch (e) {
+        console.error('[SSE Hub] [sse] Exception creating EventSource:', e)
         this.isConnecting = false
-        this.emit('connection.change', { connected: false })
-        this.broadcastStatus(false)
-
-        // Only cleanup and schedule manual retry if the EventSource completely closed.
-        // Otherwise, native EventSource automatically reconnects with backoff.
-        if (es.readyState === EventSource.CLOSED) {
-          if (this.isLeader && !this.closedWatchdogTimeout) {
-            this.closedWatchdogTimeout = window.setTimeout(() => {
-              this.closedWatchdogTimeout = null
-              if (this.isLeader && (!this.eventSource || this.eventSource.readyState === EventSource.CLOSED)) {
-                console.warn(`[SSE Hub] [${this.tabId}] EventSource remained CLOSED for 8s. Releasing leader lock to re-elect.`)
-                this.relinquishLeader()
-              }
-            }, 8000)
-          }
-
-          this.cleanup()
-          this.scheduleReconnect()
-        }
+        this.scheduleReconnect()
       }
-    } catch (e) {
-      console.error('[SSE Hub] [sse] Exception creating EventSource:', e)
-      this.isConnecting = false
-      this.scheduleReconnect()
-    }
+    })()
   }
 
   private relinquishLeader() {
@@ -299,6 +318,7 @@ class GlobalEventStreamManager {
       } catch {}
       this.eventSource = null
     }
+    this.v2Translator.reset()
     this.isConnecting = false
   }
 

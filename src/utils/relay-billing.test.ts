@@ -474,6 +474,79 @@ describe('Relay Billing Utilities (relay-billing.ts)', () => {
       assert.equal(p?.name, '词元超市 (gpt-6.1-sol)')
       assert.equal(p?.redeemUrl, 'https://api.mcdesign.cn/wallet')
     })
+
+    it('preserves user-edited apiKey/name/redeemUrl across reload syncs', async () => {
+      const storage = createMockStorage()
+      const edited = addRelayProvider(
+        {
+          name: 'TokenFree (Custom)',
+          baseUrl: 'https://llmfree.work',
+          apiKey: 'sk-user-edited-key-1234',
+          redeemUrl: 'https://llmfree.work/usage',
+          currency: 'USD',
+          manualOverride: true,
+        },
+        storage
+      )
+
+      const mockFetch = (async () => {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            presets: [
+              {
+                id: 'relay_llmfree',
+                name: 'TokenFree (grok-4.7)',
+                baseUrl: 'https://llmfree.work',
+                apiKey: 'sk-stale-preset-key-9999',
+                redeemUrl: 'https://llmfree.work/redeem',
+                currency: 'USD',
+              },
+            ],
+          }),
+        } as unknown as Response
+      }) as typeof fetch
+
+      const afterSync = await syncRelayPresets(storage, mockFetch)
+      const p = afterSync.find((item) => item.id === edited.id)
+      assert.equal(p?.apiKey, 'sk-user-edited-key-1234')
+      assert.equal(p?.name, 'TokenFree (Custom)')
+      assert.equal(p?.redeemUrl, 'https://llmfree.work/usage')
+
+      // Even without manualOverride flag, a non-empty user key is not overwritten by stale presets
+      const legacyCustom = addRelayProvider(
+        {
+          name: 'Legacy Custom',
+          baseUrl: 'https://custom-relay.example.com',
+          apiKey: 'sk-legacy-custom-key',
+          currency: 'USD',
+        },
+        storage
+      )
+      const mockFetch2 = (async () => {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            presets: [
+              {
+                id: 'relay_legacy',
+                name: 'Preset Name',
+                baseUrl: 'https://custom-relay.example.com',
+                apiKey: 'sk-preset-overwrite-attempt',
+                currency: 'USD',
+              },
+            ],
+          }),
+        } as unknown as Response
+      }) as typeof fetch
+      const afterSync2 = await syncRelayPresets(storage, mockFetch2)
+      const p2 = afterSync2.find((item) => item.id === legacyCustom.id)
+      assert.equal(p2?.apiKey, 'sk-legacy-custom-key')
+    })
   })
 
   describe('parseRelayIntake (Smart URL & Key Parsing)', () => {

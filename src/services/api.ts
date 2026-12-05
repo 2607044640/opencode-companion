@@ -31,8 +31,60 @@ import {
   sessionListExhausted,
   sessionListPath,
 } from './session-pages'
+import {
+  buildV2PromptPayload,
+  isHtmlText,
+  joinV2ConfigDocs,
+  joinV2ProvidersAndModels,
+  normalizeV2Message,
+  normalizeV2Project,
+  unwrapDataEnvelope,
+} from './v2-adapter'
 
 export const DAEMON_LOOPBACK_URL = 'http://127.0.0.1:5001'
+
+export type DaemonApiMode = 'v1' | 'v2'
+let detectedDaemonMode: DaemonApiMode = 'v1'
+let daemonDetectPromise: Promise<DaemonApiMode> | null = null
+let daemonDetectCheckedAt = 0
+
+export function getDaemonApiMode(): DaemonApiMode {
+  return detectedDaemonMode
+}
+
+export async function detectDaemonApiMode(force = false): Promise<DaemonApiMode> {
+  if (!force && daemonDetectCheckedAt > 0 && Date.now() - daemonDetectCheckedAt < 15_000) {
+    return detectedDaemonMode
+  }
+  if (daemonDetectPromise && !force) return daemonDetectPromise
+
+  daemonDetectPromise = (async () => {
+    try {
+      const headers = buildDaemonAuthHeaders({ Accept: 'application/json' })
+      const res = await fetch(`${resolveDaemonBaseUrl()}/api/info`, {
+        headers,
+        signal: AbortSignal.timeout(3000),
+      })
+      const ct = res?.headers?.get?.('content-type') || ''
+      if (res?.ok && ct.toLowerCase().includes('json')) {
+        const info = await res.json().catch(() => null)
+        if (info && typeof info.version === 'string' && !info.version.startsWith('1.')) {
+          detectedDaemonMode = 'v2'
+          daemonDetectCheckedAt = Date.now()
+          return 'v2'
+        }
+      }
+    } catch {
+      // ignore detection error and keep current fallback mode
+    }
+    daemonDetectCheckedAt = Date.now()
+    return detectedDaemonMode
+  })().finally(() => {
+    daemonDetectPromise = null
+  })
+
+  return daemonDetectPromise
+}
 
 // Base URL: resolves dynamically to same-origin /opencode-proxy when served on companion port 5173, fallback to loopback
 export function resolveDaemonBaseUrl(): string {
@@ -50,25 +102,7 @@ export const BASE_URL = resolveDaemonBaseUrl()
 // Adopts extra="allow" + safe default fallbacks to prevent React TypeError crashes
 
 export function normalizeProject(raw: any): Project {
-  if (!raw || typeof raw !== 'object') {
-    return {
-      id: 'unknown',
-      worktree: '',
-      time: { created: 0, updated: 0 },
-    }
-  }
-  return {
-    ...raw,
-    id: String(raw.id || 'unknown'),
-    worktree: String(raw.worktree || ''),
-    name: raw.name ? String(raw.name) : undefined,
-    vcs: raw.vcs ? String(raw.vcs) : undefined,
-    icon: raw.icon && typeof raw.icon === 'object' ? { color: raw.icon.color } : undefined,
-    time: {
-      created: Number(raw.time?.created || 0),
-      updated: Number(raw.time?.updated || raw.time?.created || 0),
-    },
-  }
+  return normalizeV2Project(raw)
 }
 
 export interface CanonicalProjectMeta {
@@ -469,7 +503,8 @@ export function isAbortError(err: any): boolean {
   if (
     name === 'aborterror' ||
     name === 'messageabortederror' ||
-    name === 'useraborterror'
+    name === 'useraborterror' ||
+    name === 'aborted'
   ) {
     return true
   }
@@ -479,11 +514,12 @@ export function isAbortError(err: any): boolean {
     msg === 'user abort' ||
     msg === 'user aborted' ||
     msg.includes('aborted by user') ||
+    msg.includes('step interrupted') ||
     msg === 'the operation was aborted'
   ) {
     return true
   }
-  if (dataMsg === 'aborted' || dataMsg === 'abort') {
+  if (dataMsg === 'aborted' || dataMsg === 'abort' || dataMsg.includes('step interrupted')) {
     return true
   }
   return false
@@ -632,6 +668,13 @@ export function normalizeMessagePart(raw: any): MessagePart {
 }
 
 export function normalizeMessage(raw: any): Message {
+  const v2 = normalizeV2Message(raw)
+  if (v2 && v2 !== raw) {
+    return {
+      info: normalizeMessageInfo(v2.info),
+      parts: v2.parts.map(normalizeMessagePart),
+    }
+  }
   if (!raw || typeof raw !== 'object') {
     return {
       info: normalizeMessageInfo(null),
@@ -665,6 +708,16 @@ export function setAuthToken(token: string): void {
   }
 }
 
+export function buildDaemonAuthHeaders(extra?: Record<string, string>): Record<string, string> {
+  const headers: Record<string, string> = { ...(extra || {}) }
+  const token = getAuthToken()
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`
+    headers['X-OpenCode-Token'] = token
+  }
+  return headers
+}
+
 const MESSAGE_CACHE_MS = 20_000
 
 interface MessageCacheEntry {
@@ -683,7 +736,51 @@ function sessionRows(payload: unknown): any[] {
   return []
 }
 
+async function collectV2CursorPages(
+  path: string,
+  baseParams: Record<string, string>,
+  maxPages: number,
+  extractRows: (payload: unknown) => any[]
+): Promise<any[]> {
+  const rows: any[] = []
+  let cursor = ''
+  const seen = new Set<string>()
+
+  for (let page = 0; page < maxPages; page += 1) {
+    const params = new URLSearchParams(baseParams)
+    if (cursor) {
+      params.delete('order')
+      params.set('cursor', cursor)
+    }
+    const payload = await request<any>(`${path}?${params.toString()}`)
+    const pageRows = extractRows(payload)
+    rows.push(...pageRows)
+    const nextCursor = payload?.cursor?.next ? String(payload.cursor.next) : ''
+    if (!nextCursor || seen.has(nextCursor) || pageRows.length === 0) break
+    seen.add(nextCursor)
+    cursor = nextCursor
+  }
+  return rows
+}
+
+async function collectV2SessionPages(directory?: string): Promise<any[]> {
+  return collectV2CursorPages(
+    '/api/session',
+    {
+      limit: String(SESSION_LIST_START),
+      ...(directory ? { directory } : {}),
+    },
+    20,
+    sessionRows
+  )
+}
+
 async function collectSessionPages(directory?: string): Promise<any[]> {
+  const mode = await detectDaemonApiMode()
+  if (mode === 'v2') {
+    return collectV2SessionPages(directory)
+  }
+
   let limit = SESSION_LIST_START
   let rows: any[] = []
 
@@ -691,7 +788,12 @@ async function collectSessionPages(directory?: string): Promise<any[]> {
     let payload: unknown
     try {
       payload = await request<unknown>(sessionListPath(limit, directory))
-    } catch {
+    } catch (err) {
+      if (err instanceof ApiError && err.message === 'HTML_SPA_FALLBACK') {
+        detectedDaemonMode = 'v2'
+        daemonDetectCheckedAt = Date.now()
+        return collectV2SessionPages(directory)
+      }
       if (rows.length > 0) return rows
       if (!directory) return []
       try {
@@ -712,9 +814,42 @@ async function collectSessionPages(directory?: string): Promise<any[]> {
 }
 
 async function fetchNormalizedMessages(sessionID: string): Promise<Message[]> {
-  const raw = await request<any[]>(`/session/${sessionID}/message`)
-  if (!Array.isArray(raw)) return []
-  return raw.map(normalizeMessage)
+  const mode = await detectDaemonApiMode()
+  if (mode === 'v2') {
+    const collected = await collectV2CursorPages(
+      `/api/session/${sessionID}/message`,
+      { limit: '200', order: 'asc' },
+      25,
+      (payload) => (Array.isArray(payload) ? payload : Array.isArray((payload as any)?.data) ? (payload as any).data : [])
+    )
+    const normalized = collected
+      .map((item) => normalizeV2Message(item, sessionID))
+      .filter((m): m is Message => Boolean(m))
+      .map(normalizeMessage)
+    normalized.sort((a, b) => (a.info.time?.created || 0) - (b.info.time?.created || 0))
+    return normalized
+  }
+
+  try {
+    const raw = await request<any[]>(`/session/${sessionID}/message`)
+    if (!Array.isArray(raw)) return []
+    return raw
+      .map((item) => {
+        if (item && !item.info && item.type) {
+          const v2 = normalizeV2Message(item, sessionID)
+          return v2 ? normalizeMessage(v2) : null
+        }
+        return normalizeMessage(item)
+      })
+      .filter((m): m is Message => Boolean(m))
+  } catch (err) {
+    if (err instanceof ApiError && err.message === 'HTML_SPA_FALLBACK') {
+      detectedDaemonMode = 'v2'
+      daemonDetectCheckedAt = Date.now()
+      return fetchNormalizedMessages(sessionID)
+    }
+    throw err
+  }
 }
 
 class ApiError extends Error {
@@ -764,6 +899,18 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 
     if (res.status === 204) {
       return {} as T
+    }
+
+    const contentType = res.headers?.get?.('content-type') || ''
+    if (typeof res.text === 'function') {
+      const text = await res.text()
+      if (!text.trim()) return {} as T
+      if ((!contentType.toLowerCase().includes('json') && isHtmlText(text)) || contentType.toLowerCase().includes('text/html')) {
+        detectedDaemonMode = 'v2'
+        daemonDetectCheckedAt = Date.now()
+        throw new ApiError(res.status, 'HTML_SPA_FALLBACK')
+      }
+      return JSON.parse(text) as T
     }
 
     return await res.json()
@@ -845,8 +992,17 @@ export const api = {
    */
   async getConfig(): Promise<DaemonConfig> {
     try {
+      const mode = await detectDaemonApiMode()
+      if (mode === 'v2') {
+        const docs = await request<any>('/api/config')
+        return joinV2ConfigDocs(docs)
+      }
       return await request<DaemonConfig>('/config')
     } catch (err) {
+      if (err instanceof ApiError && err.message === 'HTML_SPA_FALLBACK') {
+        const docs = await request<any>('/api/config')
+        return joinV2ConfigDocs(docs)
+      }
       console.warn('Failed to load daemon config:', err)
       return {}
     }
@@ -857,7 +1013,21 @@ export const api = {
    * worktree path deduplication, and strictly canonical 5-folder filtering.
    */
   async getProjects(): Promise<Project[]> {
-    const raw = await request<any[]>('/project')
+    const mode = await detectDaemonApiMode()
+    let raw: any[]
+    if (mode === 'v2') {
+      raw = unwrapDataEnvelope<any[]>(await request<any>('/api/project'))
+    } else {
+      try {
+        raw = unwrapDataEnvelope<any[]>(await request<any>('/project'))
+      } catch (err) {
+        if (err instanceof ApiError && err.message === 'HTML_SPA_FALLBACK') {
+          raw = unwrapDataEnvelope<any[]>(await request<any>('/api/project'))
+        } else {
+          throw err
+        }
+      }
+    }
     if (!Array.isArray(raw)) return deduplicateAndFilterProjects([])
     const normalized = raw.map(normalizeProject)
     return deduplicateAndFilterProjects(normalized)
@@ -891,8 +1061,21 @@ export const api = {
    * Get single session details
    */
   async getSession(sessionID: string): Promise<Session> {
-    const raw = await request<any>(`/session/${sessionID}`)
-    return normalizeSession(raw)
+    const mode = await detectDaemonApiMode()
+    if (mode === 'v2') {
+      const raw = await request<any>(`/api/session/${sessionID}`)
+      return normalizeSession(unwrapDataEnvelope(raw))
+    }
+    try {
+      const raw = await request<any>(`/session/${sessionID}`)
+      return normalizeSession(raw)
+    } catch (err) {
+      if (err instanceof ApiError && err.message === 'HTML_SPA_FALLBACK') {
+        const raw = await request<any>(`/api/session/${sessionID}`)
+        return normalizeSession(unwrapDataEnvelope(raw))
+      }
+      throw err
+    }
   },
 
   /**
@@ -943,14 +1126,49 @@ export const api = {
     permission?: readonly PermissionRule[]
     metadata?: Record<string, unknown>
   }): Promise<Session> {
-    const { directory, agent, permission, ...bodyParams } = params || {}
+    const { directory, agent, permission, model, ...bodyParams } = params || {}
     const canonicalDir = canonicalizeDirectory(directory)
     const resolvedAgent = resolveAgentName(agent)
+    const mode = await detectDaemonApiMode()
+
+    if (mode === 'v2') {
+      const mappedPermissions =
+        permission && permission.length > 0
+          ? permission.map((p: any) =>
+              p && 'effect' in p
+                ? p
+                : {
+                    action: p?.permission === 'bash' ? 'shell' : String(p?.permission || ''),
+                    resource: String(p?.pattern || '*'),
+                    effect: p?.action || 'deny',
+                  }
+            )
+          : undefined
+      const raw = await request<any>('/api/session', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...bodyParams,
+          ...(resolvedAgent ? { agent: resolvedAgent } : {}),
+          ...(model?.id && model?.providerID
+            ? { model: { id: model.id, providerID: model.providerID, ...(model.variant ? { variant: model.variant } : {}) } }
+            : {}),
+          ...(canonicalDir ? { location: { directory: canonicalDir } } : {}),
+          ...(mappedPermissions ? { permissions: mappedPermissions } : {}),
+        }),
+      })
+      const normalized = normalizeSession(unwrapDataEnvelope(raw))
+      if (canonicalDir && !normalized.directory) {
+        normalized.directory = canonicalDir
+      }
+      return normalized
+    }
+
     const query = canonicalDir ? `?directory=${encodeURIComponent(canonicalDir)}` : ''
     const raw = await request<any>(`/session${query}`, {
       method: 'POST',
       body: JSON.stringify({
         ...bodyParams,
+        ...(model ? { model } : {}),
         ...(resolvedAgent ? { agent: resolvedAgent } : {}),
         ...(permission && permission.length > 0 ? { permission } : {}),
       }),
@@ -974,6 +1192,19 @@ export const api = {
     options?: { messageID?: string; directory?: string }
   ): Promise<Session> {
     const canonicalDir = options?.directory ? canonicalizeDirectory(options.directory) : undefined
+    const mode = await detectDaemonApiMode()
+    if (mode === 'v2') {
+      const raw = await request<any>(`/api/session/${sessionID}/fork`, {
+        method: 'POST',
+        body: JSON.stringify(options?.messageID ? { before: options.messageID } : {}),
+      })
+      const normalized = normalizeSession(unwrapDataEnvelope(raw))
+      if (canonicalDir && !normalized.directory) {
+        normalized.directory = canonicalDir
+      }
+      return normalized
+    }
+
     const query = canonicalDir ? `?directory=${encodeURIComponent(canonicalDir)}` : ''
     const raw = await request<any>(`/session/${sessionID}/fork${query}`, {
       method: 'POST',
@@ -987,7 +1218,7 @@ export const api = {
   },
 
   /**
-   * Update session properties (e.g. title, model) via OpenCode daemon PATCH /session/:id
+   * Update session properties (e.g. title, model) via OpenCode daemon PATCH
    */
   async updateSession(
     sessionID: string,
@@ -998,6 +1229,24 @@ export const api = {
       metadata?: Record<string, unknown>
     }
   ): Promise<Session> {
+    const mode = await detectDaemonApiMode()
+    if (mode === 'v2') {
+      await request<any>(`/api/session/${sessionID}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          ...(updates.title !== undefined ? { title: updates.title } : {}),
+          ...(updates.metadata !== undefined ? { metadata: updates.metadata } : {}),
+        }),
+      })
+      if (updates.model?.id && updates.model?.providerID) {
+        await this.switchSessionModel(sessionID, {
+          id: updates.model.id,
+          providerID: updates.model.providerID,
+        }).catch(() => {})
+      }
+      return normalizeSession({ id: sessionID, ...updates })
+    }
+
     const query = updates.directory
       ? `?directory=${encodeURIComponent(canonicalizeDirectory(updates.directory) || updates.directory)}`
       : ''
@@ -1016,7 +1265,8 @@ export const api = {
    * Delete a session
    */
   async deleteSession(sessionID: string): Promise<void> {
-    await request<void>(`/session/${sessionID}`, {
+    const mode = await detectDaemonApiMode()
+    await request<void>(mode === 'v2' ? `/api/session/${sessionID}` : `/session/${sessionID}`, {
       method: 'DELETE',
     })
   },
@@ -1026,9 +1276,12 @@ export const api = {
    * Pass the messageID of the assistant turn; call again for the paired user turn if desired.
    */
   async deleteMessage(sessionID: string, messageID: string): Promise<void> {
-    await request<void>(`/session/${sessionID}/message/${messageID}`, {
-      method: 'DELETE',
-    })
+    const mode = await detectDaemonApiMode()
+    if (mode === 'v2') {
+      // V2 daemon does not expose per-message DELETE; skip gracefully rather than failing with 405
+      return
+    }
+    await request<void>(`/session/${sessionID}/message/${messageID}`, { method: 'DELETE' })
   },
 
   /**
@@ -1043,33 +1296,66 @@ export const api = {
 
     // Disk restoration belongs exclusively to the Host journal service.
     if (opts.files === true) throw new Error('Native filesystem revert is disabled')
-    const rawV2 = await request<any>(`/api/session/${sessionID}/revert/stage`, {
-      method: 'POST',
-      body: JSON.stringify({ messageID, files: false }),
-    })
-    const data = rawV2?.data || rawV2
-    if (data?.revert) return normalizeSession(data)
-    return normalizeSession(await request<any>(`/session/${sessionID}`))
+    messageCache.delete(sessionID)
+    try {
+      const rawV2 = await request<any>(`/api/session/${sessionID}/revert/stage`, {
+        method: 'POST',
+        body: JSON.stringify({ messageID, files: false }),
+      })
+      const data = rawV2?.data || rawV2
+      if (data?.revert) return normalizeSession(data)
+      return this.getSession(sessionID).catch(() => normalizeSession({ id: sessionID, revert: { messageID } }))
+    } catch (err) {
+      if (err instanceof ApiError && err.message === 'HTML_SPA_FALLBACK') {
+        const raw = await request<any>(`/session/${sessionID}/revert`, {
+          method: 'POST',
+          body: JSON.stringify({ messageID, ...(opts.partID ? { partID: opts.partID } : {}), files: false }),
+        })
+        return normalizeSession(raw)
+      }
+      throw err
+    }
   },
 
   /**
    * Restore all previously reverted messages and file state in a session.
    */
   async unrevertSession(sessionID: string): Promise<Session> {
-    const raw = await request<any>(`/session/${sessionID}/unrevert`, {
-      method: 'POST',
-    })
-    return normalizeSession(raw)
+    const mode = await detectDaemonApiMode()
+    messageCache.delete(sessionID)
+    if (mode === 'v2') {
+      await request<void>(`/api/session/${sessionID}/revert`, { method: 'DELETE' })
+      return this.getSession(sessionID).catch(() => normalizeSession({ id: sessionID }))
+    }
+    try {
+      const raw = await request<any>(`/session/${sessionID}/unrevert`, { method: 'POST' })
+      return normalizeSession(raw)
+    } catch (err) {
+      if (err instanceof ApiError && err.message === 'HTML_SPA_FALLBACK') {
+        await request<void>(`/api/session/${sessionID}/revert`, { method: 'DELETE' })
+        return this.getSession(sessionID).catch(() => normalizeSession({ id: sessionID }))
+      }
+      throw err
+    }
   },
 
   /**
    * Summarize conversation context (Official OpenCode /compact implementation)
-   * Dispatches to OpenCode daemon's native /session/:id/summarize endpoint with active model parameters.
+   * Dispatches to OpenCode daemon's compact/summarize endpoint.
    */
   async compactSession(
     sessionID: string,
     model?: { providerID?: string; modelID?: string }
   ): Promise<boolean> {
+    const mode = await detectDaemonApiMode()
+    if (mode === 'v2') {
+      await request<any>(`/api/session/${sessionID}/compact`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      })
+      return true
+    }
+
     const payload =
       model?.providerID && model?.modelID
         ? { providerID: model.providerID, modelID: model.modelID }
@@ -1086,7 +1372,7 @@ export const api = {
       try {
         await request<any>(`/api/session/${sessionID}/compact`, {
           method: 'POST',
-          body: JSON.stringify(payload),
+          body: JSON.stringify({}),
         })
         return true
       } catch (e) {
@@ -1107,6 +1393,13 @@ export const api = {
    * Get the file changes (diff) resulting from a specific user message or session state.
    */
   async getSessionDiff(sessionID: string, messageID?: string): Promise<SnapshotFileDiff[]> {
+    const mode = await detectDaemonApiMode()
+    if (mode === 'v2') {
+      const query = messageID ? `?from=${encodeURIComponent(messageID)}` : ''
+      const payload = await request<any>(`/api/session/${sessionID}/diff${query}`)
+      const list = unwrapDataEnvelope<any[]>(payload)
+      return Array.isArray(list) ? list : []
+    }
     const query = messageID ? `?messageID=${encodeURIComponent(messageID)}` : ''
     const raw = await request<SnapshotFileDiff[]>(`/session/${sessionID}/diff${query}`)
     if (!Array.isArray(raw)) return []
@@ -1117,11 +1410,7 @@ export const api = {
    * Rename a session
    */
   async renameSession(sessionID: string, title: string): Promise<Session> {
-    const raw = await request<any>(`/session/${sessionID}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ title }),
-    })
-    return normalizeSession(raw)
+    return this.updateSession(sessionID, { title })
   },
 
   /**
@@ -1169,6 +1458,16 @@ export const api = {
    * Returns the raw JSON string directly for clipboard / file export.
    */
   async getAllMessagesRaw(sessionID: string): Promise<string> {
+    const mode = await detectDaemonApiMode()
+    if (mode === 'v2') {
+      const collected = await collectV2CursorPages(
+        `/api/session/${sessionID}/message`,
+        { limit: '200', order: 'asc' },
+        50,
+        (payload) => (Array.isArray(payload) ? payload : Array.isArray((payload as any)?.data) ? (payload as any).data : [])
+      )
+      return JSON.stringify(collected, null, 2)
+    }
     const raw = await request<any>(`/session/${sessionID}/message`)
     return JSON.stringify(raw, null, 2)
   },
@@ -1182,11 +1481,68 @@ export const api = {
     input: string | MessagePartInput[],
     options?: SendPromptOptions
   ): Promise<void> {
+    const mode = await detectDaemonApiMode()
+    if (mode === 'v2') {
+      const parts = buildPromptParts(input, options?.attachments)
+      const resolvedAgent = resolveAgentName(options?.agent)
+      if (resolvedAgent) {
+        await this.switchSessionAgent(sessionID, resolvedAgent).catch(() => {})
+      }
+      if (options?.model) {
+        const modelID = (options.model as any).modelID || (options.model as any).id
+        if (options.model.providerID && modelID) {
+          await this.switchSessionModel(sessionID, {
+            id: modelID,
+            providerID: options.model.providerID,
+          }).catch(() => {})
+        }
+      }
+      for (const p of parts) {
+        if (p.type === 'file' && (p as any).url && (p as any).url.startsWith('data:')) {
+          void this.materializeAttachment({
+            filename: (p as any).filename || 'image.png',
+            mime: (p as any).mime || 'image/png',
+            dataUrl: (p as any).url,
+          })
+        }
+      }
+      const v2Payload = buildV2PromptPayload(parts)
+      await request<void>(`/api/session/${sessionID}/prompt`, {
+        method: 'POST',
+        body: JSON.stringify(v2Payload),
+      })
+      return
+    }
+
     const body = await this.preparePromptDispatch(sessionID, input, options)
-    await request<void>(`/session/${sessionID}/prompt_async`, {
-      method: 'POST',
-      body: JSON.stringify(body),
-    })
+    try {
+      await request<void>(`/session/${sessionID}/prompt_async`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      })
+    } catch (err) {
+      if (err instanceof ApiError && err.message === 'HTML_SPA_FALLBACK') {
+        detectedDaemonMode = 'v2'
+        daemonDetectCheckedAt = Date.now()
+        const parts = (body.parts as MessagePartInput[]) || []
+        const resolvedAgent = typeof body.agent === 'string' ? body.agent : undefined
+        if (resolvedAgent) {
+          await this.switchSessionAgent(sessionID, resolvedAgent).catch(() => {})
+        }
+        if (options?.model) {
+          const modelID = (options.model as any).modelID || (options.model as any).id
+          if (options.model.providerID && modelID) {
+            await this.switchSessionModel(sessionID, { id: modelID, providerID: options.model.providerID }).catch(() => {})
+          }
+        }
+        await request<void>(`/api/session/${sessionID}/prompt`, {
+          method: 'POST',
+          body: JSON.stringify(buildV2PromptPayload(parts)),
+        })
+        return
+      }
+      throw err
+    }
   },
 
   /**
@@ -1197,14 +1553,44 @@ export const api = {
     input: string | MessagePartInput[],
     options?: SendPromptOptions
   ): Promise<void> {
+    const mode = await detectDaemonApiMode()
+    const parts = buildPromptParts(input, options?.attachments)
+    const text = parts
+      .filter((p) => p.type === 'text' && typeof (p as any).text === 'string')
+      .map((p) => (p as any).text)
+      .join('\n')
+    if (mode === 'v2') {
+      await request<any>(`/api/session/${sessionID}/synthetic`, {
+        method: 'POST',
+        body: JSON.stringify({
+          text,
+          resume: false,
+        }),
+      })
+      messageCache.delete(sessionID)
+      return
+    }
     const body = await this.preparePromptDispatch(sessionID, input, {
       ...options,
       noReply: true,
     })
-    await request<any>(`/session/${sessionID}/message`, {
-      method: 'POST',
-      body: JSON.stringify(body),
-    })
+    try {
+      await request<any>(`/session/${sessionID}/message`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      })
+    } catch (err) {
+      if (err instanceof ApiError && err.message === 'HTML_SPA_FALLBACK') {
+        detectedDaemonMode = 'v2'
+        daemonDetectCheckedAt = Date.now()
+        await request<any>(`/api/session/${sessionID}/synthetic`, {
+          method: 'POST',
+          body: JSON.stringify({ text, resume: false }),
+        })
+      } else {
+        throw err
+      }
+    }
     messageCache.delete(sessionID)
   },
 
@@ -1270,15 +1656,28 @@ export const api = {
    * Abort running generation in a session
    */
   async abortSession(sessionID: string): Promise<void> {
-    await request<void>(`/session/${sessionID}/abort`, {
-      method: 'POST',
-    })
+    const mode = await detectDaemonApiMode()
+    if (mode === 'v2') {
+      await request<void>(`/api/session/${sessionID}/interrupt`, { method: 'POST' })
+      return
+    }
+    try {
+      await request<void>(`/session/${sessionID}/abort`, { method: 'POST' })
+    } catch (err) {
+      if (err instanceof ApiError && err.message === 'HTML_SPA_FALLBACK') {
+        await request<void>(`/api/session/${sessionID}/interrupt`, { method: 'POST' })
+        return
+      }
+      throw err
+    }
   },
 
   /**
    * Get session todos
    */
   async getTodos(sessionID: string): Promise<any[]> {
+    const mode = await detectDaemonApiMode()
+    if (mode === 'v2') return []
     try {
       const data = await request<any[]>(`/session/${sessionID}/todo`)
       return Array.isArray(data) ? data : []
@@ -1294,7 +1693,15 @@ export const api = {
    */
   async getSessionStatus(sessionID: string, directory?: string): Promise<SessionStatusPayload | null> {
     try {
+      const mode = await detectDaemonApiMode()
       const canonicalDir = directory ? canonicalizeDirectory(directory) : undefined
+      if (mode === 'v2') {
+        const endpoint = canonicalDir
+          ? `/api/session/active?directory=${encodeURIComponent(canonicalDir)}`
+          : '/api/session/active'
+        const raw = unwrapDataEnvelope<Record<string, any>>(await request<unknown>(endpoint, { cache: 'no-store' }))
+        return sessionStatusFromTable(raw, sessionID)
+      }
       const endpoint = canonicalDir
         ? `/session/status?directory=${encodeURIComponent(canonicalDir)}`
         : '/session/status'
@@ -1311,7 +1718,24 @@ export const api = {
    */
   async getAllSessionStatuses(directory?: string): Promise<Record<string, SessionStatusPayload>> {
     try {
+      const mode = await detectDaemonApiMode()
       const canonicalDir = directory ? canonicalizeDirectory(directory) : undefined
+      if (mode === 'v2') {
+        const endpoint = canonicalDir
+          ? `/api/session/active?directory=${encodeURIComponent(canonicalDir)}`
+          : '/api/session/active'
+        const raw = unwrapDataEnvelope<Record<string, any>>(await request<unknown>(endpoint, { cache: 'no-store' }))
+        if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+          const result: Record<string, SessionStatusPayload> = {}
+          for (const [id, val] of Object.entries(raw)) {
+            result[id] = val && typeof val === 'object' && 'type' in val
+              ? normalizeSessionStatus(val)
+              : { type: 'busy' }
+          }
+          return result
+        }
+        return {}
+      }
       const endpoint = canonicalDir
         ? `/session/status?directory=${encodeURIComponent(canonicalDir)}`
         : '/session/status'
@@ -1334,17 +1758,19 @@ export const api = {
    */
   async getAgents(): Promise<AgentInfo[]> {
     try {
-      const raw = await request<any[]>('/agent')
+      const mode = await detectDaemonApiMode()
+      const rawPayload = await request<any>(mode === 'v2' ? '/api/agent' : '/agent')
+      const raw = unwrapDataEnvelope<any[]>(rawPayload)
       if (!Array.isArray(raw)) return []
       const list = raw.map((a) => ({
-        name: String(a.name || 'Agent'),
+        name: String(a.id || a.name || 'Agent'),
         description: a.description ? String(a.description) : undefined,
         mode: a.mode ? String(a.mode) : undefined,
         native: Boolean(a.native),
         hidden: Boolean(a.hidden),
         model: a.model ? {
           providerID: a.model.providerID ? String(a.model.providerID) : undefined,
-          modelID: a.model.modelID ? String(a.model.modelID) : undefined,
+          modelID: (a.model.modelID || a.model.id) ? String(a.model.modelID || a.model.id) : undefined,
         } : undefined,
       }))
       cachedAgents = list
@@ -1359,6 +1785,19 @@ export const api = {
    */
   async getProviders(): Promise<ProviderInfo[]> {
     try {
+      const mode = await detectDaemonApiMode()
+      if (mode === 'v2') {
+        const [provPayload, modelPayload] = await Promise.all([
+          request<any>('/api/provider'),
+          request<any>('/api/model'),
+        ])
+        const providersRaw = unwrapDataEnvelope<any[]>(provPayload)
+        const modelsRaw = unwrapDataEnvelope<any[]>(modelPayload)
+        return joinV2ProvidersAndModels(
+          Array.isArray(providersRaw) ? providersRaw : [],
+          Array.isArray(modelsRaw) ? modelsRaw : []
+        )
+      }
       const data = await request<Record<string, any>>('/config/providers')
       if (data && data.providers && Array.isArray(data.providers)) {
         return data.providers
@@ -1430,10 +1869,12 @@ export const api = {
 
   async getCommands(): Promise<CommandItem[]> {
     try {
-      const data = await request<any[]>('/command')
+      const mode = await detectDaemonApiMode()
+      const payload = await request<any>(mode === 'v2' ? '/api/command' : '/command')
+      const data = unwrapDataEnvelope<any[]>(payload)
       if (!Array.isArray(data)) return []
       return data.map((cmd) => ({
-        name: String(cmd.name || ''),
+        name: String(cmd.name || cmd.id || ''),
         description: cmd.description ? String(cmd.description) : undefined,
       }))
     } catch (err) {
@@ -1447,6 +1888,14 @@ export const api = {
    */
   async findFiles(query: string, directory?: string): Promise<string[]> {
     try {
+      const mode = await detectDaemonApiMode()
+      if (mode === 'v2') {
+        const params = new URLSearchParams({ query })
+        if (directory) params.set('location[directory]', directory)
+        const payload = await request<any>(`/api/fs/find?${params.toString()}`)
+        const list = unwrapDataEnvelope<any[]>(payload)
+        return Array.isArray(list) ? list.map((x) => (typeof x === 'string' ? x : String(x?.path || x?.name || ''))) : []
+      }
       const dirParam = directory ? `&directory=${encodeURIComponent(directory)}` : ''
       const data = await request<string[]>(`/find/file?query=${encodeURIComponent(query)}${dirParam}`)
       return Array.isArray(data) ? data : []
@@ -1457,28 +1906,105 @@ export const api = {
   },
 
   /**
+   * Fetch daemon version & mode info (/api/info for V2, /global/health for V1)
+   */
+  async getDaemonInfo(timeoutMs: number = 4000): Promise<{ ok: boolean; version: string; mode: DaemonApiMode } | null> {
+    const base = resolveDaemonBaseUrl()
+    const token = getAuthToken()
+    const authHeaders: Record<string, string> = { Accept: 'application/json' }
+    if (token) {
+      authHeaders['Authorization'] = `Bearer ${token}`
+      authHeaders['X-OpenCode-Token'] = token
+    }
+
+    try {
+      const res = await fetch(`${base}/api/info`, {
+        headers: authHeaders,
+        signal: AbortSignal.timeout(timeoutMs),
+      })
+      const ct = res.headers?.get?.('content-type') || ''
+      if (res.ok && ct.toLowerCase().includes('json')) {
+        const info = await res.json().catch(() => null)
+        if (info && typeof info.version === 'string') {
+          const mode: DaemonApiMode = info.version.startsWith('1.') ? 'v1' : 'v2'
+          detectedDaemonMode = mode
+          daemonDetectCheckedAt = Date.now()
+          return { ok: true, version: info.version, mode }
+        }
+      }
+    } catch {
+      // try V1 health below
+    }
+
+    try {
+      const res = await fetch(`${base}/global/health`, {
+        headers: authHeaders,
+        signal: AbortSignal.timeout(timeoutMs),
+      })
+      const ct = res.headers?.get?.('content-type') || ''
+      if (res.ok && ct.toLowerCase().includes('json')) {
+        const health = await res.json().catch(() => null)
+        detectedDaemonMode = 'v1'
+        daemonDetectCheckedAt = Date.now()
+        return { ok: true, version: String(health?.version || '1.x'), mode: 'v1' }
+      }
+    } catch {
+      // offline
+    }
+    return null
+  },
+
+  /**
    * Health check probe with explicit timeout and fail-fast handling
    */
   async checkHealth(timeoutMs: number = 4000): Promise<boolean> {
     const start = Date.now()
-    const targetUrl = `${resolveDaemonBaseUrl()}/global/health`
+    const info = await this.getDaemonInfo(timeoutMs)
+    if (info?.ok) return true
+    const duration = Date.now() - start
+    console.warn(`[daemon-health] Probe failed in ${duration}ms [url: ${resolveDaemonBaseUrl()}]`)
+    return false
+  },
+
+  /**
+   * Companion Host OpenCode Auto-Updater APIs (/api/opencode-update*)
+   */
+  async getOpencodeUpdateStatus(): Promise<any | null> {
     try {
-      const controller = new AbortController()
-      const timeoutId = setTimeout(() => controller.abort(), timeoutMs)
-      const res = await fetch(targetUrl, {
-        signal: controller.signal,
-      })
-      clearTimeout(timeoutId)
-      const duration = Date.now() - start
-      if (res.ok) {
-        return true
-      }
-      console.warn(`[daemon-health] Probe returned HTTP ${res.status} in ${duration}ms [url: ${targetUrl}]`)
-      return false
-    } catch (err: any) {
-      const duration = Date.now() - start
-      console.warn(`[daemon-health] Probe failed in ${duration}ms (${err?.name || 'Error'}: ${err?.message || err}) [url: ${targetUrl}]`)
-      return false
+      const res = await fetch('/api/opencode-update', { headers: { Accept: 'application/json' }, cache: 'no-store' })
+      if (!res.ok) return null
+      const json = await res.json()
+      return json?.status || null
+    } catch {
+      return null
     }
+  },
+
+  async triggerOpencodeUpdateCheck(opts?: { force?: boolean; checkOnly?: boolean }): Promise<{ ok: boolean; status: any } | null> {
+    const res = await fetch('/api/opencode-update/check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(opts || { force: true }),
+    })
+    const json = await res.json().catch(() => null)
+    return json ? { ok: Boolean(json.ok), status: json.status } : null
+  },
+
+  async updateOpencodeUpdateConfig(patch: { autoUpdate?: boolean; checkIntervalMs?: number; checkOnStartup?: boolean }): Promise<any | null> {
+    const res = await fetch('/api/opencode-update/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(patch),
+    })
+    return await res.json().catch(() => null)
+  },
+
+  async clearOpencodeUpdateError(): Promise<any | null> {
+    const res = await fetch('/api/opencode-update/clear-error', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    })
+    const json = await res.json().catch(() => null)
+    return json?.status || null
   },
 }

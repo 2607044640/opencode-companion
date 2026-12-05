@@ -11,6 +11,7 @@ export function revertErrorText(code: string, tr: (zh: string, en: string, de: s
     case 'TIMEOUT': case 'HOST_UNREACHABLE': return tr('无法确认宿主操作结果。文件可能已改变，请先检查或撤销回退，勿连续重试。', 'The Host result is unknown. Files may have changed; inspect or undo before retrying.', 'Das Host-Ergebnis ist unbekannt. Dateien könnten geändert sein; vor erneutem Versuch prüfen oder rückgängig machen.')
     case 'PROTECTED': return tr('目标属于受保护区域，不能强制覆盖。', 'The target is protected and cannot be forced.', 'Das Ziel ist geschützt und kann nicht erzwungen überschrieben werden.')
     case 'BLOB_CORRUPT': return tr('恢复数据缺失或校验失败，请保留存储并检查备份。', 'Recovery data is missing or corrupt. Preserve the store and inspect backups.', 'Wiederherstellungsdaten fehlen oder sind beschädigt. Speicher erhalten und Sicherungen prüfen.')
+    case 'CONVERSATION_FAILED': return tr('对话回退请求失败，请检查守护进程连接后重试。', 'Conversation rollback failed. Check daemon connection and retry.', 'Chat-Rollback fehlgeschlagen. Daemon-Verbindung prüfen und erneut versuchen.')
     case 'CONVERSATION_FAILED_AFTER_FILES': return tr('文件已恢复，但对话回退失败。可撤销文件回退。', 'Files were restored, but conversation revert failed. The file revert can be undone.', 'Dateien wurden wiederhergestellt, aber der Chat-Rollback ist fehlgeschlagen. Datei-Rollback kann rückgängig gemacht werden.')
     default: return tr('回退未完成，请检查记录；仍可选择仅回退对话。', 'Revert did not complete. Check records; conversation-only remains available.', 'Rollback nicht abgeschlossen. Aufzeichnungen prüfen; nur Chat bleibt verfügbar.')
   }

@@ -25,7 +25,7 @@ export interface UseChatRevertDeps {
   commitTerminalError: (val: boolean) => void
   commitSessionStatus: (next: SessionStatusPayload, known?: boolean) => void
   setError: (err: string | null) => void
-  loadSessionData: (id: string) => Promise<void>
+  loadSessionData: (id: string, opts?: { fresh?: boolean }) => Promise<void>
   onSessionUpdate?: (sessionId: string, patch: Partial<Session>) => void
 }
 
@@ -51,7 +51,7 @@ export function useChatRevert({
       messageId: string,
       options?: RevertRequestOptions
     ) => {
-      if (!sessionId) {
+      if (!sessionId || !messageId) {
         return { ok: false, error: 'INVALID_REQUEST', code: 'INVALID_REQUEST' }
       }
       clearAutoRecoveryTimer()
@@ -88,9 +88,10 @@ export function useChatRevert({
           try {
             const updated = await api.revertSession(sessionId, messageId, { files: false, partID: options?.partID })
             onSessionUpdate?.(sessionId, { revert: updated.revert || { messageID: messageId } })
-            await loadSessionData(sessionId)
+            await loadSessionData(sessionId, { fresh: true })
             return { ok: true, session: updated }
-          } catch {
+          } catch (convErr) {
+            console.error('[Revert:Hook] conversation_only revert failed:', convErr)
             return { ok: false, error: 'CONVERSATION_FAILED', code: 'CONVERSATION_FAILED' }
           }
         }
@@ -127,9 +128,10 @@ export function useChatRevert({
         try {
           const updated = await api.revertSession(sessionId, messageId, { files: false, partID: options?.partID })
           onSessionUpdate?.(sessionId, { revert: updated.revert || { messageID: messageId } })
-          await loadSessionData(sessionId)
+          await loadSessionData(sessionId, { fresh: true })
           return { ok: true, session: updated, ...(revertId ? { revertId } : {}) }
-        } catch {
+        } catch (convErr) {
+          console.error('[Revert:Hook] conversation revert failed after file rollback:', convErr)
           return {
             ok: false,
             error: 'CONVERSATION_FAILED_AFTER_FILES',
@@ -182,28 +184,35 @@ export function useChatRevert({
         }
       }
       try {
-      {
         try {
           const operation = operationsRef.current.get(sessionId)
           const redo = await redoRevert(options?.sessionIds || operation?.sessionIds || await resolveRevertScope(sessionId),
             options?.onConflict || 'abort', options?.revertId ?? operation?.revertId)
-          if (!redo.ok) return { ...redo, error: redo.code || 'REDO_FAILED' }
-          operationsRef.current.delete(sessionId)
+          if (!redo.ok) {
+            if (options?.filesOnly || options?.revertId !== undefined || operation) {
+              return { ...redo, error: redo.code || 'REDO_FAILED' }
+            }
+          } else {
+            operationsRef.current.delete(sessionId)
+          }
         } catch (err) {
-          if (!(err instanceof RevertApiError) || err.code !== 'NO_RECORD_FOR_TURN' ||
-              options?.revertId !== undefined || operationsRef.current.has(sessionId)) {
-            const code = err instanceof RevertApiError ? err.code : 'REDO_FAILED'
+          const code = err instanceof RevertApiError ? err.code : 'REDO_FAILED'
+          const allowConversationUnrevert =
+            !options?.filesOnly &&
+            options?.revertId === undefined &&
+            !operationsRef.current.has(sessionId) &&
+            (code === 'NO_RECORD_FOR_TURN' || code === 'CONFLICT')
+          if (!allowConversationUnrevert) {
             return { ok: false, error: code, code }
           }
         }
-      }
        if (options?.filesOnly) {
-         await loadSessionData(sessionId)
+         await loadSessionData(sessionId, { fresh: true })
          return { ok: true }
        }
        const updatedSession = await api.unrevertSession(sessionId)
       onSessionUpdate?.(sessionId, { revert: undefined })
-      await loadSessionData(sessionId)
+      await loadSessionData(sessionId, { fresh: true })
       return { ok: true, session: updatedSession }
     } catch (err) {
       console.error('Failed to unrevert session:', err)
@@ -213,7 +222,18 @@ export function useChatRevert({
       revertingRef.current = false
       setReverting(false)
     }
-  }, [sessionId, loadSessionData, onSessionUpdate, clearAutoRecoveryTimer, revertingRef])
+  }, [
+    sessionId,
+    loadSessionData,
+    onSessionUpdate,
+    clearAutoRecoveryTimer,
+    commitSessionStatus,
+    sessionBusyRef,
+    sessionStatusRef,
+    setError,
+    userAbortedRef,
+    revertingRef,
+  ])
 
   return {
     reverting,

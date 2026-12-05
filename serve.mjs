@@ -8,6 +8,8 @@ import { execSync, execFile } from 'node:child_process'
 import { handleHostApi } from './host-api.mjs'
 import { edgeLaunchArgs, resolveEdgeExecutable, OPENCODE5173_APP_ID } from './pwa-launch.mjs'
 import { createJumpTicketStore, injectJumpTicketIntoHtml, isPrefetchRequest } from './jump-guard.mjs'
+import { readDaemonAuthHeader } from './daemon-auth.mjs'
+import { startAutoUpdateScheduler, stopAutoUpdateScheduler } from './opencode-updater.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DIST_DIR = path.join(__dirname, 'dist')
@@ -189,7 +191,10 @@ const server = http.createServer((req, res) => {
   // Same-origin reverse proxy to OpenCode daemon (127.0.0.1:5001)
   if (reqPath === '/opencode-proxy' || reqPath.startsWith('/opencode-proxy/')) {
     const targetPath = req.url.replace(/^\/opencode-proxy/, '') || '/'
-    const isSse = reqPath === '/opencode-proxy/global/event' || (req.headers['accept'] && req.headers['accept'].includes('text/event-stream'))
+    const isSse =
+      reqPath === '/opencode-proxy/global/event' ||
+      reqPath === '/opencode-proxy/api/event' ||
+      (req.headers['accept'] && req.headers['accept'].includes('text/event-stream'))
     const start = Date.now()
 
     if (req.method === 'OPTIONS') {
@@ -205,6 +210,10 @@ const server = http.createServer((req, res) => {
     const proxyHeaders = { ...req.headers, host: '127.0.0.1:5001' }
     delete proxyHeaders['connection']
     delete proxyHeaders['accept-encoding']
+    const authHeader = readDaemonAuthHeader()
+    if (authHeader && !proxyHeaders['authorization']) {
+      proxyHeaders['authorization'] = authHeader
+    }
 
     const proxyReq = http.request(
       {
@@ -290,6 +299,8 @@ const server = http.createServer((req, res) => {
   if (
     reqPath.startsWith('/api/revert/') ||
     reqPath.startsWith('/api/swarm/') ||
+    reqPath === '/api/opencode-update' ||
+    reqPath.startsWith('/api/opencode-update/') ||
     reqPath === '/api/git-revert' ||
     reqPath === '/api/external-file-rollback' ||
     reqPath === '/api/git-checkpoint' ||
@@ -331,7 +342,7 @@ const server = http.createServer((req, res) => {
         const safeName = path.basename(filename).replace(/[^a-zA-Z0-9._-]/g, '_') || 'image.png'
 
         // 1. Write to /home/workdir/attachments/<filename> (for xAI/Grok native reading habit)
-        const workdir = '/home/workdir/attachments'
+        const workdir = process.platform === 'win32' ? path.resolve(__dirname, '..', 'attachments') : '/home/workdir/attachments'
         try {
           if (!fs.existsSync(workdir)) {
             fs.mkdirSync(workdir, { recursive: true })
@@ -343,7 +354,7 @@ const server = http.createServer((req, res) => {
         }
 
         // 2. Also write to projects/APISpace/attachments/<filename>
-        const projectDir = '/home/developer/projects/APISpace/attachments'
+        const projectDir = process.platform === 'win32' ? path.resolve(__dirname, '..', 'attachments') : '/home/developer/projects/APISpace/attachments'
         try {
           if (!fs.existsSync(projectDir)) {
             fs.mkdirSync(projectDir, { recursive: true })
@@ -516,7 +527,7 @@ function fetchViaProxy(targetUrl, headers = {}, proxyUrl, signal) {
         }
 
         const transport = isHttps ? https : http
-        const agent = isHttps ? new https.Agent({ socket }) : new http.Agent({ socket })
+        const agent = isHttps ? new https.Agent({ socket }) : new http.Agent({ socket }); const destroyAgent = () => { try { agent.destroy() } catch {} }
         const req = transport.request({
           host: target.hostname,
           port,
@@ -545,7 +556,7 @@ function fetchViaProxy(targetUrl, headers = {}, proxyUrl, signal) {
           cleanup()
           reject(err)
         })
-        req.end()
+        req.setTimeout(15000, () => { req.destroy(new Error('Proxy request timeout')) }); req.on('close', destroyAgent); req.end()
       })
 
       connectReq.on('error', (err) => {
@@ -857,7 +868,7 @@ function fetchViaProxy(targetUrl, headers = {}, proxyUrl, signal) {
       req.on('data', chunk => { body += chunk })
       req.on('end', () => {
         try {
-          fs.writeFileSync(mapFile, body, 'utf8')
+          JSON.parse(body); const tmpMap = `${mapFile}.tmp.${process.pid}.${Date.now()}`; fs.writeFileSync(tmpMap, body, 'utf8'); fs.renameSync(tmpMap, mapFile)
           res.writeHead(200, {
             'Content-Type': 'application/json',
             'Access-Control-Allow-Origin': '*',
@@ -891,7 +902,11 @@ function fetchViaProxy(targetUrl, headers = {}, proxyUrl, signal) {
   }
 
   if (reqPath === '/') reqPath = '/index.html'
-  let filePath = path.join(DIST_DIR, reqPath)
+  const distRoot = path.resolve(DIST_DIR)
+  let filePath = path.resolve(distRoot, reqPath.replace(/^\/+/, ''))
+  if (filePath !== distRoot && !filePath.startsWith(distRoot + path.sep)) {
+    filePath = path.join(distRoot, 'index.html')
+  }
 
   if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
     filePath = path.join(DIST_DIR, 'index.html')
@@ -925,4 +940,8 @@ function fetchViaProxy(targetUrl, headers = {}, proxyUrl, signal) {
 
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`OpenCode Companion server running on port ${PORT}`)
+  const scheduleInfo = startAutoUpdateScheduler()
+  console.log(
+    `[opencode-updater] Scheduler active (interval=${scheduleInfo.checkIntervalMs}ms, autoUpdate=${scheduleInfo.autoUpdate})`,
+  )
 })

@@ -92,6 +92,7 @@ export function ConfirmUndoModal({
   const [selectedModeIndex, setSelectedModeIndex] = useState<number>(0)
   const [onConflict, setOnConflict] = useState<RevertConflictPolicy>('abort')
   const [isPending, setIsPending] = useState(false)
+  const [hasExecAttempt, setHasExecAttempt] = useState(false)
   const pendingRef = useRef(false)
   const wasReverting = useRef(false)
   const busy = isReverting || isPending
@@ -135,6 +136,7 @@ export function ConfirmUndoModal({
       setSelectedModeIndex(previewFailed ? 1 : 0)
       setOnConflict('abort')
       setIsPending(false)
+      setHasExecAttempt(false)
       pendingRef.current = false
     }
   }, [isOpen, previewFailed])
@@ -157,6 +159,7 @@ export function ConfirmUndoModal({
   const submit = useCallback((mode: RevertMode) => {
     if (isReverting || pendingRef.current) return
     if ((mode === 'both' || mode === 'code_only') && (previewFailed || loading || !plan)) return
+    setHasExecAttempt(true)
     pendingRef.current = true
     setIsPending(true)
     onConfirm(mode, onConflict)
@@ -399,7 +402,7 @@ export function ConfirmUndoModal({
           )}
         </div>
 
-        {error ? (
+        {error && (currentMode.affectsFiles || !previewFailed || hasExecAttempt) ? (
           <div className="px-5 py-2 text-[11px] text-rose-300 border-t border-rose-900/40 bg-rose-950/40">
             {error}
           </div>

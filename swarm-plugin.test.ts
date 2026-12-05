@@ -257,7 +257,7 @@ describe('z-swarm-orchestrator pure helpers', () => {
     const coordPrompt = buildSwarmSystemPrompt({ role: 'coordinator', swarmId: 's1', title: 'Test' })
     assert.match(coordPrompt, /<swarm_coordinator/)
     assert.ok(coordPrompt.includes(SWARM_OPEN_BOARD_LINK))
-    assert.match(coordPrompt, /gemini-4-hydrogen/)
+    assert.match(coordPrompt, /swarm\(\{\s*action:\s*"models"\s*\}\)/)
     assert.match(
       buildSwarmSystemPrompt({ role: 'worker', memberName: 'alpha', swarmId: 's1', workspaceDir: '/tmp/wt' }),
       /<swarm_worker name="alpha"/,

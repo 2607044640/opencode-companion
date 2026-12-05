@@ -139,8 +139,11 @@ export const SIDE_QUESTION_PERMISSION_RULES: readonly PermissionRule[] = [
 export const SIDE_QUESTION_DISABLED_TOOLS: Readonly<Record<string, boolean>> = {
   edit: false,
   write: false,
+  patch: false,
   apply_patch: false,
   bash: false,
+  shell: false,
+  execute: false,
   task: false,
   todowrite: false,
   question: false,

@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { Sidebar } from './components/layout/Sidebar'
 import { Header } from './components/layout/Header'
+import { OpencodeUpdateBanner } from './components/layout/OpencodeUpdateBanner'
 import { ChatTimeline } from './components/chat/ChatTimeline'
 import { PromptInput, type DraftInjection } from './components/chat/PromptInput'
 import { SessionRevertDock } from './components/chat/SessionRevertDock'
@@ -212,8 +213,10 @@ export default function App() {
           .filter(([_, s]) => s && (s.type === 'busy' || s.type === 'retry'))
           .map(([id]) => id)
         setBusySessionIds((prev) => {
-          const merged = new Set([...prev, ...daemonBusyIds])
-          return Array.from(merged)
+          if (prev.length === daemonBusyIds.length && prev.every((id, i) => id === daemonBusyIds[i])) {
+            return prev
+          }
+          return daemonBusyIds
         })
       } catch {}
     }
@@ -1164,6 +1167,7 @@ export default function App() {
             }
           }}
         >
+          <OpencodeUpdateBanner isZh={isZh} />
           {!isZenMode && isHeaderVisible && (
             <Header
               projects={projects}

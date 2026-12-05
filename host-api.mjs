@@ -5,6 +5,7 @@ import { skillScan, resolveSkillWorkspace } from './skill-discovery.mjs'
 import { openInVSCode, openInExplorer } from './vscode-launcher.mjs'
 import { handleRevertApi } from './host-revert.mjs'
 import { handleSwarmApi } from './swarm-host-api.mjs'
+import { handleUpdaterApi } from './opencode-updater.mjs'
 
 const PROJECTS_ROOT = process.env.PROJECTS_ROOT || '/workspace/projects/'
 const PROJECTS_JAIL_ROOT = '/home/developer/projects'
@@ -172,8 +173,8 @@ function mapKnownJailPathToWindows(rawPath) {
     mapped = '/home/developer/' + mapped
   }
   for (const m of JAIL_TO_WIN_WORKSPACE_MAPPINGS) {
-    if (mapped.startsWith(m.jail)) {
-      mapped = mapped.replace(m.jail, m.win)
+    if (mapped === m.jail || mapped.startsWith(`${m.jail}/`)) {
+      mapped = m.win + mapped.slice(m.jail.length)
       break
     }
   }
@@ -865,6 +866,7 @@ export function readFileFromWorkspace(rawPath, options = {}) {
 export async function handleHostApi(req, res) {
   if (await handleRevertApi(req, res)) return true
   if (await handleSwarmApi(req, res)) return true
+  if (await handleUpdaterApi(req, res)) return true
   const rawUrl = req.url || ''
   const queryAt = rawUrl.indexOf('?')
   const url = queryAt >= 0 ? rawUrl.slice(0, queryAt) : rawUrl

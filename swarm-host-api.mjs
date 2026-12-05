@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { isSensitiveGitPath, resolveRollbackDiskPath } from './host-api.mjs'
+import { readDaemonAuthHeader } from './daemon-auth.mjs'
 
 const MAX_BODY_BYTES = 1_000_000
 const DEFAULT_DAEMON_BASE_URL = 'http://127.0.0.1:5001'
@@ -302,17 +303,124 @@ function updateSessionIndex(swarmRoot, sessionId, swarmId, memberName) {
   atomicWriteJson(indexFile, idx)
 }
 
+const daemonModeCache = new Map()
+
+async function detectDaemonApiMode(fetchImpl, daemonBaseUrl, authHeader) {
+  const cached = daemonModeCache.get(daemonBaseUrl)
+  if (cached && Date.now() - cached.checkedAt < 10_000) {
+    return cached.mode
+  }
+  try {
+    const res = await fetchImpl(new URL('/api/info', daemonBaseUrl).toString(), {
+      method: 'GET',
+      headers: authHeader ? { Authorization: authHeader } : undefined,
+      signal: AbortSignal.timeout(2500),
+    })
+    if (res) {
+      const ct = res.headers?.get?.('content-type') || ''
+      if (res.ok && ct.toLowerCase().includes('json')) {
+        const payload = await res.json().catch(() => null)
+        if (payload && typeof payload.version === 'string' && !payload.version.startsWith('1.')) {
+          daemonModeCache.set(daemonBaseUrl, { mode: 'v2', checkedAt: Date.now() })
+          return 'v2'
+        }
+      }
+      daemonModeCache.set(daemonBaseUrl, { mode: 'v1', checkedAt: Date.now() })
+      return 'v1'
+    }
+  } catch {
+    // Transient network error: return fallback without poisoning the mode cache
+  }
+  return 'v1'
+}
+
+function mapV1CallToV2(pathname, query, body) {
+  let nextPath = pathname
+  const nextQuery = { ...query }
+  let nextBody = body
+
+  if (nextQuery.directory) {
+    nextQuery['location[directory]'] = nextQuery.directory
+    delete nextQuery.directory
+  }
+
+  if (pathname === '/session') {
+    nextPath = '/api/session'
+    if (body && typeof body === 'object') {
+      const { parentID, ...rest } = body
+      nextBody = {
+        ...rest,
+        ...(nextQuery['location[directory]'] ? { location: { directory: nextQuery['location[directory]'] } } : {}),
+        metadata: {
+          ...(rest.metadata && typeof rest.metadata === 'object' ? rest.metadata : {}),
+          ...(parentID ? { parentID } : {}),
+        },
+      }
+    }
+  } else {
+    const promptMatch = pathname.match(/^\/session\/([^/]+)\/prompt_async$/)
+    const abortMatch = pathname.match(/^\/session\/([^/]+)\/abort$/)
+    if (promptMatch) {
+      nextPath = `/api/session/${promptMatch[1]}/prompt`
+      if (body && typeof body === 'object') {
+        const text = Array.isArray(body.parts)
+          ? body.parts
+              .filter((p) => p && p.type === 'text' && typeof p.text === 'string')
+              .map((p) => p.text)
+              .join('\n')
+          : typeof body.text === 'string'
+            ? body.text
+            : ''
+        nextBody = {
+          text,
+        }
+      }
+    } else if (abortMatch) {
+      nextPath = `/api/session/${abortMatch[1]}/interrupt`
+    }
+  }
+
+  return { pathname: nextPath, query: nextQuery, body: nextBody }
+}
+
 async function daemonRequest(fetchImpl, daemonBaseUrl, pathname, { method = 'GET', query = {}, body } = {}) {
-  const url = new URL(pathname, daemonBaseUrl)
-  for (const [k, v] of Object.entries(query)) {
+  const authHeader = readDaemonAuthHeader()
+  const useBuiltinFetch = !fetchImpl || fetchImpl === globalThis.fetch
+  const mode = useBuiltinFetch ? await detectDaemonApiMode(fetchImpl, daemonBaseUrl, authHeader) : 'v1'
+
+  if (mode === 'v2') {
+    const promptMatch = pathname.match(/^\/session\/([^/]+)\/prompt_async$/)
+    if (promptMatch) {
+      if (body?.agent) {
+        await daemonRequest(fetchImpl, daemonBaseUrl, `/api/session/${promptMatch[1]}/agent`, {
+          method: 'POST',
+          body: { agent: body.agent },
+        }).catch(() => {})
+      }
+      if (body?.model?.modelID && body?.model?.providerID) {
+        await daemonRequest(fetchImpl, daemonBaseUrl, `/api/session/${promptMatch[1]}/model`, {
+          method: 'POST',
+          body: { model: { id: body.model.modelID, providerID: body.model.providerID } },
+        }).catch(() => {})
+      }
+    }
+  }
+
+  const mapped = mode === 'v2' ? mapV1CallToV2(pathname, query, body) : { pathname, query, body }
+  const url = new URL(mapped.pathname, daemonBaseUrl)
+  for (const [k, v] of Object.entries(mapped.query)) {
     if (v !== undefined && v !== null && String(v) !== '') {
       url.searchParams.set(k, String(v))
     }
   }
+  const headers = {}
+  if (authHeader) headers['Authorization'] = authHeader
+  if (mapped.body !== undefined) headers['Content-Type'] = 'application/json'
+
   const res = await fetchImpl(url.toString(), {
     method,
-    headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    headers: Object.keys(headers).length > 0 ? headers : undefined,
+    body: mapped.body !== undefined ? JSON.stringify(mapped.body) : undefined,
     signal: AbortSignal.timeout(15000),
   })
   const text = await res.text()
@@ -329,6 +437,9 @@ async function daemonRequest(fetchImpl, daemonBaseUrl, pathname, { method = 'GET
       (parsed && typeof parsed === 'object' && (parsed.error?.message || parsed.error || parsed.message)) ||
       (typeof parsed === 'string' ? parsed : res.statusText)
     throw new Error(`Daemon ${method} ${url.pathname} failed (${res.status}): ${msg}`)
+  }
+  if (mode === 'v2' && parsed && typeof parsed === 'object' && 'data' in parsed && !Array.isArray(parsed)) {
+    return parsed.data
   }
   return parsed
 }
@@ -476,7 +587,11 @@ export async function handleSwarmApi(req, res, deps = {}) {
       debounceTimer = setTimeout(() => {
         if (closed) return
         const payload = JSON.stringify({ swarmId: changedSwarmId || filterSwarmId || '*', ts: Date.now() })
-        res.write(`event: swarm.changed\ndata: ${payload}\n\n`)
+        try {
+          res.write(`event: swarm.changed\ndata: ${payload}\n\n`)
+        } catch {
+          cleanup()
+        }
       }, 150)
     }
 
@@ -505,7 +620,11 @@ export async function handleSwarmApi(req, res, deps = {}) {
 
     const pingTimer = setInterval(() => {
       if (!closed) {
-        res.write(': ping\n\n')
+        try {
+          res.write(': ping\n\n')
+        } catch {
+          cleanup()
+        }
       }
     }, 20000)
 
@@ -678,29 +797,36 @@ export async function handleSwarmApi(req, res, deps = {}) {
       }
 
       const woken = []
+      const wakeErrors = []
       for (const targetName of wakeSet) {
         const m = members[targetName]
         if (!m || !m.session_id || m.killed) continue
         const prompt = `[swarm] New user board message #${record.seq}${channel !== 'main' ? ` in #${channel}` : ''}: "${text}"\nCall read_board({ since: ${Number(m.last_read_seq) || 0} }) and respond as ${targetName}.`
-        await daemonRequest(fetchImpl, daemonBaseUrl, `/session/${encodeURIComponent(m.session_id)}/prompt_async`, {
-          method: 'POST',
-          query: m.workspace_dir ? { directory: m.workspace_dir } : {},
-          body: {
-            parts: [{ type: 'text', text: prompt }],
-            agent: 'build',
-            ...(m.pinned_model ? { model: m.pinned_model } : {}),
-          },
-        }).catch(() => {})
-        m.last_nudged_seq = Math.max(Number(m.last_nudged_seq) || 0, record.seq)
-        m.state = 'working'
-        m.updated_at = new Date().toISOString()
-        woken.push(targetName)
+        try {
+          await daemonRequest(fetchImpl, daemonBaseUrl, `/session/${encodeURIComponent(m.session_id)}/prompt_async`, {
+            method: 'POST',
+            query: m.workspace_dir ? { directory: m.workspace_dir } : {},
+            body: {
+              parts: [{ type: 'text', text: prompt }],
+              agent: 'build',
+              ...(m.pinned_model ? { model: m.pinned_model } : {}),
+            },
+          })
+          m.last_nudged_seq = Math.max(Number(m.last_nudged_seq) || 0, record.seq)
+          m.state = 'working'
+          m.updated_at = new Date().toISOString()
+          woken.push(targetName)
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err)
+          console.error(`[swarm-host-api] failed waking ${targetName}:`, msg)
+          wakeErrors.push({ target: targetName, error: msg })
+        }
       }
       if (woken.length > 0) {
         atomicWriteJson(membersFile, membersData)
       }
 
-      sendJson(res, 200, { ok: true, message: record, woken })
+      sendJson(res, 200, { ok: true, message: record, woken, ...(wakeErrors.length > 0 ? { wakeErrors } : {}) })
       return true
     }
 
@@ -820,17 +946,28 @@ export async function handleSwarmApi(req, res, deps = {}) {
         updateSessionIndex(swarmRoot, created.id, swarmId, rawName)
 
         const starterMsg = `[swarm] You have been added to Swarm "${membersData.title}" as worker "${rawName}".\nAssignment (#${briefPost.seq}):\n${brief}\n\nPost updates to @coordinator via post_message and park with swarm_wait when waiting.`
-        await daemonRequest(fetchImpl, daemonBaseUrl, `/session/${encodeURIComponent(created.id)}/prompt_async`, {
-          method: 'POST',
-          query: workspaceDir ? { directory: workspaceDir } : {},
-          body: {
-            parts: [{ type: 'text', text: starterMsg }],
-            agent: 'build',
-            ...(pinnedModel ? { model: pinnedModel } : {}),
-          },
-        }).catch(() => {})
+        let promptError = ''
+        try {
+          await daemonRequest(fetchImpl, daemonBaseUrl, `/session/${encodeURIComponent(created.id)}/prompt_async`, {
+            method: 'POST',
+            query: workspaceDir ? { directory: workspaceDir } : {},
+            body: {
+              parts: [{ type: 'text', text: starterMsg }],
+              agent: 'build',
+              ...(pinnedModel ? { model: pinnedModel } : {}),
+            },
+          })
+        } catch (err) {
+          promptError = err instanceof Error ? err.message : String(err)
+          console.error(`[swarm-host-api] failed sending starter prompt to ${rawName}:`, promptError)
+        }
 
-        sendJson(res, 200, { ok: true, worker: membersData.members[rawName], message: briefPost })
+        sendJson(res, 200, {
+          ok: true,
+          worker: membersData.members[rawName],
+          message: briefPost,
+          ...(promptError ? { promptError } : {}),
+        })
         return true
       }
 

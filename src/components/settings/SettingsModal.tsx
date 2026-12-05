@@ -69,9 +69,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
   const isZh = lang === 'zh-CN'
 
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab || 'appearance')
-  const [autoAccept, setAutoAccept] = useState(false)
-  const [expandShell, setExpandShell] = useState(false)
-  const [expandEdit, setExpandEdit] = useState(false)
 
   useEffect(() => {
     if (isOpen && initialTab) {
@@ -82,6 +79,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
   // Daemon / Application state
   const [testingHealth, setTestingHealth] = useState(false)
   const [healthStatus, setHealthStatus] = useState<string | null>(null)
+  const [daemonInfo, setDaemonInfo] = useState<{ version: string; mode: string } | null>(null)
+  const [updateStatus, setUpdateStatus] = useState<any | null>(null)
+  const [checkingUpdate, setCheckingUpdate] = useState(false)
   const [authToken, setAuthTokenState] = useState(getAuthToken())
 
   // Shortcuts / Customizations state
@@ -99,6 +99,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
   useEffect(() => {
     if (isOpen) {
       api.getProviders().then(setProviders).catch(() => {})
+      api.getDaemonInfo().then((info) => {
+        if (info?.ok) setDaemonInfo({ version: info.version, mode: info.mode })
+      }).catch(() => {})
+      api.getOpencodeUpdateStatus().then(setUpdateStatus).catch(() => {})
     }
   }, [isOpen])
 
@@ -813,20 +817,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                   </select>
                 </div>
 
-                {/* Auto Accept Permissions */}
-                <div className="flex items-center justify-between py-2 border-t border-zinc-800">
-                  <div>
-                    <div className="text-xs text-zinc-300 font-medium">{t.settings.autoAcceptLabel}</div>
-                    <div className="text-[11px] text-zinc-500">{t.settings.autoAcceptDesc}</div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={autoAccept}
-                    onChange={(e) => setAutoAccept(e.target.checked)}
-                    className="w-4 h-4 rounded bg-zinc-800 border-zinc-700 text-blue-600 focus:ring-0 cursor-pointer"
-                  />
-                </div>
-
                 {/* Show Reasoning Summaries */}
                 <div className="flex items-center justify-between py-2 border-t border-zinc-800">
                   <div>
@@ -865,28 +855,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                     type="checkbox"
                     checked={prefs.autoCollapseResponse ?? true}
                     onChange={(e) => updatePreferences({ autoCollapseResponse: e.target.checked })}
-                    className="w-4 h-4 rounded bg-zinc-800 border-zinc-700 text-blue-600 focus:ring-0 cursor-pointer"
-                  />
-                </div>
-
-                {/* 10-Minute Relay Quota Auto Refresh */}
-                <div className="flex items-center justify-between py-2 border-t border-zinc-800">
-                  <div>
-                    <div className="text-xs text-zinc-300 font-medium">
-                      {tr('每 10 分钟自动刷新中转站额度', 'Auto-refresh relay quota every 10 minutes', 'Relay-Guthaben alle 10 Minuten aktualisieren')}
-                    </div>
-                    <div className="text-[11px] text-zinc-500">
-                      {tr(
-                        '默认禁用。开启后，在伴侣端打开且前台处于活跃状态时，每 10 分钟自动刷新各中转站最新额度并记录走势点',
-                        'Disabled by default. When enabled, auto-refreshes relay quota every 10 minutes when the app is active and in foreground',
-                        'Standardmäßig deaktiviert. Wenn aktiviert, wird das Guthaben alle 10 Minuten aktualisiert'
-                      )}
-                    </div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={Boolean(prefs.autoRefreshRelayQuota)}
-                    onChange={(e) => updatePreferences({ autoRefreshRelayQuota: e.target.checked })}
                     className="w-4 h-4 rounded bg-zinc-800 border-zinc-700 text-blue-600 focus:ring-0 cursor-pointer"
                   />
                 </div>
@@ -968,28 +936,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                   />
                 </div>
 
-                {/* Fold Nav Rail Top Buttons into Bottom Menu */}
-                <div className="flex items-center justify-between py-2 border-t border-zinc-800">
-                  <div>
-                    <div className="text-xs text-zinc-300 font-medium">
-                      {tr('折叠左上角导航按钮至左下角', 'Fold Nav Rail Top Buttons into Bottom Menu', 'Obere Navigations-Buttons ins untere Menü')}
-                    </div>
-                    <div className="text-[11px] text-zinc-500">
-                      {tr(
-                        '收起侧边栏时，将左上角的展开侧栏、看板与顶部栏按钮隐藏，并折叠收纳进左下角“···”快捷菜单中',
-                        'When sidebar is collapsed, hide top navigation buttons (sidebar toggle, board, top bar) and fold them into the bottom-left "···" shortcut menu',
-                        'Versteckt obere Navigationsschaltflächen bei eingeklappter Seitenleiste und bündelt sie im "···"-Menü'
-                      )}
-                    </div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={prefs.collapseNavRailTopButtons ?? false}
-                    onChange={(e) => updatePreferences({ collapseNavRailTopButtons: e.target.checked })}
-                    className="w-4 h-4 rounded bg-zinc-800 border-zinc-700 text-blue-600 focus:ring-0 cursor-pointer"
-                  />
-                </div>
-
                 {/* Show Timeline Quick-Jump Buttons */}
                 <div className="flex items-center justify-between py-2 border-t border-zinc-800">
                   <div>
@@ -1014,28 +960,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                     type="checkbox"
                     checked={prefs.showTimelineZoomWidget ?? false}
                     onChange={(e) => updatePreferences({ showTimelineZoomWidget: e.target.checked })}
-                    className="w-4 h-4 rounded bg-zinc-800 border-zinc-700 text-blue-600 focus:ring-0 cursor-pointer"
-                  />
-                </div>
-
-                {/* Stealth UI Chrome Mode (Prompt, Sidebar & Topbar) */}
-                <div className="flex items-center justify-between py-2 border-t border-zinc-800">
-                  <div>
-                    <div className="text-xs text-zinc-300 font-medium">
-                      {tr('全局界面半隐形悬浮显现 (沉浸阅读)', 'Stealth UI Chrome (Dim when idle)', 'Transparente Benutzeroberfläche')}
-                    </div>
-                    <div className="text-[11px] text-zinc-500">
-                      {tr(
-                        '平时将输入框、左侧栏与上方顶栏保持半透明隐形（透明度更低更沉浸），鼠标移入或聚焦时完全显现，减少视觉干扰',
-                        'Keep prompt input, left sidebar, and top header semi-translucent when idle (lower opacity for deeper immersion); fully reveals on mouse hover or focus to minimize visual distraction',
-                        'Eingabeleiste, Seitenleiste und obere Leiste im Ruhezustand transparent halten; wird bei Mauszeigerkontakt oder Fokus vollständig sichtbar'
-                      )}
-                    </div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={Boolean(prefs.translucentUiChrome ?? prefs.translucentPromptInput)}
-                    onChange={(e) => updatePreferences({ translucentUiChrome: e.target.checked, translucentPromptInput: e.target.checked })}
                     className="w-4 h-4 rounded bg-zinc-800 border-zinc-700 text-blue-600 focus:ring-0 cursor-pointer"
                   />
                 </div>
@@ -1080,33 +1004,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                   />
                 </div>
 
-                {/* Expand Shell Tool Parts */}
-                <div className="flex items-center justify-between py-2 border-t border-zinc-800">
-                  <div>
-                    <div className="text-xs text-zinc-300 font-medium">{t.settings.expandShellLabel}</div>
-                    <div className="text-[11px] text-zinc-500">{t.settings.expandShellDesc}</div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={expandShell}
-                    onChange={(e) => setExpandShell(e.target.checked)}
-                    className="w-4 h-4 rounded bg-zinc-800 border-zinc-700 text-blue-600 focus:ring-0 cursor-pointer"
-                  />
-                </div>
-
-                {/* Expand Edit Tool Parts */}
-                <div className="flex items-center justify-between py-2 border-t border-zinc-800">
-                  <div>
-                    <div className="text-xs text-zinc-300 font-medium">{t.settings.expandEditLabel}</div>
-                    <div className="text-[11px] text-zinc-500">{t.settings.expandEditDesc}</div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={expandEdit}
-                    onChange={(e) => setExpandEdit(e.target.checked)}
-                    className="w-4 h-4 rounded bg-zinc-800 border-zinc-700 text-blue-600 focus:ring-0 cursor-pointer"
-                  />
-                </div>
               </div>
             )}
 
@@ -1124,8 +1021,54 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                       Active (WSL2)
                     </span>
                   </div>
-                  <div className="text-[11px] text-zinc-400 font-mono bg-[#0e1014] p-2.5 rounded-lg border border-[#21242b]">
-                    {BASE_URL}
+                  <div className="text-[11px] text-zinc-400 font-mono bg-[#0e1014] p-2.5 rounded-lg border border-[#21242b] space-y-1">
+                    <div>{BASE_URL}</div>
+                    {daemonInfo && (
+                      <div className="text-sky-300">
+                        OpenCode v{daemonInfo.version} ({daemonInfo.mode.toUpperCase()})
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Auto-Update Status Row */}
+                  <div className="pt-2 border-t border-[#22252e] space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-medium text-zinc-300">
+                        {isZh ? 'OpenCode 自动更新 (启动 + 每日)' : 'OpenCode Auto-Update'}
+                      </span>
+                      <span className="text-[11px] font-mono text-zinc-400">
+                        {updateStatus?.state === 'error'
+                          ? 'ERROR'
+                          : updateStatus?.currentVersion
+                            ? `v${updateStatus.currentVersion}`
+                            : 'Idle'}
+                      </span>
+                    </div>
+                    {updateStatus?.error && (
+                      <div className="text-[11px] text-rose-300 bg-rose-950/60 border border-rose-500/40 rounded p-2 font-mono break-all">
+                        [{updateStatus.error.phase}] {updateStatus.error.message}
+                      </div>
+                    )}
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={checkingUpdate}
+                        onClick={async () => {
+                          setCheckingUpdate(true)
+                          try {
+                            const res = await api.triggerOpencodeUpdateCheck({ force: true })
+                            if (res?.status) setUpdateStatus(res.status)
+                            window.dispatchEvent(new Event('opencode:update-status-refresh'))
+                          } finally {
+                            setCheckingUpdate(false)
+                          }
+                        }}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#212530] hover:bg-[#2b3040] text-xs font-medium transition-colors border border-zinc-700 cursor-pointer disabled:opacity-50"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${checkingUpdate ? 'animate-spin' : ''}`} />
+                        <span>{checkingUpdate ? (isZh ? '检查更新中...' : 'Checking...') : (isZh ? '立即检查并更新' : 'Check & Update Now')}</span>
+                      </button>
+                    </div>
                   </div>
 
                   <div className="flex items-center gap-2 pt-1">
