@@ -471,6 +471,9 @@ export function isExplicitUserAbortError(err: any): boolean {
   if (name === 'useraborterror') {
     return true
   }
+  if (name === 'aborted' && (msg === 'user' || dataMsg === 'user')) {
+    return true
+  }
   if (
     msg === 'user abort' ||
     msg === 'user aborted' ||
@@ -1304,6 +1307,7 @@ export const api = {
       })
       const data = rawV2?.data || rawV2
       if (data?.revert) return normalizeSession(data)
+      if (data?.messageID) return normalizeSession({ id: sessionID, revert: data })
       return this.getSession(sessionID).catch(() => normalizeSession({ id: sessionID, revert: { messageID } }))
     } catch (err) {
       if (err instanceof ApiError && err.message === 'HTML_SPA_FALLBACK') {

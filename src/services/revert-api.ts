@@ -40,7 +40,13 @@ export interface RevertApplyResult {
 }
 
 export interface RevertStatus {
-  recorder?: { alive?: boolean; ageSec?: number | null; version?: number | null }
+  recorder?: {
+    alive?: boolean
+    standby?: boolean
+    state?: 'active' | 'standby' | 'offline'
+    ageSec?: number | null
+    version?: number | null
+  }
   store?: { bytes?: number; entries?: number }
   mounts?: string[]
   [key: string]: unknown

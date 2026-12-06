@@ -123,6 +123,8 @@ export interface TranslationDictionary {
     floatingDiffViewDesc: string
     autoGitCheckpointLabel: string
     autoGitCheckpointDesc: string
+    autoSendGoOnLabel: string
+    autoSendGoOnDesc: string
     expandShellLabel: string
     expandShellDesc: string
     expandEditLabel: string
@@ -326,6 +328,8 @@ export const translations: Record<SupportedLanguage, TranslationDictionary> = {
       floatingDiffViewDesc: '打开文件 diff 时使用居中悬浮面板，而不是右侧侧栏。关闭后恢复右侧抽屉。',
       autoGitCheckpointLabel: '对话结束后自动 Git Checkpoint',
       autoGitCheckpointDesc: '本轮有工作区改动时本地提交（不推送）；空 diff / 纯问答跳过。密钥与 .env 永不入库。设置仅保存在本机。',
+      autoSendGoOnLabel: '自动发送 go on 续传',
+      autoSendGoOnDesc: '开启后，当模型中途断连或输出被截断时自动发送 go on 继续生成；关闭后将停止自动发送 go on。',
       expandShellLabel: '默认展开 Shell 工具详情',
       expandShellDesc: '在时间线中默认展开终端命令输出详情',
       expandEditLabel: '默认展开文件修改详情',
@@ -527,6 +531,8 @@ export const translations: Record<SupportedLanguage, TranslationDictionary> = {
       floatingDiffViewDesc: 'Show file diffs in a centered floating UI instead of the right sidebar. Turn off to restore the drawer.',
       autoGitCheckpointLabel: 'Auto Git checkpoint after each turn',
       autoGitCheckpointDesc: 'When a turn changes workspace files, create a local commit (never push). Skip empty diffs. Secrets and .env are never staged. This toggle stays in local preferences.',
+      autoSendGoOnLabel: 'Auto-send "go on" on interruption',
+      autoSendGoOnDesc: 'When enabled, automatically sends "go on" if a response is cut off or interrupted mid-turn. Turn off to stop automatic "go on" prompts.',
       expandShellLabel: 'Expand Shell tool output by default',
       expandShellDesc: 'Always expand terminal command output in the timeline',
       expandEditLabel: 'Expand file edit details by default',
@@ -728,6 +734,8 @@ export const translations: Record<SupportedLanguage, TranslationDictionary> = {
       floatingDiffViewDesc: 'Zeigt Dateidiffs in einem zentrierten Overlay statt in der rechten Seitenleiste. Deaktivieren, um die Schublade zu behalten.',
       autoGitCheckpointLabel: 'Nach jeder Runde automatisch Git-Checkpoint',
       autoGitCheckpointDesc: 'Bei Arbeitskopie-Änderungen lokalen Commit erstellen (kein Push). Leere Diffs überspringen. Geheimnisse und .env werden nie gestaged. Einstellung bleibt lokal.',
+      autoSendGoOnLabel: 'Automatisch „go on“ bei Unterbrechung senden',
+      autoSendGoOnDesc: 'Sendet bei unterbrochenen Antworten automatisch „go on“ zum Fortsetzen. Ausschalten stoppt automatische „go on“-Nachrichten.',
       expandShellLabel: 'Shell-Tool-Details standardmäßig ausklappen',
       expandShellDesc: 'Befehlsausgaben im Chat standardmäßig ausgeklappt anzeigen',
       expandEditLabel: 'Dateibearbeitungs-Details standardmäßig ausklappen',

@@ -10,6 +10,7 @@ import type {
 } from '../types/opencode'
 import {
   api,
+  getDaemonApiMode,
   normalizeMessageInfo,
   normalizeMessagePart,
   extractRelayErrorMessage,
@@ -54,6 +55,7 @@ import {
 import { useChatRevert } from './useChatRevert'
 import { clearUserStop, isTurnUserStopped, markSystemAbort, markUserStop } from './stop-registry'
 import { isPromotedSideQuestionSeed } from '../utils/side-question-helpers'
+import { usePreferences } from '../utils/preferences'
 
 export type { PromptAttachment }
 
@@ -115,6 +117,9 @@ export function useChatStream(
   const sessionStatusRef = useRef<SessionStatusPayload>({ type: 'idle' })
   const runKnownRef = useRef(false)
   const revertingRef = useRef(false)
+  const { prefs } = usePreferences()
+  const autoSendGoOnRef = useRef(prefs.autoSendGoOn !== false)
+  autoSendGoOnRef.current = prefs.autoSendGoOn !== false
   const reconcilingIdleInFlightRef = useRef<string | null>(null)
   const reconcilingOptionsRef = useRef<{
     abortedByUser?: boolean
@@ -142,6 +147,13 @@ export function useChatStream(
     }
     goOnFlightRef.current = false
   }, [])
+
+  useEffect(() => {
+    if (prefs.autoSendGoOn === false && autoRecoveryState?.mode === 'go_on') {
+      clearAutoRecoveryTimer()
+      setAutoRecoveryState(null)
+    }
+  }, [prefs.autoSendGoOn, autoRecoveryState?.mode, clearAutoRecoveryTimer])
 
   /**
    * Single Stop oracle for every automatic recovery path. Combines the in-hook flag with the
@@ -304,6 +316,11 @@ export function useChatStream(
             }
             const freshTurn = inspectCurrentTurnRecovery(messagesRef.current, GO_ON_TEXT)
             if (freshTurn.turnHasAnyOutput) {
+              if (!autoSendGoOnRef.current) {
+                goOnFlightRef.current = false
+                setAutoRecoveryState(null)
+                return
+              }
               const last = freshTurn.lastAssistantMessage
               const targetModel = freshTurn.rootUserMessage?.info.model || last?.info.model
               void sendPromptRef
@@ -344,13 +361,13 @@ export function useChatStream(
         daemonIdle: !isRunningStatus(sessionStatusRef.current),
         userAborted: userAbortedRef.current,
         sentThisTurn: usedAttempts,
+        sessionError: rawErr,
+        autoSendGoOn: autoSendGoOnRef.current,
         messages: currentMsgs,
         todos: todosRef.current,
       })
 
-      const needsGoOn =
-        verdict.act === 'send' ||
-        (Boolean(rawErr) && !isExplicitUserAbortError(rawErr) && usedAttempts < MAX_AUTO_RECOVERY_ATTEMPTS)
+      const needsGoOn = verdict.act === 'send'
 
       if (needsGoOn) {
         const nextAttempt = usedAttempts + 1
@@ -374,9 +391,11 @@ export function useChatStream(
             isUserStopped() ||
             revertingRef.current ||
             sessionBusyRef.current ||
-            isSendingRef.current
+            isSendingRef.current ||
+            !autoSendGoOnRef.current
           ) {
             goOnFlightRef.current = false
+            setAutoRecoveryState(null)
             return
           }
           const latest = messagesRef.current[messagesRef.current.length - 1]
@@ -393,14 +412,12 @@ export function useChatStream(
             daemonIdle: !isRunningStatus(sessionStatusRef.current),
             userAborted: userAbortedRef.current,
             sentThisTurn: usedAttempts,
+            sessionError: rawErr,
+            autoSendGoOn: autoSendGoOnRef.current,
             messages: messagesRef.current,
             todos: todosRef.current,
           })
-          const stillNeedsGoOn =
-            recheck.act === 'send' ||
-            (Boolean(rawErr) &&
-              !isExplicitUserAbortError(rawErr) &&
-              (!last || last.info.finish !== 'stop' || Boolean(last.info.error)))
+          const stillNeedsGoOn = recheck.act === 'send'
           if (!stillNeedsGoOn) {
             goOnFlightRef.current = false
             setAutoRecoveryState(null)
@@ -421,6 +438,20 @@ export function useChatStream(
             })
         }, 1500)
         return true
+      }
+
+      if (verdict.reason === 'disabled_by_user') {
+        setAutoRecoveryState(null)
+        if (rawErr && !isExplicitUserAbortError(rawErr)) {
+          const errText = extractRelayErrorMessage(rawErr as any) || String(rawErr)
+          commitTerminalError(true)
+          setError(errText)
+          noteTurnEnd('error')
+          return 'terminal'
+        }
+        commitTerminalError(false)
+        setError(null)
+        return false
       }
 
       if (
@@ -458,7 +489,9 @@ export function useChatStream(
     ) => {
       const latest = targetMsgs[targetMsgs.length - 1]
       const turnMsgId = latest?.info.id || '__empty__'
-      const userTurn = [...targetMsgs].reverse().find(message => message.info.role === 'user')
+      const turnInfo = inspectCurrentTurnRecovery(targetMsgs, GO_ON_TEXT)
+      const fallbackUserTurn = [...targetMsgs].reverse().find(message => message.info.role === 'user')
+      const userTurn = turnInfo.rootUserMessage || fallbackUserTurn
       if (userTurn && lastCleanTurnMsgIdRef.current !== turnMsgId) {
         void sealRevertTurn({ sessionId: activeId, userMessageId: userTurn.info.id,
           since: userTurn.info.time.created, until: Date.now() }).then(() => {
@@ -954,6 +987,7 @@ export function useChatStream(
           daemonIdle: true,
           userAborted: userAbortedRef.current,
           sentThisTurn: usedAttempts,
+          autoSendGoOn: autoSendGoOnRef.current,
           messages: messagesRef.current,
           todos: todosRef.current,
         })
@@ -1079,10 +1113,12 @@ export function useChatStream(
         return false
       }
 
-      // Final gate for every automatic resend: a Stop is never overridden by recovery.
-      // Only a real user send (not isAutoRetry) lifts it.
+      // Final gate for every automatic resend: a Stop is never overridden by recovery,
+      // and automatic "go on" respects the user's autoSendGoOn preference.
+      // Only a real user send (not isAutoRetry) lifts a Stop.
       if (options?.isAutoRetry) {
         if (isUserStopped()) return false
+        if (text.trim().toLowerCase() === GO_ON_TEXT && !autoSendGoOnRef.current) return false
       } else {
         clearUserStop(effectiveSessionId)
       }
@@ -1202,6 +1238,7 @@ export function useChatStream(
     const turn = inspectCurrentTurnRecovery(msgs, GO_ON_TEXT)
 
     if (turn.turnHasAnyOutput) {
+      if (opts?.auto === true && !autoSendGoOnRef.current) return
       const last = turn.lastAssistantMessage
       await sendPrompt(GO_ON_TEXT, {
         isAutoRetry: opts?.auto === true,
@@ -1239,19 +1276,23 @@ export function useChatStream(
       freshHistory
     )
 
-    for (const aId of assistantIdsToDelete) {
-      try {
-        await api.deleteMessage(sessionId, aId)
-      } catch (err) {
-        console.warn(`[Retry] Failed to delete assistant message ${aId}:`, err)
+    if (getDaemonApiMode() === 'v2') {
+      await api.revertSession(sessionId, lastUserMsg.info.id, { files: false }).catch(() => {})
+    } else {
+      for (const aId of assistantIdsToDelete) {
+        try {
+          await api.deleteMessage(sessionId, aId)
+        } catch (err) {
+          console.warn(`[Retry] Failed to delete assistant message ${aId}:`, err)
+        }
       }
-    }
 
-    for (const uId of userIdsToDelete) {
-      try {
-        await api.deleteMessage(sessionId, uId)
-      } catch (err) {
-        console.warn(`[Retry] Failed to delete user message ${uId}:`, err)
+      for (const uId of userIdsToDelete) {
+        try {
+          await api.deleteMessage(sessionId, uId)
+        } catch (err) {
+          console.warn(`[Retry] Failed to delete user message ${uId}:`, err)
+        }
       }
     }
 

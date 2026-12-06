@@ -23,6 +23,7 @@ export interface UserPreferences {
   collapseToolBatch: boolean
   collapseSidebarOnStartup?: boolean
   autoGitCheckpoint?: boolean
+  autoSendGoOn?: boolean
   floatingDiffView?: boolean
   promptCharThreshold: number
   promptLineThreshold: number
@@ -113,6 +114,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   collapseToolBatch: true,
   collapseSidebarOnStartup: false,
   autoGitCheckpoint: true,
+  autoSendGoOn: true,
   floatingDiffView: true,
   promptCharThreshold: 240,
   promptLineThreshold: 4,
@@ -166,6 +168,9 @@ export function getPreferences(): UserPreferences {
       }
       if (prefs.enableSwarmMode === undefined) {
         prefs.enableSwarmMode = true
+      }
+      if (prefs.autoSendGoOn === undefined) {
+        prefs.autoSendGoOn = true
       }
       prefs.markdownTheme = normalizeMarkdownThemeConfig(prefs.markdownTheme)
       if (!localStorage.getItem('opencode_md_ice_blue_v2')) {

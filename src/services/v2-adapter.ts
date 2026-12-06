@@ -8,12 +8,16 @@ import type {
   ProviderInfo,
   ProviderModelInfo,
 } from '../types/opencode'
+import { PROMOTED_SIDE_QUESTION_SEED_PREFIX } from '../utils/side-question-helpers'
 
 export interface TranslatedSseEvent {
   type: string
   properties: any
 }
 
+// OpenCode V2 persists internal daemon ledger entries (compaction handoff summaries,
+// instruction/skill-change notices, skill activations, restart/control markers) inside
+// the session message stream; skip them so they never leak as user-visible bubbles.
 const SKIPPED_V2_MESSAGE_TYPES = new Set([
   'idle',
   'agent-switched',
@@ -21,6 +25,9 @@ const SKIPPED_V2_MESSAGE_TYPES = new Set([
   'location-switched',
   'instructions-updated',
   'step-checkpoint',
+  'compaction',
+  'system',
+  'skill',
 ])
 
 function formatInlineDataUrl(raw: unknown, mime: unknown): string {
@@ -233,25 +240,21 @@ export function normalizeV2Message(raw: any, sessionIDFallback = ''): Message | 
       }
     }
 
-    case 'compaction':
-    case 'system':
-    case 'synthetic':
-    case 'skill': {
-      const summaryText =
-        typeof raw.summary === 'string'
-          ? raw.summary
-          : typeof raw.text === 'string'
-            ? raw.text
-            : extractV2ToolOutput(raw.content) ||
-              (msgType === 'compaction' ? '[Context compacted]' : '')
-      if (!summaryText) return null
+    case 'synthetic': {
+      const text =
+        typeof raw.text === 'string'
+          ? raw.text
+          : extractV2ToolOutput(raw.content) || ''
+      if (!text.trimStart().startsWith(PROMOTED_SIDE_QUESTION_SEED_PREFIX)) {
+        return null
+      }
       return {
         info: {
           id,
           sessionID,
-          role: 'system',
-          finish: 'stop',
-          time: { created, completed: completed || created },
+          role: 'user',
+          time: { created },
+          ...(raw.metadata && typeof raw.metadata === 'object' ? { metadata: raw.metadata } : {}),
         } as MessageInfo,
         parts: [
           {
@@ -259,7 +262,7 @@ export function normalizeV2Message(raw: any, sessionIDFallback = ''): Message | 
             sessionID,
             messageID: id,
             type: 'text',
-            text: summaryText,
+            text,
           } as MessagePart,
         ],
       }
@@ -781,7 +784,24 @@ export class V2SseTranslator {
         return out
       }
       case 'session.execution.interrupted': {
-        const reason = typeof data.reason === 'string' ? data.reason : 'step interrupted'
+        const rawReason = typeof data.reason === 'string' ? data.reason.trim().toLowerCase() : ''
+        if (rawReason === 'superseded') {
+          if (msgId) this.cleanupMessageState(msgId)
+          return out
+        }
+        const isUser = rawReason === 'user'
+        const reason = typeof data.reason === 'string' && data.reason.trim() ? data.reason.trim() : 'step interrupted'
+        const errPayload = isUser
+          ? {
+              name: 'UserAbortError',
+              message: 'User aborted',
+              data: { message: 'User aborted', reason: 'user' },
+            }
+          : {
+              name: 'Aborted',
+              message: reason,
+              data: { message: reason },
+            }
         if (msgId) {
           const meta = this.stepMeta.get(msgId)
           out.push(
@@ -789,11 +809,7 @@ export class V2SseTranslator {
               id: msgId,
               role: 'assistant',
               finish: 'abort',
-              error: {
-                name: 'Aborted',
-                message: reason,
-                data: { message: reason },
-              },
+              error: errPayload,
               time: { created: meta?.created || created, completed: created },
             })
           )
@@ -803,11 +819,7 @@ export class V2SseTranslator {
           type: 'session.error',
           properties: {
             sessionID,
-            error: {
-              name: 'Aborted',
-              message: reason,
-              data: { message: reason },
-            },
+            error: errPayload,
           },
         })
         out.push({ type: 'session.status', properties: { sessionID, status: { type: 'idle' } } })
@@ -889,7 +901,6 @@ export class V2SseTranslator {
           )
           this.cleanupMessageState(msgId)
         }
-        out.push({ type: 'session.error', properties: { sessionID, error } })
         return out
       }
       case 'session.usage.recorded':

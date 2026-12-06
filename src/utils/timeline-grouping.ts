@@ -83,14 +83,47 @@ export function groupTimelineMessages(
       }
     }
 
+    let resolvedAgent: string | undefined
+    let resolvedModelID: string | undefined
+    let resolvedProviderID: string | undefined
+    let resolvedModel = last.info.model
+    let earliestCreated = first.info.time.created
+    let latestCompleted: number | undefined
+
+    for (const m of currentAssistantMessages) {
+      if (m.info.agent) resolvedAgent = m.info.agent
+      if (m.info.modelID) resolvedModelID = m.info.modelID
+      if (m.info.providerID) resolvedProviderID = m.info.providerID
+      if (m.info.model) resolvedModel = m.info.model
+      const c = m.info.time?.created
+      if (typeof c === 'number' && c > 0 && (!earliestCreated || c < earliestCreated)) {
+        earliestCreated = c
+      }
+      const doneAt = m.info.time?.completed
+      if (typeof doneAt === 'number' && doneAt > 0 && (!latestCompleted || doneAt > latestCompleted)) {
+        latestCompleted = doneAt
+      }
+    }
+
+    const finalCompleted =
+      last.info.time?.completed !== undefined
+        ? last.info.time.completed
+        : last.info.finish
+          ? latestCompleted
+          : undefined
+
     const compositeInfo: MessageInfo = {
       ...last.info,
       id: last.info.id,
       sessionID: first.info.sessionID,
       role: 'assistant',
+      agent: resolvedAgent ?? last.info.agent,
+      modelID: resolvedModelID ?? last.info.modelID,
+      providerID: resolvedProviderID ?? last.info.providerID,
+      model: resolvedModel,
       time: {
-        created: first.info.time.created,
-        completed: last.info.time.completed,
+        created: earliestCreated,
+        completed: finalCompleted,
       },
       tokens: {
         input: inputTokens,
@@ -124,7 +157,17 @@ export function groupTimelineMessages(
 
   for (let i = 0; i < messages.length; i++) {
     const msg = messages[i]
+    if (msg.info.role === 'system') {
+      if (revertMessageId && msg.info.id === revertMessageId) {
+        flushAssistant()
+      }
+      continue
+    }
+
     if (msg.info.role === 'assistant') {
+      if (revertMessageId && msg.info.id === revertMessageId && currentAssistantMessages.length > 0) {
+        flushAssistant()
+      }
       if (currentAssistantMessages.length === 0) {
         assistantStartIndex = i
       }
@@ -137,7 +180,7 @@ export function groupTimelineMessages(
     } else {
       flushAssistant()
       items.push({
-        type: msg.info.role === 'user' ? 'user' : 'system',
+        type: 'user',
         message: msg,
         index: i,
       })

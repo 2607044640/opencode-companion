@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Message, TodoItem } from '../types/opencode'
+import { isExplicitUserAbortError } from '../services/api'
 import { decideGoOn, GO_ON_MAX_PER_TURN, GO_ON_SILENCE_MS, type GoOnClock } from './go-on-fuse'
 
 function assistant(overrides: {
@@ -282,5 +283,55 @@ describe('decideGoOn', () => {
       ],
     }))
     assert.deepEqual(toolOnlyWithoutAnswer, { act: 'send', reason: 'cut_finish' })
+  })
+
+  it('stops auto go on when autoSendGoOn is disabled even on relay errors or cut finishes', () => {
+    const onCut = decideGoOn(clock({
+      autoSendGoOn: false,
+      messages: [assistant({ finish: 'length' })],
+    }))
+    assert.deepEqual(onCut, { act: 'wait', reason: 'disabled_by_user' })
+
+    const onRelayError = decideGoOn(clock({
+      autoSendGoOn: false,
+      sessionError: { name: 'APIError', statusCode: 502, message: 'Bad Gateway' },
+      messages: [assistant({ finish: undefined })],
+    }))
+    assert.deepEqual(onRelayError, { act: 'wait', reason: 'disabled_by_user' })
+  })
+
+  it('passes sessionError through decideGoOn guards without bypassing question, running, fatal, or user abort checks', () => {
+    const qVerdict = decideGoOn(clock({
+      sessionError: { name: 'APIError', message: 'stream glitch' },
+      messages: [
+        assistant({
+          finish: undefined,
+          parts: [
+            {
+              id: 'q1',
+              sessionID: 'ses_1',
+              messageID: 'msg_a',
+              type: 'tool',
+              tool: 'question',
+              state: { status: 'running', input: {} },
+            } as any,
+          ],
+        }),
+      ],
+    }))
+    assert.deepEqual(qVerdict, { act: 'wait', reason: 'user_question' })
+
+    const fatalVerdict = decideGoOn(clock({
+      sessionError: { name: 'APIError', message: 'context_length_exceeded' },
+      messages: [assistant({ finish: undefined })],
+    }))
+    assert.deepEqual(fatalVerdict, { act: 'wait', reason: 'fatal_error' })
+
+    assert.equal(isExplicitUserAbortError({ name: 'Aborted', message: 'user' }), true)
+    const userAbortVerdict = decideGoOn(clock({
+      sessionError: { name: 'Aborted', message: 'user' },
+      messages: [assistant({ finish: 'abort' })],
+    }))
+    assert.deepEqual(userAbortVerdict, { act: 'wait', reason: 'user_abort' })
   })
 })

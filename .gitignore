@@ -46,6 +46,7 @@ gateway/logs/
 
 # Runtime Data
 data/*.json
+data/opencode-cache/
 !data/*.sample.json
 exports/
 .launch_throttle.lock

@@ -446,9 +446,7 @@ function hasFileEditToolCallsSince(messages: Message[], targetMessageId: string)
   }, [groupedItems, revertIndex, messages])
 
   const isLastItemUser =
-    visibleItems.length > 0 &&
-    (visibleItems[visibleItems.length - 1].type === 'user' ||
-      visibleItems[visibleItems.length - 1].type === 'system')
+    visibleItems.length > 0 && visibleItems[visibleItems.length - 1].type === 'user'
 
   const running = runKnown && (sessionStatus.type === 'busy' || sessionStatus.type === 'retry')
   const showGeneratingCard =

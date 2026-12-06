@@ -94,32 +94,34 @@ describe('Timeline Grouping Unit Tests', () => {
     assert.equal(grouped[3].type, 'assistant')
   })
 
-  test('flushes and isolates system messages between assistant turns', () => {
+  test('skips internal system messages without splitting contiguous assistant turns', () => {
     const messages: Message[] = [
       {
         info: { id: 'u1', sessionID: 's', role: 'user', time: { created: 1 } },
-        parts: [],
+        parts: [{ id: 'p_u1', sessionID: 's', messageID: 'u1', type: 'text', text: 'Run' }],
       },
       {
-        info: { id: 'a1', sessionID: 's', role: 'assistant', time: { created: 2 } },
-        parts: [],
+        info: { id: 'a1', sessionID: 's', role: 'assistant', time: { created: 2, completed: 3 } },
+        parts: [{ id: 't1', sessionID: 's', messageID: 'a1', type: 'tool', tool: 'read' }],
       },
       {
-        info: { id: 'sys1', sessionID: 's', role: 'system', time: { created: 3 } },
-        parts: [],
+        info: { id: 'sys1', sessionID: 's', role: 'system', time: { created: 4 } },
+        parts: [{ id: 'p_sys', sessionID: 's', messageID: 'sys1', type: 'text', text: 'Restarted' }],
       },
       {
-        info: { id: 'a2', sessionID: 's', role: 'assistant', time: { created: 4 } },
-        parts: [],
+        info: { id: 'a2', sessionID: 's', role: 'assistant', time: { created: 5, completed: 6 } },
+        parts: [{ id: 'p_a2', sessionID: 's', messageID: 'a2', type: 'text', text: 'Finished' }],
       },
     ]
 
     const grouped = groupTimelineMessages(messages)
-    assert.equal(grouped.length, 4)
+    assert.equal(grouped.length, 2)
     assert.equal(grouped[0].type, 'user')
     assert.equal(grouped[1].type, 'assistant')
-    assert.equal(grouped[2].type, 'system')
-    assert.equal(grouped[3].type, 'assistant')
+    if (grouped[1].type === 'assistant') {
+      assert.deepEqual(grouped[1].allMessageIds, ['a1', 'a2'])
+      assert.equal(grouped[1].compositeMessage.parts.length, 2)
+    }
   })
 
   test('flushes and splits assistant messages at revert boundary', () => {
@@ -188,5 +190,78 @@ describe('Timeline Grouping Unit Tests', () => {
     assert.equal((grouped[2] as any).message.info.id, 'u3')
     assert.equal(grouped[3].type, 'assistant')
     assert.equal((grouped[3] as any).primaryMessage.info.id, 'a2')
+  })
+
+  test('splits assistant turn cleanly when revert boundary targets a later assistant message', () => {
+    const messages: Message[] = [
+      {
+        info: { id: 'u1', sessionID: 's', role: 'user', time: { created: 1 } },
+        parts: [{ id: 'p_u1', sessionID: 's', messageID: 'u1', type: 'text', text: 'Go' }],
+      },
+      {
+        info: { id: 'a1', sessionID: 's', role: 'assistant', time: { created: 2, completed: 3 } },
+        parts: [{ id: 'p_a1', sessionID: 's', messageID: 'a1', type: 'text', text: 'Step 1' }],
+      },
+      {
+        info: { id: 'a2', sessionID: 's', role: 'assistant', time: { created: 4, completed: 5 } },
+        parts: [{ id: 'p_a2', sessionID: 's', messageID: 'a2', type: 'text', text: 'Step 2' }],
+      },
+    ]
+
+    const grouped = groupTimelineMessages(messages, 'a2')
+    assert.equal(grouped.length, 3)
+    assert.equal(grouped[1].type, 'assistant')
+    assert.equal(grouped[2].type, 'assistant')
+    if (grouped[1].type === 'assistant') {
+      assert.deepEqual(grouped[1].allMessageIds, ['a1'])
+    }
+    if (grouped[2].type === 'assistant') {
+      assert.deepEqual(grouped[2].allMessageIds, ['a2'])
+    }
+  })
+
+  test('preserves agent and model attribution from earlier assistant messages when trailing step omits them', () => {
+    const messages: Message[] = [
+      {
+        info: { id: 'u1', sessionID: 's', role: 'user', time: { created: 1 } },
+        parts: [{ id: 'p_u1', sessionID: 's', messageID: 'u1', type: 'text', text: 'Check' }],
+      },
+      {
+        info: {
+          id: 'a1',
+          sessionID: 's',
+          role: 'assistant',
+          agent: 'build',
+          modelID: 'gpt-6.2-sol',
+          providerID: 'new-api',
+          model: { providerID: 'new-api', modelID: 'gpt-6.2-sol' },
+          time: { created: 100, completed: 200 },
+        },
+        parts: [{ id: 'p_a1', sessionID: 's', messageID: 'a1', type: 'tool', tool: 'read' }],
+      },
+      {
+        info: {
+          id: 'a2',
+          sessionID: 's',
+          role: 'assistant',
+          finish: 'stop',
+          time: { created: 210, completed: 300 },
+        },
+        parts: [{ id: 'p_a2', sessionID: 's', messageID: 'a2', type: 'text', text: 'Done' }],
+      },
+    ]
+
+    const grouped = groupTimelineMessages(messages)
+    assert.equal(grouped.length, 2)
+    assert.equal(grouped[1].type, 'assistant')
+    if (grouped[1].type === 'assistant') {
+      assert.equal(grouped[1].compositeMessage.info.agent, 'build')
+      assert.equal(grouped[1].compositeMessage.info.modelID, 'gpt-6.2-sol')
+      assert.equal(grouped[1].compositeMessage.info.providerID, 'new-api')
+      assert.deepEqual(grouped[1].compositeMessage.info.model, {
+        providerID: 'new-api',
+        modelID: 'gpt-6.2-sol',
+      })
+    }
   })
 })

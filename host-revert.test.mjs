@@ -373,3 +373,29 @@ test('API enforces loopback, body bound, methods and typed errors; all six endpo
   assert.equal((await request(f.service, 'turns?sessionId=a', {}, { method: 'GET' })).value.length, 1)
   assert.equal((await request(f.service, 'other', {})).handled, false)
 })
+
+test('status caches journal line counts across polls, updates on change, and handles daemon standby check', async t => {
+  let daemonHealthy = true
+  const f = fixture(t, { checkDaemonStandby: async () => daemonHealthy })
+  f.record({ sid: 'cache-a', name: 'one.txt', ts: 100 })
+  const first = await f.service.status()
+  assert.equal(first.recorder.state, 'active')
+  assert.equal(first.recorder.standby, false)
+  assert.equal(first.store.entries, 1)
+
+  f.record({ sid: 'cache-b', name: 'two.txt', ts: 200 })
+  const second = await f.service.status()
+  assert.equal(second.store.entries, 2)
+
+  fs.writeFileSync(path.join(f.root, 'heartbeat.json'), JSON.stringify({ ts: Date.now() - 120_000, version: 2 }))
+  const standbyStatus = await f.service.status()
+  assert.equal(standbyStatus.recorder.alive, true)
+  assert.equal(standbyStatus.recorder.standby, true)
+  assert.equal(standbyStatus.recorder.state, 'standby')
+
+  daemonHealthy = false
+  const offlineStatus = await f.service.status()
+  assert.equal(offlineStatus.recorder.alive, false)
+  assert.equal(offlineStatus.recorder.standby, false)
+  assert.equal(offlineStatus.recorder.state, 'offline')
+})

@@ -1289,6 +1289,10 @@ export function MessageBubble({
   const isTurnGenerating = runKnown && (isBusy || turn.isLive)
   const showAssistantFooter = Boolean(fullText.trim() || (!isTurnGenerating && formattedAssistantTime))
 
+  if (message.info.role === 'system') {
+    return null
+  }
+
   // OpenCode official SSOT alignment:
   // If an assistant message has no parts, no relay error, and is explicitly completed,
   // do not render an empty bubble or false interrupted warning (matches official OpenCode).

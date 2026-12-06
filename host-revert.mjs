@@ -4,6 +4,7 @@ import os from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
+import { readDaemonAuthHeader } from './daemon-auth.mjs'
 
 const queues = new Map()
 const MAX_BODY = 1024 * 1024
@@ -95,12 +96,31 @@ function lineCounts(before, after) {
   }
 }
 
-export function createRevertService({ root, core, validatePath: extraValidator, safeDelete = defaultDelete, fixtureRoot }) {
+async function defaultCheckDaemonStandby() {
+  const pluginPath = process.platform === 'win32'
+    ? 'C:/AICore/opencode-jail/plugins/revert-recorder.js'
+    : '/home/developer/.config/opencode/plugins/revert-recorder.js'
+  if (!fs.existsSync(pluginPath)) return false
+  try {
+    const authHeader = readDaemonAuthHeader()
+    const res = await fetch('http://127.0.0.1:5001/api/global/health', {
+      method: 'GET',
+      headers: authHeader ? { Authorization: authHeader } : undefined,
+      signal: AbortSignal.timeout(1500),
+    })
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+export function createRevertService({ root, core, validatePath: extraValidator, safeDelete = defaultDelete, fixtureRoot, checkDaemonStandby = false }) {
   if (!root || !core) throw fault('INVALID_CONFIGURATION')
   root = path.resolve(root)
   const cas = core.createCAS(root)
   const journal = core.createJournal(root)
   const ledger = core.createJournal(root, 'ledger')
+  const journalCountCache = new Map()
   const append = row => ledger.append('host', { ts: Date.now(), ...row })
   const serialize = callback => {
     const next = (queues.get(root) || Promise.resolve()).then(callback)
@@ -193,24 +213,50 @@ export function createRevertService({ root, core, validatePath: extraValidator, 
       const ts = hb.ts ?? hb.updatedAt ?? hb.timestamp
       const ageSec = Number.isFinite(ts) ? Math.max(0, (Date.now() - ts) / 1000) : null
       let bytes = 0, entries = 0
+      const journalDir = path.join(root, 'journal')
+      const seenJournals = new Set()
       const scan = directory => {
         if (!fs.existsSync(directory)) return
         for (const item of fs.readdirSync(directory, { withFileTypes: true })) {
           const file = path.join(directory, item.name)
           if (item.isDirectory()) scan(file)
           else if (item.isFile()) {
-            bytes += fs.statSync(file).size
-            if (directory === path.join(root, 'journal') && item.name.endsWith('.jsonl')) {
-              entries += fs.readFileSync(file, 'utf8').split('\n').filter(line => {
-                try { return JSON.parse(line).t === 'pre' } catch { return false }
-              }).length
+            const st = fs.statSync(file)
+            bytes += st.size
+            if (directory === journalDir && item.name.endsWith('.jsonl')) {
+              seenJournals.add(file)
+              const cached = journalCountCache.get(file)
+              if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+                entries += cached.entries
+              } else {
+                const count = fs.readFileSync(file, 'utf8').split('\n').filter(line => {
+                  try { return JSON.parse(line).t === 'pre' } catch { return false }
+                }).length
+                journalCountCache.set(file, { mtimeMs: st.mtimeMs, size: st.size, entries: count })
+                entries += count
+              }
             }
           }
         }
       }
       scan(root)
-      return { recorder: { alive: ageSec !== null && ageSec <= 90, ageSec, version: hb.version ?? null },
-        store: { bytes, entries }, mounts: (hb.mounts || []).filter(m => m.rw).map(m => m.winRoot) }
+      for (const cachedFile of journalCountCache.keys()) {
+        if (!seenJournals.has(cachedFile)) journalCountCache.delete(cachedFile)
+      }
+      const heartbeatFresh = ageSec !== null && ageSec <= 90
+      let standby = false
+      if (!heartbeatFresh && checkDaemonStandby) {
+        standby = typeof checkDaemonStandby === 'function'
+          ? Boolean(await checkDaemonStandby().catch(() => false))
+          : await defaultCheckDaemonStandby()
+      }
+      const alive = heartbeatFresh || standby
+      const state = heartbeatFresh ? 'active' : standby ? 'standby' : 'offline'
+      return {
+        recorder: { alive, standby, state, ageSec, version: hb.version ?? null },
+        store: { bytes, entries },
+        mounts: (hb.mounts || []).filter(m => m.rw).map(m => m.winRoot),
+      }
     },
     async preview(input) { return build(input) },
     apply(input) { return serialize(() => {
@@ -365,7 +411,7 @@ async function loadDefaultService() {
     const core = await import(pathToFileURL(location).href)
     const root = process.env.OPENCODE_REVERT_STORE ||
       (process.platform === 'win32' ? 'C:/AIRevertData/store' : '/mnt/c/AIRevertData/store')
-    const service = createRevertService({ core, root })
+    const service = createRevertService({ core, root, checkDaemonStandby: true })
     const collect = core.createGC({ root, safeDelete: defaultDelete })
     void collect().catch(() => console.warn('[Revert:GC] Collection deferred'))
     const timer = setInterval(() => { void collect().catch(() => console.warn('[Revert:GC] Collection deferred')) }, 86400000)
