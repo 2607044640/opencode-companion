@@ -659,8 +659,8 @@ export function RightSidePanel({
               isActivePane ? 'shadow-[inset_0_2px_0_rgba(56,189,248,0.55)]' : ''
             }`}
           >
-            {maximizeButtonNode}
             {swarmTabButtonNode}
+            <span className="ml-auto flex items-center">{maximizeButtonNode}</span>
           </div>
 
           {/* Row 2 (Full-width Tab Strip below Edge caption bar): zero overlap at any width */}
@@ -681,9 +681,9 @@ export function RightSidePanel({
               : 'border-b-[#1f1f2c]'
           }`}
         >
-          {maximizeButtonNode}
           {swarmTabButtonNode}
           {scrollableTabsNode}
+          <span className="ml-auto flex items-center shrink-0">{maximizeButtonNode}</span>
         </div>
       )}
 
