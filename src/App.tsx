@@ -19,6 +19,8 @@ import { usePromptQueue } from './hooks/usePromptQueue'
 import { useGlobalShortcuts } from './hooks/useGlobalShortcuts'
 import { useScheduledTasksRunner } from './hooks/useScheduledTasksRunner'
 import { useSideQuestion } from './hooks/useSideQuestion'
+import { usePermissionRequests } from './hooks/usePermissionRequests'
+import { PermissionPrompt } from './components/chat/PermissionPrompt'
 import { SideQuestionCard } from './components/chat/SideQuestionCard'
 import { useRightSidePanel } from './hooks/useRightSidePanel'
 import { RightSidePanel, type SidePanelDraftRequest } from './components/chat/RightSidePanel'
@@ -345,6 +347,7 @@ export default function App() {
   const [activePane, setActivePane] = useState<'main' | 'side'>('main')
   const [sidePanelDraftRequest, setSidePanelDraftRequest] = useState<SidePanelDraftRequest | null>(null)
 
+  const permissionRequests = usePermissionRequests()
   const rightSidePanel = useRightSidePanel({
     activeMainSession: activeSession,
     activeMainSessionId: activeSessionId,
@@ -1518,6 +1521,14 @@ export default function App() {
           />
         )}
 
+        <PermissionPrompt
+          pending={permissionRequests.pending}
+          replying={permissionRequests.replying}
+          error={permissionRequests.error}
+          isZh={isZh}
+          sessionTitleOf={(sid) => sessions.find((s) => s.id === sid)?.title}
+          onReply={(id, answer) => void permissionRequests.reply(id, answer)}
+        />
         <SettingsModal
           isOpen={isSettingsOpen}
           onClose={() => {

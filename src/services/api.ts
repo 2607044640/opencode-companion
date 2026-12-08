@@ -23,6 +23,8 @@ import type {
   PermissionRule,
 } from '../types/opencode'
 import { sessionStatusFromTable, normalizeSessionStatus } from '../utils/session-run-state'
+import { normalizePermissionList } from '../utils/permission-requests'
+import type { PendingPermission, PermissionReply } from '../utils/permission-requests'
 import { buildPromptParts } from '../utils/prompt-parts'
 import {
   nextSessionListLimit,
@@ -944,6 +946,24 @@ export function getCachedAgents(): AgentInfo[] | null {
 }
 
 export const api = {
+  /** Pending tool-permission requests (daemon `GET /permission`). Returns [] on any failure. */
+  async listPermissions(): Promise<PendingPermission[]> {
+    try {
+      return normalizePermissionList(await request<unknown>('/permission'))
+    } catch (err) {
+      console.warn('[Companion:Permission] list failed:', err)
+      return []
+    }
+  },
+
+  /** Answer a permission request (daemon `POST /permission/{id}/reply`). Throws on failure. */
+  async replyPermission(requestID: string, reply: PermissionReply, message?: string): Promise<void> {
+    await request<unknown>(`/permission/${encodeURIComponent(requestID)}/reply`, {
+      method: 'POST',
+      body: JSON.stringify(message ? { reply, message } : { reply }),
+    })
+  },
+
   /**
    * Fetch live model context limits and profiles from Companion host server
    * Reads from C:\AICore\skills\OpenCodeDataControl\scripts\data\model_profiles.json
