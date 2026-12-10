@@ -57,5 +57,54 @@ describe('Session Revert Normalization & Contract', () => {
     assert.equal(typeof api.unrevertSession, 'function')
     assert.equal(typeof api.summarizeSession, 'function')
     assert.equal(typeof api.getSessionDiff, 'function')
+    assert.equal(typeof api.invalidateMessageCache, 'function')
+  })
+
+  test('sendPrompt and invalidateMessageCache evict cached messages so reloads never flash stale pre-revert turns', async () => {
+    const original = globalThis.fetch
+    let messageFetches = 0
+    globalThis.fetch = async (input) => {
+      const url = String(input)
+      if (url.endsWith('/api/info')) {
+        return new Response(JSON.stringify({ version: '2.4.6' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      if (url.includes('/message')) {
+        messageFetches += 1
+        return new Response(
+          JSON.stringify({
+            data: [{ id: `msg_${messageFetches}`, type: 'user', text: 'turn', time: { created: 1 } }],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        )
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }
+
+    try {
+      const sid = 'ses_cache_revert_test'
+      api.invalidateMessageCache(sid)
+      const first = await api.getMessages(sid)
+      assert.equal(first.length, 1)
+      assert.equal(api.peekMessages(sid)?.length, 1)
+
+      api.invalidateMessageCache(sid)
+      assert.equal(api.peekMessages(sid), null)
+
+      await api.getMessages(sid)
+      assert.equal(messageFetches, 2)
+      assert.equal(api.peekMessages(sid)?.length, 1)
+
+      await api.sendPrompt(sid, 'new prompt after revert')
+      assert.equal(api.peekMessages(sid), null)
+    } finally {
+      api.invalidateMessageCache()
+      globalThis.fetch = original
+    }
   })
 })

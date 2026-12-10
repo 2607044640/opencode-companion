@@ -472,4 +472,24 @@ describe('Prompt Parts & Optimistic Message Resolvers', () => {
     assert.equal(reconciled.length, 3, 'Must cleanly consume optimistic prompt without duplicate 4th message')
     assert.equal(reconciled[2].info.id, 'usr_backend_official_2')
   })
+
+  test('reconcileHistoryWithOptimistic: clears settled deleted turns when backend returns empty history after revert', () => {
+    const prev: Message[] = [
+      {
+        info: { id: 'msg_settled_u1', sessionID: 'ses_1', role: 'user', time: { created: 100 } },
+        parts: [{ id: 'p_u1', sessionID: 'ses_1', messageID: 'msg_settled_u1', type: 'text', text: 'Reverted turn' }],
+      },
+      {
+        info: { id: 'msg_settled_a1', sessionID: 'ses_1', role: 'assistant', time: { created: 110 } },
+        parts: [{ id: 'p_a1', sessionID: 'ses_1', messageID: 'msg_settled_a1', type: 'text', text: 'Reverted reply' }],
+      },
+    ]
+
+    assert.deepEqual(reconcileHistoryWithOptimistic([], prev), [])
+
+    const optMsg = buildOptimisticMessage({ sessionId: 'ses_1', text: 'Fresh prompt after full revert' })
+    const withOptimistic = reconcileHistoryWithOptimistic([], [...prev, optMsg])
+    assert.equal(withOptimistic.length, 1)
+    assert.equal(withOptimistic[0].info.id, optMsg.info.id)
+  })
 })

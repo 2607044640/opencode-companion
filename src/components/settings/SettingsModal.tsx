@@ -46,6 +46,24 @@ import type { ProviderInfo } from '../../types/opencode'
 import { ManageModelsContent } from '../models/ManageModelsModal'
 import { ArchivedSessionsSettings } from './ArchivedSessionsSettings'
 import { toggleAllDialogues } from '../../utils/dialogue-collapse-cache'
+import {
+  DEFAULT_TRUST_MINUTES,
+  TRUST_SLIDER_MAX_MINUTES,
+  TRUST_SLIDER_MIN_MINUTES,
+  formatTrustDurationLabel,
+  sliderValueToTrustMinutes,
+  trustMinutesToSliderValue,
+} from '../../utils/permission-trust'
+import {
+  GENERAL_SETTING_CATEGORIES,
+  GENERAL_SETTINGS_CATALOG,
+  TRUST_PRESET_MINUTES,
+  filterGeneralSettings,
+  getGeneralCategoryMeta,
+  type GeneralSettingCategory,
+  type GeneralSettingFilter,
+  type GeneralSettingId,
+} from './settings-catalog'
 
 export type SettingsTab =
   | 'general'
@@ -63,12 +81,118 @@ interface SettingsModalProps {
   initialTab?: SettingsTab
 }
 
+interface ToggleSwitchProps {
+  checked: boolean
+  onChange: () => void
+  ariaLabel?: string
+}
+
+const ToggleSwitch: React.FC<ToggleSwitchProps> = ({ checked, onChange, ariaLabel }) => (
+  <button
+    type="button"
+    role="switch"
+    aria-checked={checked}
+    aria-label={ariaLabel}
+    onClick={onChange}
+    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+      checked ? 'bg-blue-600' : 'bg-zinc-700'
+    }`}
+  >
+    <span
+      className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+        checked ? 'translate-x-6' : 'translate-x-1'
+      }`}
+    />
+  </button>
+)
+
+interface TrustDurationCardProps {
+  minutes: number
+  onChangeMinutes: (next: number) => void
+  isZh: boolean
+  tr: (zh: string, en: string, de?: string) => string
+  badge?: React.ReactNode
+}
+
+const TrustDurationCard: React.FC<TrustDurationCardProps> = ({
+  minutes,
+  onChangeMinutes,
+  isZh,
+  tr,
+  badge,
+}) => {
+  const sliderVal = trustMinutesToSliderValue(minutes)
+  return (
+    <div className="p-3.5 rounded-xl border border-[#21242b] bg-[#151820] hover:border-zinc-700 transition-colors space-y-3">
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-xs font-medium text-zinc-200">
+              {tr('临时信任持续时间', 'Temporary Trust Duration', 'Temporäre Vertrauensdauer')}
+            </span>
+            {badge}
+          </div>
+          <div className="text-[11px] text-zinc-500 mt-0.5 leading-relaxed">
+            {tr(
+              '在左侧中转站浮窗勾选「此对话信任」后，自动点击“允许一次”的有效时长（默认 1 小时；最右端为 ∞ 无限直到切厂家或手动取消）。',
+              'Duration for auto-approving once when "Trust This Chat" is enabled in Relay Hub (default 1h; slide to max end for ∞ until vendor switches or unchecked).'
+            )}
+          </div>
+        </div>
+        <span className="shrink-0 px-2.5 py-1 rounded-lg bg-[#1b1e27] border border-[#272b36] text-xs font-mono text-sky-300 whitespace-nowrap">
+          {tr(
+            formatTrustDurationLabel(minutes, true),
+            formatTrustDurationLabel(minutes, false)
+          )}
+        </span>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-1.5">
+        {TRUST_PRESET_MINUTES.map((preset) => {
+          const active = minutes === preset
+          return (
+            <button
+              key={preset}
+              type="button"
+              onClick={() => onChangeMinutes(preset)}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-mono transition-all cursor-pointer border whitespace-nowrap ${
+                active
+                  ? 'bg-sky-500/20 text-sky-300 border-sky-500/50 shadow-xs'
+                  : 'bg-[#1b1e27] text-zinc-400 border-[#272b36] hover:text-zinc-200 hover:border-zinc-600'
+              }`}
+            >
+              {formatTrustDurationLabel(preset, isZh)}
+            </button>
+          )
+        })}
+      </div>
+
+      <div className="flex items-center gap-3">
+        <span className="text-[10px] font-mono text-zinc-500 shrink-0">5m</span>
+        <input
+          type="range"
+          aria-label={tr('临时信任持续时间', 'Temporary Trust Duration')}
+          min={TRUST_SLIDER_MIN_MINUTES}
+          max={TRUST_SLIDER_MAX_MINUTES}
+          step={5}
+          value={sliderVal}
+          onChange={(e) => onChangeMinutes(sliderValueToTrustMinutes(Number(e.target.value)))}
+          className="flex-1 accent-sky-500 cursor-pointer"
+        />
+        <span className="text-[11px] font-mono text-sky-400 shrink-0">∞</span>
+      </div>
+    </div>
+  )
+}
+
 export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, initialTab }) => {
   const { prefs, updatePreferences } = usePreferences()
   const { lang, preferenceLang, setLanguage, t, tr } = useI18n()
   const isZh = lang === 'zh-CN'
 
-  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab || 'appearance')
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab || 'general')
+  const [generalCategory, setGeneralCategory] = useState<GeneralSettingFilter>('all')
+  const [generalSearch, setGeneralSearch] = useState('')
 
   useEffect(() => {
     if (isOpen && initialTab) {
@@ -281,11 +405,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
 
         {/* Modal Body: Left Sidebar + Right Content */}
         <div className="flex-1 flex flex-row min-h-0">
-          {/* Left Navigation (Exact replicate of Antigravity Settings in Image 1) */}
-          <div className="w-52 border-r border-[#21242a] bg-[#0d0f13] flex flex-col justify-between select-none">
+          {/* Left Navigation */}
+          <div className="w-52 shrink-0 border-r border-[#21242a] bg-[#0d0f13] flex flex-col justify-between select-none">
             <div className="p-3 space-y-1">
               <div className="px-2 py-1 text-[11px] font-semibold text-zinc-500 uppercase tracking-wider mb-1">
-                Settings
+                {isZh ? '设置' : 'Settings'}
               </div>
 
               <button
@@ -296,8 +420,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                     : 'text-zinc-400 hover:text-zinc-200 hover:bg-[#16181f]'
                 }`}
               >
-                <Sliders className="w-4 h-4" />
-                <span>General</span>
+                <Sliders className="w-4 h-4 shrink-0" />
+                <span>{isZh ? '通用设置' : 'General'}</span>
               </button>
 
               <button
@@ -308,8 +432,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                     : 'text-zinc-400 hover:text-zinc-200 hover:bg-[#16181f]'
                 }`}
               >
-                <AppWindow className="w-4 h-4" />
-                <span>Application</span>
+                <AppWindow className="w-4 h-4 shrink-0" />
+                <span>{isZh ? '应用与服务' : 'Application'}</span>
               </button>
 
               <button
@@ -320,8 +444,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                     : 'text-zinc-400 hover:text-zinc-200 hover:bg-[#16181f]'
                 }`}
               >
-                <Palette className="w-4 h-4" />
-                <span>Appearance</span>
+                <Palette className="w-4 h-4 shrink-0" />
+                <span>{isZh ? '外观与主题' : 'Appearance'}</span>
               </button>
 
               <button
@@ -332,8 +456,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                     : 'text-zinc-400 hover:text-zinc-200 hover:bg-[#16181f]'
                 }`}
               >
-                <Cpu className="w-4 h-4" />
-                <span>Models</span>
+                <Cpu className="w-4 h-4 shrink-0" />
+                <span>{isZh ? '模型管理' : 'Models'}</span>
               </button>
 
               <button
@@ -344,8 +468,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                     : 'text-zinc-400 hover:text-zinc-200 hover:bg-[#16181f]'
                 }`}
               >
-                <Coins className="w-4 h-4 text-sky-400" />
-                <span>{isZh ? '中转站额度' : 'Relay Hub'}</span>
+                <Coins className="w-4 h-4 shrink-0 text-sky-400" />
+                <span>{isZh ? '中转站与信任' : 'Relay Hub & Trust'}</span>
               </button>
 
               <button
@@ -356,8 +480,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                     : 'text-zinc-400 hover:text-zinc-200 hover:bg-[#16181f]'
                 }`}
               >
-                <Keyboard className="w-4 h-4" />
-                <span>Customizations</span>
+                <Keyboard className="w-4 h-4 shrink-0" />
+                <span>{isZh ? '快捷键' : 'Customizations'}</span>
               </button>
 
               <button
@@ -368,8 +492,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                     : 'text-zinc-400 hover:text-zinc-200 hover:bg-[#16181f]'
                 }`}
               >
-                <Globe className="w-4 h-4" />
-                <span>Browser</span>
+                <Globe className="w-4 h-4 shrink-0" />
+                <span>{isZh ? '浏览器' : 'Browser'}</span>
               </button>
 
               <button
@@ -380,7 +504,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                     : 'text-zinc-400 hover:text-zinc-200 hover:bg-[#16181f]'
                 }`}
               >
-                <Archive className="w-4 h-4 text-sky-400" />
+                <Archive className="w-4 h-4 shrink-0 text-sky-400" />
                 <span>{isZh ? '已归档会话' : 'Archived Sessions'}</span>
               </button>
             </div>
@@ -403,227 +527,120 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
 
           {/* Right Content Panel */}
           <div className="flex-1 p-7 overflow-y-auto bg-[#111317]">
-            {/* 1. APPEARANCE TAB (Image 1 & Image 2) */}
+            {/* 1. APPEARANCE TAB */}
             {activeTab === 'appearance' && (
-              <div className="space-y-8 max-w-2xl">
+              <div className="space-y-6 max-w-3xl">
                 <div>
-                  <h2 className="text-lg font-semibold text-[#f0f6fc]">Appearance</h2>
-                  <p className="text-xs text-[#8b949e] mt-0.5">
-                    Configure the agent's visual theme and display preferences.
+                  <h2 className="text-sm font-semibold text-zinc-100">
+                    {tr('外观与主题', 'Appearance & Theme')}
+                  </h2>
+                  <p className="text-[11px] text-zinc-400 mt-0.5">
+                    {tr('配置界面配色、暗色主题、对话宽度与沉浸式视窗外观。', "Configure the companion's visual theme, colors, and viewport layout.")}
                   </p>
                 </div>
 
-                {/* Section: Chat Settings */}
-                <div className="space-y-4">
+                {/* Section: Layout & Window Chrome */}
+                <div className="space-y-2.5">
                   <h3 className="text-xs font-semibold text-zinc-300 uppercase tracking-wider">
-                    Chat Settings
+                    {tr('布局与视窗', 'Layout & Chrome')}
                   </h3>
 
-                  {/* Verbose Agent Chat */}
-                  <div className="flex items-center justify-between p-3.5 rounded-xl border border-[#21242b] bg-[#151820]">
-                    <div>
-                      <div className="text-xs font-medium text-zinc-200">Verbose Agent Chat</div>
-                      <div className="text-[11px] text-zinc-500">
-                        Display and preserve intermediate thinking steps.
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => updatePreferences({ verboseAgentChat: !prefs.verboseAgentChat })}
-                      className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer ${
-                        prefs.verboseAgentChat ? 'bg-blue-600' : 'bg-zinc-700'
-                      }`}
-                    >
-                      <span
-                        className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                          prefs.verboseAgentChat ? 'translate-x-6' : 'translate-x-1'
-                        }`}
-                      />
-                    </button>
-                  </div>
-
-                  {/* Stealth UI Chrome Mode (Prompt, Sidebar & Topbar) */}
-                  <div className="flex items-center justify-between p-3.5 rounded-xl border border-[#21242b] bg-[#151820]">
-                    <div>
-                      <div className="text-xs font-medium text-zinc-200">
-                        {tr('全局界面半隐形悬浮显现 (沉浸阅读)', 'Stealth UI Chrome (Dim when idle)', 'Transparente Benutzeroberfläche')}
-                      </div>
-                      <div className="text-[11px] text-zinc-500">
-                        {tr(
-                          '平时将输入框、左侧栏与上方顶栏保持半透明隐形（透明度更低更沉浸），鼠标移入或聚焦时完全显现，减少视觉干扰',
-                          'Keep prompt input, left sidebar, and top header semi-translucent when idle (lower opacity for deeper immersion); fully reveals on hover or focus',
-                          'Eingabeleiste, Seitenleiste und obere Leiste im Ruhezustand transparent halten; bei Hover/Fokus vollständig sichtbar'
-                        )}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const next = !(prefs.translucentUiChrome ?? prefs.translucentPromptInput)
-                        updatePreferences({ translucentUiChrome: next, translucentPromptInput: next })
-                      }}
-                      className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer ${
-                        (prefs.translucentUiChrome ?? prefs.translucentPromptInput) ? 'bg-blue-600' : 'bg-zinc-700'
-                      }`}
-                    >
-                      <span
-                        className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                          (prefs.translucentUiChrome ?? prefs.translucentPromptInput) ? 'translate-x-6' : 'translate-x-1'
-                        }`}
-                      />
-                    </button>
-                  </div>
-
-                  {/* Fold Nav Rail Top Buttons into Bottom Menu */}
-                  <div className="flex items-center justify-between p-3.5 rounded-xl border border-[#21242b] bg-[#151820]">
-                    <div>
-                      <div className="text-xs font-medium text-zinc-200">
-                        {tr('折叠左上角导航按钮至左下角', 'Fold Nav Rail Top Buttons into Bottom Menu', 'Obere Navigations-Buttons ins untere Menü')}
-                      </div>
-                      <div className="text-[11px] text-zinc-500">
-                        {tr(
-                          '收起侧边栏时，将左上角的展开侧栏、看板与顶部栏按钮隐藏，并折叠收纳进左下角“···”快捷菜单中',
-                          'When sidebar is collapsed, hide top navigation buttons (sidebar toggle, board, top bar) and fold them into the bottom-left "···" shortcut menu',
-                          'Versteckt obere Navigationsschaltflächen bei eingeklappter Seitenleiste und bündelt sie im "···"-Menü'
-                        )}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => updatePreferences({ collapseNavRailTopButtons: !prefs.collapseNavRailTopButtons })}
-                      className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer ${
-                        prefs.collapseNavRailTopButtons ? 'bg-blue-600' : 'bg-zinc-700'
-                      }`}
-                    >
-                      <span
-                        className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                          prefs.collapseNavRailTopButtons ? 'translate-x-6' : 'translate-x-1'
-                        }`}
-                      />
-                    </button>
-                  </div>
-
-                  {/* Lighter Window Title Bar (PWA / Edge App Mode) */}
-                  <div className="flex items-center justify-between p-3.5 rounded-xl border border-[#21242b] bg-[#151820]">
-                    <div>
-                      <div className="text-xs font-medium text-zinc-200">
-                        {tr('顶部窗口标题栏浅色主题', 'Lighter Window Titlebar', 'Helle Fenster-Titelleiste')}
-                      </div>
-                      <div className="text-[11px] text-zinc-500">
-                        {tr(
-                          '默认开启。在 Windows / Edge 应用模式下将外部顶部标题栏由纯黑调整为优雅浅石板色调，使整体界面更开阔协调',
-                          'Enabled by default. Styles the external window titlebar with a modern lighter slate tone instead of pure black in Edge app mode',
-                          'Standardmäßig aktiviert. Färbt die Titelleiste im helleren Schieferton statt reinem Schwarz'
-                        )}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => updatePreferences({ lightTitlebar: !(prefs.lightTitlebar ?? true) })}
-                      className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer ${
-                        (prefs.lightTitlebar ?? true) ? 'bg-blue-600' : 'bg-zinc-700'
-                      }`}
-                    >
-                      <span
-                        className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                          (prefs.lightTitlebar ?? true) ? 'translate-x-6' : 'translate-x-1'
-                        }`}
-                      />
-                    </button>
-                  </div>
-
-                  {/* Antigravity Right Side Panel Side Question Mode */}
-                  <div className="flex items-center justify-between p-3.5 rounded-xl border border-[#21242b] bg-[#151820]">
-                    <div className="pr-3">
-                      <div className="text-xs font-medium text-zinc-200">
-                        {tr(
-                          'Antigravity 右侧边栏 Side Question 模式',
-                          'Antigravity Right Side Panel Mode',
-                          'Antigravity Seitenpanel-Modus'
-                        )}
-                      </div>
-                      <div className="text-[11px] text-zinc-500">
-                        {tr(
-                          '启用后可通过 Ctrl+Shift+B 或 /btw 在右侧多标签边栏中直接分叉完整权限的 Side Question 对话，未 Promote 前不会出现在左侧工程列表；关闭则沿用输入框上方浮窗。',
-                          'When enabled, Ctrl+Shift+B or /btw forks Side Questions into the multi-tab right panel (hidden from the left list until Promoted); when off, keeps the composer card.',
-                          'Öffnet /btw Side Questions im rechten Multi-Tab-Panel statt über dem Eingabefeld'
-                        )}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => updatePreferences({ antigravitySidePanelMode: !prefs.antigravitySidePanelMode })}
-                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                        prefs.antigravitySidePanelMode ? 'bg-blue-600' : 'bg-zinc-700'
-                      }`}
-                    >
-                      <span
-                        className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                          prefs.antigravitySidePanelMode ? 'translate-x-6' : 'translate-x-1'
-                        }`}
-                      />
-                    </button>
-                  </div>
-
-                  {/* Antigravity Swarm Mode */}
-                  <div className="flex items-center justify-between p-3.5 rounded-xl border border-[#21242b] bg-[#151820]">
-                    <div className="pr-3">
-                      <div className="text-xs font-medium text-zinc-200">
-                        {tr(
-                          'Antigravity Swarm 多代理蜂群模式',
-                          'Antigravity Swarm Mode',
-                          'Antigravity Swarm-Modus'
-                        )}
-                      </div>
-                      <div className="text-[11px] text-zinc-500">
-                        {tr(
-                          '启用后显示顶部 Swarm 入口与 Ctrl+Shift+G 蜂群总览/留言板/花名册面板，并自动将 Swarm Worker 会话从左侧列表隔离。',
-                          'Shows the Swarm Board toggle & Ctrl+Shift+G panel (Overview / Board / Roster) and isolates Swarm worker sessions from left project lists.',
-                          'Aktiviert das Swarm-Panel (Ctrl+Shift+G) und isoliert Worker-Sitzungen.'
-                        )}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => updatePreferences({ enableSwarmMode: prefs.enableSwarmMode === false })}
-                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                        prefs.enableSwarmMode !== false ? 'bg-blue-600' : 'bg-zinc-700'
-                      }`}
-                    >
-                      <span
-                        className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                          prefs.enableSwarmMode !== false ? 'translate-x-6' : 'translate-x-1'
-                        }`}
-                      />
-                    </button>
-                  </div>
-
                   {/* Conversation Width */}
-                  <div className="flex items-center justify-between p-3.5 rounded-xl border border-[#21242b] bg-[#151820]">
-                    <div>
-                      <div className="text-xs font-medium text-zinc-200">Conversation Width</div>
-                      <div className="text-[11px] text-zinc-500">
-                        Configure the maximum width of the conversation panel.
+                  <div className="flex items-center justify-between gap-4 p-3.5 rounded-xl border border-[#21242b] bg-[#151820] hover:border-zinc-700 transition-colors">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-medium text-zinc-200">
+                        {tr('对话内容宽度', 'Conversation Width')}
+                      </div>
+                      <div className="text-[11px] text-zinc-500 mt-0.5">
+                        {tr('控制主时间线对话区域的最大阅读宽度。', 'Configure the maximum width of the conversation panel.')}
                       </div>
                     </div>
 
-                    {/* Segmented Control: [Default] [Narrow] [Wide] */}
-                    <div className="flex items-center bg-[#1b1e27] p-1 rounded-lg border border-[#272b36]">
+                    <div className="flex items-center bg-[#1b1e27] p-1 rounded-lg border border-[#272b36] shrink-0">
                       {(['default', 'narrow', 'wide'] as ConversationWidth[]).map((w) => (
                         <button
                           key={w}
                           type="button"
                           onClick={() => updatePreferences({ conversationWidth: w })}
-                          className={`px-3 py-1 text-xs rounded-md capitalize transition-all cursor-pointer ${
+                          className={`px-3 py-1 text-xs rounded-md capitalize transition-all cursor-pointer whitespace-nowrap ${
                             (prefs.conversationWidth || 'default') === w
                               ? 'bg-[#2b3040] text-white font-medium shadow-sm'
                               : 'text-zinc-400 hover:text-zinc-200'
                           }`}
                         >
-                          {w}
+                          {isZh
+                            ? w === 'default'
+                              ? '标准'
+                              : w === 'narrow'
+                                ? '窄栏'
+                                : '宽屏'
+                            : w}
                         </button>
                       ))}
                     </div>
+                  </div>
+
+                  {/* Stealth UI Chrome Mode (Prompt, Sidebar & Topbar) */}
+                  <div className="flex items-center justify-between gap-4 p-3.5 rounded-xl border border-[#21242b] bg-[#151820] hover:border-zinc-700 transition-colors">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-medium text-zinc-200">
+                        {tr('全局界面半隐形悬浮显现 (沉浸阅读)', 'Stealth UI Chrome (Dim when idle)', 'Transparente Benutzeroberfläche')}
+                      </div>
+                      <div className="text-[11px] text-zinc-500 mt-0.5 leading-relaxed">
+                        {tr(
+                          '平时将输入框、左侧栏与上方顶栏保持半透明隐形，鼠标移入或聚焦时完全显现，减少视觉干扰。',
+                          'Keep prompt input, left sidebar, and top header semi-translucent when idle; fully reveals on hover or focus.',
+                          'Eingabeleiste, Seitenleiste und obere Leiste im Ruhezustand transparent halten; bei Hover/Fokus vollständig sichtbar'
+                        )}
+                      </div>
+                    </div>
+                    <ToggleSwitch
+                      checked={Boolean(prefs.translucentUiChrome ?? prefs.translucentPromptInput)}
+                      onChange={() => {
+                        const next = !(prefs.translucentUiChrome ?? prefs.translucentPromptInput)
+                        updatePreferences({ translucentUiChrome: next, translucentPromptInput: next })
+                      }}
+                    />
+                  </div>
+
+                  {/* Fold Nav Rail Top Buttons into Bottom Menu */}
+                  <div className="flex items-center justify-between gap-4 p-3.5 rounded-xl border border-[#21242b] bg-[#151820] hover:border-zinc-700 transition-colors">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-medium text-zinc-200">
+                        {tr('折叠左上角导航按钮至左下角', 'Fold Nav Rail Top Buttons into Bottom Menu', 'Obere Navigations-Buttons ins untere Menü')}
+                      </div>
+                      <div className="text-[11px] text-zinc-500 mt-0.5 leading-relaxed">
+                        {tr(
+                          '收起侧边栏时，将左上角展开侧栏、看板与顶部栏按钮收纳进左下角“···”快捷菜单中。',
+                          'When sidebar is collapsed, fold top navigation buttons into the bottom-left "···" shortcut menu.',
+                          'Versteckt obere Navigationsschaltflächen bei eingeklappter Seitenleiste und bündelt sie im "···"-Menü'
+                        )}
+                      </div>
+                    </div>
+                    <ToggleSwitch
+                      checked={Boolean(prefs.collapseNavRailTopButtons)}
+                      onChange={() => updatePreferences({ collapseNavRailTopButtons: !prefs.collapseNavRailTopButtons })}
+                    />
+                  </div>
+
+                  {/* Lighter Window Title Bar (PWA / Edge App Mode) */}
+                  <div className="flex items-center justify-between gap-4 p-3.5 rounded-xl border border-[#21242b] bg-[#151820] hover:border-zinc-700 transition-colors">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-medium text-zinc-200">
+                        {tr('顶部窗口标题栏配色同步', 'Window Titlebar Theme Tone', 'Helle Fenster-Titelleiste')}
+                      </div>
+                      <div className="text-[11px] text-zinc-500 mt-0.5 leading-relaxed">
+                        {tr(
+                          '在 Windows / Edge 应用模式下同步顶部窗口标题栏色调，使整体界面更协调。',
+                          'Styles the external window titlebar tone to match the app window in Edge app mode.',
+                          'Passt die Titelleiste im Edge-App-Modus an'
+                        )}
+                      </div>
+                    </div>
+                    <ToggleSwitch
+                      checked={prefs.lightTitlebar ?? true}
+                      onChange={() => updatePreferences({ lightTitlebar: !(prefs.lightTitlebar ?? true) })}
+                    />
                   </div>
                 </div>
 
@@ -796,233 +813,489 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
               </div>
             )}
 
-            {/* 2. GENERAL TAB */}
-            {activeTab === 'general' && (
-              <div className="space-y-6 max-w-lg">
-                <h3 className="text-sm font-semibold text-zinc-100">{t.settings.generalTab}</h3>
+            {/* 2. GENERAL TAB (Categorized & Searchable, matching Customizations layout) */}
+            {activeTab === 'general' && (() => {
+              const visibleGeneralIds = filterGeneralSettings(generalCategory, generalSearch)
+              const hasActiveFilter = generalCategory !== 'all' || generalSearch.trim().length > 0
+              const renderCategoryBadge = (cat: GeneralSettingCategory) => {
+                const meta = getGeneralCategoryMeta(cat)
+                return (
+                  <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium border ${meta.badgeClass}`}>
+                    {isZh ? meta.labelZh : meta.labelEn}
+                  </span>
+                )
+              }
 
-                {/* Language */}
-                <div className="space-y-1">
-                  <label className="text-xs text-zinc-300 font-medium">{t.settings.languageLabel}</label>
-                  <p className="text-[11px] text-zinc-500">{t.settings.languageDesc}</p>
-                  <select
-                    value={preferenceLang}
-                    onChange={(e) => setLanguage(e.target.value as LanguagePreference)}
-                    className="w-full bg-[#16191f] border border-[#2c3038] text-xs text-zinc-200 rounded-md px-2.5 py-1.5 mt-1 focus:outline-none focus:border-zinc-500"
-                  >
-                    <option value="system">{tr('跟随系统 (System Default)', 'System Default', 'Systemstandard (System Default)')}</option>
-                    <option value="zh-CN">简体中文 (Simplified Chinese)</option>
-                    <option value="en-US">English</option>
-                    <option value="de-DE">Deutsch (German)</option>
-                  </select>
-                </div>
+              const renderGeneralCard = (id: GeneralSettingId) => {
+                const meta = GENERAL_SETTINGS_CATALOG.find((item) => item.id === id)
+                const badge = meta ? renderCategoryBadge(meta.category) : null
 
-                {/* Show Reasoning Summaries */}
-                <div className="flex items-center justify-between py-2 border-t border-zinc-800">
-                  <div>
-                    <div className="text-xs text-zinc-300 font-medium">{t.settings.showReasoningLabel}</div>
-                    <div className="text-[11px] text-zinc-500">{t.settings.showReasoningDesc}</div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={prefs.showReasoning}
-                    onChange={(e) => updatePreferences({ showReasoning: e.target.checked })}
-                    className="w-4 h-4 rounded bg-zinc-800 border-zinc-700 text-blue-600 focus:ring-0 cursor-pointer"
-                  />
-                </div>
+                switch (id) {
+                  case 'permissionTrustMinutes':
+                    return (
+                      <TrustDurationCard
+                        key={id}
+                        minutes={prefs.permissionTrustMinutes ?? DEFAULT_TRUST_MINUTES}
+                        onChangeMinutes={(nextMinutes) => updatePreferences({ permissionTrustMinutes: nextMinutes })}
+                        isZh={isZh}
+                        tr={tr}
+                        badge={badge}
+                      />
+                    )
+                  case 'autoGitCheckpoint':
+                    return (
+                      <div key={id} className="flex items-center justify-between gap-4 p-3.5 rounded-xl border border-[#21242b] bg-[#151820] hover:border-zinc-700 transition-colors">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs font-medium text-zinc-200">{t.settings.autoGitCheckpointLabel}</span>
+                            {badge}
+                          </div>
+                          <div className="text-[11px] text-zinc-500 mt-0.5 leading-relaxed">{t.settings.autoGitCheckpointDesc}</div>
+                        </div>
+                        <ToggleSwitch
+                          checked={prefs.autoGitCheckpoint !== false}
+                          onChange={() => updatePreferences({ autoGitCheckpoint: !(prefs.autoGitCheckpoint !== false) })}
+                        />
+                      </div>
+                    )
+                  case 'autoSendGoOn':
+                    return (
+                      <div key={id} className="flex items-center justify-between gap-4 p-3.5 rounded-xl border border-[#21242b] bg-[#151820] hover:border-zinc-700 transition-colors">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs font-medium text-zinc-200">{t.settings.autoSendGoOnLabel}</span>
+                            {badge}
+                          </div>
+                          <div className="text-[11px] text-zinc-500 mt-0.5 leading-relaxed">{t.settings.autoSendGoOnDesc}</div>
+                        </div>
+                        <ToggleSwitch
+                          checked={prefs.autoSendGoOn !== false}
+                          onChange={() => updatePreferences({ autoSendGoOn: !(prefs.autoSendGoOn !== false) })}
+                        />
+                      </div>
+                    )
+                  case 'showReasoning':
+                    return (
+                      <div key={id} className="flex items-center justify-between gap-4 p-3.5 rounded-xl border border-[#21242b] bg-[#151820] hover:border-zinc-700 transition-colors">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs font-medium text-zinc-200">{t.settings.showReasoningLabel}</span>
+                            {badge}
+                          </div>
+                          <div className="text-[11px] text-zinc-500 mt-0.5 leading-relaxed">{t.settings.showReasoningDesc}</div>
+                        </div>
+                        <ToggleSwitch
+                          checked={prefs.showReasoning}
+                          onChange={() => updatePreferences({ showReasoning: !prefs.showReasoning })}
+                        />
+                      </div>
+                    )
+                  case 'verboseAgentChat':
+                    return (
+                      <div key={id} className="flex items-center justify-between gap-4 p-3.5 rounded-xl border border-[#21242b] bg-[#151820] hover:border-zinc-700 transition-colors">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs font-medium text-zinc-200">
+                              {tr('详细代理思考过程 (Verbose Agent Chat)', 'Verbose Agent Chat')}
+                            </span>
+                            {badge}
+                          </div>
+                          <div className="text-[11px] text-zinc-500 mt-0.5 leading-relaxed">
+                            {tr('保留并展示模型调用工具与思考的中间过程。', 'Display and preserve intermediate thinking steps.')}
+                          </div>
+                        </div>
+                        <ToggleSwitch
+                          checked={prefs.verboseAgentChat}
+                          onChange={() => updatePreferences({ verboseAgentChat: !prefs.verboseAgentChat })}
+                        />
+                      </div>
+                    )
+                  case 'autoCollapsePrompt':
+                    return (
+                      <div key={id} className="flex items-center justify-between gap-4 p-3.5 rounded-xl border border-[#21242b] bg-[#151820] hover:border-zinc-700 transition-colors">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs font-medium text-zinc-200">{t.settings.autoCollapsePromptLabel}</span>
+                            {badge}
+                          </div>
+                          <div className="text-[11px] text-zinc-500 mt-0.5 leading-relaxed">{t.settings.autoCollapsePromptDesc}</div>
+                        </div>
+                        <ToggleSwitch
+                          checked={prefs.autoCollapsePrompt}
+                          onChange={() => updatePreferences({ autoCollapsePrompt: !prefs.autoCollapsePrompt })}
+                        />
+                      </div>
+                    )
+                  case 'autoCollapseResponse':
+                    return (
+                      <div key={id} className="flex items-center justify-between gap-4 p-3.5 rounded-xl border border-[#21242b] bg-[#151820] hover:border-zinc-700 transition-colors">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs font-medium text-zinc-200">
+                              {tr('自动折叠超长 AI 回答', 'Auto Collapse Long AI Responses', 'Lange KI-Antworten automatisch einklappen')}
+                            </span>
+                            {badge}
+                          </div>
+                          <div className="text-[11px] text-zinc-500 mt-0.5 leading-relaxed">
+                            {tr('超长模型回答默认折叠显示，可通过右侧长按钮或快捷键展开。', 'Long responses collapsed by default, expandable via right button or shortcut.', 'Lange Antworten standardmäßig einklappen')}
+                          </div>
+                        </div>
+                        <ToggleSwitch
+                          checked={prefs.autoCollapseResponse ?? true}
+                          onChange={() => updatePreferences({ autoCollapseResponse: !(prefs.autoCollapseResponse ?? true) })}
+                        />
+                      </div>
+                    )
+                  case 'collapseToolBatch':
+                    return (
+                      <div key={id} className="flex items-center justify-between gap-4 p-3.5 rounded-xl border border-[#21242b] bg-[#151820] hover:border-zinc-700 transition-colors">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs font-medium text-zinc-200">{t.settings.collapseToolBatchLabel}</span>
+                            {badge}
+                          </div>
+                          <div className="text-[11px] text-zinc-500 mt-0.5 leading-relaxed">{t.settings.collapseToolBatchDesc}</div>
+                        </div>
+                        <ToggleSwitch
+                          checked={prefs.collapseToolBatch}
+                          onChange={() => updatePreferences({ collapseToolBatch: !prefs.collapseToolBatch })}
+                        />
+                      </div>
+                    )
+                  case 'floatingDiffView':
+                    return (
+                      <div key={id} className="flex items-center justify-between gap-4 p-3.5 rounded-xl border border-[#21242b] bg-[#151820] hover:border-zinc-700 transition-colors">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs font-medium text-zinc-200">{t.settings.floatingDiffViewLabel}</span>
+                            {badge}
+                          </div>
+                          <div className="text-[11px] text-zinc-500 mt-0.5 leading-relaxed">{t.settings.floatingDiffViewDesc}</div>
+                        </div>
+                        <ToggleSwitch
+                          checked={prefs.floatingDiffView !== false}
+                          onChange={() => updatePreferences({ floatingDiffView: !(prefs.floatingDiffView !== false) })}
+                        />
+                      </div>
+                    )
+                  case 'dialogueExpandActions':
+                    return (
+                      <div key={id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl border border-[#21242b] bg-[#151820] hover:border-zinc-700 transition-colors">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs font-medium text-zinc-200">
+                              {tr('对话全屏伸缩快捷操作', 'Dialogue Expand / Collapse Actions', 'Dialog-Ein-/Ausklappen')}
+                            </span>
+                            {badge}
+                          </div>
+                          <div className="text-[11px] text-zinc-500 mt-0.5 leading-relaxed">
+                            {tr('Ctrl+Shift+O 展开所有对话，Ctrl+Shift+C 切换全部折叠/展开。', 'Ctrl+Shift+O expands all dialogues; Ctrl+Shift+C toggles collapse/expand all.')}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() => window.dispatchEvent(new CustomEvent('opencode-expand-all-dialogues'))}
+                            className="px-2.5 py-1.5 text-xs text-zinc-300 hover:text-white bg-[#20232d] hover:bg-[#2b2f3d] border border-zinc-700 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                            title="Ctrl + Shift + O"
+                          >
+                            <span>{tr('展开全部', 'Expand All', 'Alle ausklappen')}</span>
+                            <kbd className="px-1.5 py-0.5 rounded bg-[#14161d] border border-zinc-700 text-[10px] font-mono text-zinc-400">Ctrl+Shift+O</kbd>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => toggleAllDialogues()}
+                            className="px-2.5 py-1.5 text-xs text-zinc-300 hover:text-white bg-[#20232d] hover:bg-[#2b2f3d] border border-zinc-700 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                            title="Ctrl + Shift + C"
+                          >
+                            <span>{tr('折叠/展开开关', 'Toggle All', 'Umschalten')}</span>
+                            <kbd className="px-1.5 py-0.5 rounded bg-[#14161d] border border-zinc-700 text-[10px] font-mono text-zinc-400">Ctrl+Shift+C</kbd>
+                          </button>
+                        </div>
+                      </div>
+                    )
+                  case 'toggleCenterDialogueAction':
+                    return (
+                      <div key={id} className="flex items-center justify-between gap-4 p-3.5 rounded-xl border border-[#21242b] bg-[#151820] hover:border-zinc-700 transition-colors">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs font-medium text-zinc-200">
+                              {tr('伸缩屏幕中央对话 (Ctrl+Shift+D)', 'Toggle Center Dialogue (Ctrl+Shift+D)', 'Dialog in Bildschirmmitte umschalten')}
+                            </span>
+                            {badge}
+                          </div>
+                          <div className="text-[11px] text-zinc-500 mt-0.5 leading-relaxed">
+                            {tr('自动定位并展开/折叠屏幕正中间的对话块。', 'Automatically toggle the dialogue block in the center of your screen.')}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => window.dispatchEvent(new CustomEvent('opencode-toggle-center-dialogue'))}
+                          className="px-2.5 py-1.5 text-xs text-zinc-300 hover:text-white bg-[#20232d] hover:bg-[#2b2f3d] border border-zinc-700 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                          title="Ctrl + Shift + D"
+                        >
+                          <span>{tr('测试切换', 'Test Toggle', 'Testen')}</span>
+                          <kbd className="px-1.5 py-0.5 rounded bg-[#14161d] border border-zinc-700 text-[10px] font-mono text-zinc-400">Ctrl+Shift+D</kbd>
+                        </button>
+                      </div>
+                    )
+                  case 'mouseSideButtonNavigation':
+                    return (
+                      <div key={id} className="flex items-center justify-between gap-4 p-3.5 rounded-xl border border-[#21242b] bg-[#151820] hover:border-zinc-700 transition-colors">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs font-medium text-zinc-200">
+                              {tr('鼠标侧键与 Alt+点击导航会话历史', 'Mouse Side Buttons & Alt+Click Session Navigation', 'Maus-Seitentasten & Alt+Klick Sitzungsnavigation')}
+                            </span>
+                            {badge}
+                          </div>
+                          <div className="text-[11px] text-zinc-500 mt-0.5 leading-relaxed">
+                            {tr('支持鼠标侧键（后退/前进）、Alt+左/右键及 Alt+←/→ 在会话历史记录间快速穿梭。', 'Supports mouse side buttons, Alt+Left/Right Click, and Alt+←/→ to navigate session history.')}
+                          </div>
+                        </div>
+                        <ToggleSwitch
+                          checked={prefs.mouseSideButtonNavigation ?? true}
+                          onChange={() => updatePreferences({ mouseSideButtonNavigation: !(prefs.mouseSideButtonNavigation ?? true) })}
+                        />
+                      </div>
+                    )
+                  case 'showTimelineQuickJump':
+                    return (
+                      <div key={id} className="flex items-center justify-between gap-4 p-3.5 rounded-xl border border-[#21242b] bg-[#151820] hover:border-zinc-700 transition-colors">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs font-medium text-zinc-200">{t.settings.showTimelineQuickJumpLabel}</span>
+                            {badge}
+                          </div>
+                          <div className="text-[11px] text-zinc-500 mt-0.5 leading-relaxed">{t.settings.showTimelineQuickJumpDesc}</div>
+                        </div>
+                        <ToggleSwitch
+                          checked={prefs.showTimelineQuickJump ?? true}
+                          onChange={() => updatePreferences({ showTimelineQuickJump: !(prefs.showTimelineQuickJump ?? true) })}
+                        />
+                      </div>
+                    )
+                  case 'showTimelineZoomWidget':
+                    return (
+                      <div key={id} className="flex items-center justify-between gap-4 p-3.5 rounded-xl border border-[#21242b] bg-[#151820] hover:border-zinc-700 transition-colors">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs font-medium text-zinc-200">{t.settings.showTimelineZoomWidgetLabel}</span>
+                            {badge}
+                          </div>
+                          <div className="text-[11px] text-zinc-500 mt-0.5 leading-relaxed">{t.settings.showTimelineZoomWidgetDesc}</div>
+                        </div>
+                        <ToggleSwitch
+                          checked={prefs.showTimelineZoomWidget ?? false}
+                          onChange={() => updatePreferences({ showTimelineZoomWidget: !(prefs.showTimelineZoomWidget ?? false) })}
+                        />
+                      </div>
+                    )
+                  case 'language':
+                    return (
+                      <div key={id} className="flex items-center justify-between gap-4 p-3.5 rounded-xl border border-[#21242b] bg-[#151820] hover:border-zinc-700 transition-colors">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs font-medium text-zinc-200">{t.settings.languageLabel}</span>
+                            {badge}
+                          </div>
+                          <div className="text-[11px] text-zinc-500 mt-0.5 leading-relaxed">{t.settings.languageDesc}</div>
+                        </div>
+                        <select
+                          value={preferenceLang}
+                          onChange={(e) => setLanguage(e.target.value as LanguagePreference)}
+                          className="shrink-0 bg-[#1b1e27] border border-[#272b36] text-xs text-zinc-200 rounded-lg px-3 py-1.5 focus:outline-none focus:border-zinc-500 cursor-pointer"
+                        >
+                          <option value="system">{tr('跟随系统 (System Default)', 'System Default', 'Systemstandard (System Default)')}</option>
+                          <option value="zh-CN">简体中文 (Simplified Chinese)</option>
+                          <option value="en-US">English</option>
+                          <option value="de-DE">Deutsch (German)</option>
+                        </select>
+                      </div>
+                    )
+                  case 'collapseSidebarOnStartup':
+                    return (
+                      <div key={id} className="flex items-center justify-between gap-4 p-3.5 rounded-xl border border-[#21242b] bg-[#151820] hover:border-zinc-700 transition-colors">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs font-medium text-zinc-200">{t.settings.collapseSidebarOnStartupLabel}</span>
+                            {badge}
+                          </div>
+                          <div className="text-[11px] text-zinc-500 mt-0.5 leading-relaxed">{t.settings.collapseSidebarOnStartupDesc}</div>
+                        </div>
+                        <ToggleSwitch
+                          checked={prefs.collapseSidebarOnStartup || false}
+                          onChange={() => updatePreferences({ collapseSidebarOnStartup: !(prefs.collapseSidebarOnStartup || false) })}
+                        />
+                      </div>
+                    )
+                  case 'antigravitySidePanelMode':
+                    return (
+                      <div key={id} className="flex items-center justify-between gap-4 p-3.5 rounded-xl border border-[#21242b] bg-[#151820] hover:border-zinc-700 transition-colors">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs font-medium text-zinc-200">
+                              {tr('Antigravity 右侧边栏 Side Question 模式', 'Antigravity Right Side Panel Mode', 'Antigravity Seitenpanel-Modus')}
+                            </span>
+                            {badge}
+                          </div>
+                          <div className="text-[11px] text-zinc-500 mt-0.5 leading-relaxed">
+                            {tr(
+                              '启用后 Ctrl+Shift+B 或 /btw 在右侧多标签边栏分叉完整权限会话，未 Promote 前不进入左侧工程列表。',
+                              'Ctrl+Shift+B or /btw forks Side Questions into the multi-tab right panel until Promoted.'
+                            )}
+                          </div>
+                        </div>
+                        <ToggleSwitch
+                          checked={Boolean(prefs.antigravitySidePanelMode)}
+                          onChange={() => updatePreferences({ antigravitySidePanelMode: !prefs.antigravitySidePanelMode })}
+                        />
+                      </div>
+                    )
+                  case 'enableSwarmMode':
+                    return (
+                      <div key={id} className="flex items-center justify-between gap-4 p-3.5 rounded-xl border border-[#21242b] bg-[#151820] hover:border-zinc-700 transition-colors">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs font-medium text-zinc-200">
+                              {tr('Antigravity Swarm 多代理蜂群模式', 'Antigravity Swarm Mode', 'Antigravity Swarm-Modus')}
+                            </span>
+                            {badge}
+                          </div>
+                          <div className="text-[11px] text-zinc-500 mt-0.5 leading-relaxed">
+                            {tr(
+                              '显示顶部 Swarm 入口与 Ctrl+Shift+G 蜂群总览/留言板/花名册，并将 Swarm Worker 会话从左侧列表隔离。',
+                              'Shows the Swarm Board toggle & Ctrl+Shift+G panel and isolates Swarm worker sessions.'
+                            )}
+                          </div>
+                        </div>
+                        <ToggleSwitch
+                          checked={prefs.enableSwarmMode !== false}
+                          onChange={() => updatePreferences({ enableSwarmMode: prefs.enableSwarmMode === false })}
+                        />
+                      </div>
+                    )
+                }
+              }
 
-                {/* Auto Collapse Long User Prompts */}
-                <div className="flex items-center justify-between py-2 border-t border-zinc-800">
-                  <div>
-                    <div className="text-xs text-zinc-300 font-medium">{t.settings.autoCollapsePromptLabel}</div>
-                    <div className="text-[11px] text-zinc-500">{t.settings.autoCollapsePromptDesc}</div>
+              return (
+                <div className="space-y-3.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <h3 className="text-sm font-semibold text-zinc-100">
+                        {tr('通用与行为设置', 'General & Behavior Settings')}
+                      </h3>
+                      <p className="text-[11px] text-zinc-400">
+                        {tr('按分类浏览或搜索权限信任、对话阅读、导航与工作区行为设置。', 'Browse by category or search trust duration, dialogue, navigation, and workspace preferences.')}
+                      </p>
+                    </div>
+                    {hasActiveFilter && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setGeneralCategory('all')
+                          setGeneralSearch('')
+                        }}
+                        className="px-2.5 py-1 text-xs text-zinc-400 hover:text-zinc-200 border border-zinc-700 rounded-lg hover:bg-zinc-800 transition-colors cursor-pointer shrink-0"
+                      >
+                        {tr('清除筛选', 'Clear Filters')}
+                      </button>
+                    )}
                   </div>
-                  <input
-                    type="checkbox"
-                    checked={prefs.autoCollapsePrompt}
-                    onChange={(e) => updatePreferences({ autoCollapsePrompt: e.target.checked })}
-                    className="w-4 h-4 rounded bg-zinc-800 border-zinc-700 text-blue-600 focus:ring-0 cursor-pointer"
-                  />
-                </div>
 
-                {/* Auto Collapse Long AI Responses */}
-                <div className="flex items-center justify-between py-2 border-t border-zinc-800">
-                  <div>
-                    <div className="text-xs text-zinc-300 font-medium">{tr('自动折叠超长 AI 回答', 'Auto Collapse Long AI Responses', 'Lange KI-Antworten automatisch einklappen')}</div>
-                    <div className="text-[11px] text-zinc-500">{tr('超长模型回答默认折叠显示，可通过右侧长按钮或快捷键展开', 'Long responses collapsed by default, expandable via right button or shortcut', 'Lange Antworten standardmäßig einklappen')}</div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={prefs.autoCollapseResponse ?? true}
-                    onChange={(e) => updatePreferences({ autoCollapseResponse: e.target.checked })}
-                    className="w-4 h-4 rounded bg-zinc-800 border-zinc-700 text-blue-600 focus:ring-0 cursor-pointer"
-                  />
-                </div>
-
-                {/* Dialogue Expand / Collapse Quick Actions & Shortcuts */}
-                <div className="flex items-center justify-between py-2.5 border-t border-zinc-800">
-                  <div>
-                    <div className="text-xs text-zinc-300 font-medium">{tr('对话全屏伸缩快捷键', 'Dialogue Expand / Collapse Shortcuts', 'Dialog-Ein-/Ausklappen-Tastenkombinationen')}</div>
-                    <div className="text-[11px] text-zinc-500">{tr('快捷键：Ctrl+Shift+O 展开所有对话，Ctrl+Shift+C 折叠/展开所有对话开关', 'Shortcuts: Ctrl+Shift+O to expand all dialogues, Ctrl+Shift+C to toggle collapse/expand all', 'Tastenkombination: Ctrl+Shift+O zum Ausklappen, Ctrl+Shift+C zum Umschalten')}</div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => window.dispatchEvent(new CustomEvent('opencode-expand-all-dialogues'))}
-                      className="px-2.5 py-1 text-xs text-zinc-300 hover:text-white bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer shadow-sm"
-                      title="Ctrl + Shift + O"
-                    >
-                      <span>{tr('展开全部', 'Expand All', 'Alle ausklappen')}</span>
-                      <kbd className="px-1 py-0.2 rounded bg-zinc-900 border border-zinc-700 text-[10px] font-mono text-zinc-400">Ctrl+Shift+O</kbd>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => toggleAllDialogues()}
-                      className="px-2.5 py-1 text-xs text-zinc-300 hover:text-white bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer shadow-sm"
-                      title="Ctrl + Shift + C"
-                    >
-                      <span>{tr('折叠/展开开关', 'Toggle Collapse/Expand', 'Ein-/Ausklappen umschalten')}</span>
-                      <kbd className="px-1 py-0.2 rounded bg-zinc-900 border border-zinc-700 text-[10px] font-mono text-zinc-400">Ctrl+Shift+C</kbd>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Mouse Side Buttons & Alt+Click Session Navigation (Antigravity parity) */}
-                <div className="flex items-center justify-between py-2.5 border-t border-zinc-800">
-                  <div>
-                    <div className="text-xs text-zinc-300 font-medium">{tr('鼠标侧键与 Alt+点击导航会话历史', 'Mouse Side Buttons & Alt+Click Session Navigation', 'Maus-Seitentasten & Alt+Klick Sitzungsnavigation')}</div>
-                    <div className="text-[11px] text-zinc-500">{tr('对齐 Antigravity 体验。支持鼠标侧键（后退/前进）、Alt+左键（后退）、Alt+右键（前进）以及 Alt+←/→ 在会话历史记录间快速穿梭', 'Antigravity parity. Supports mouse side buttons (Back/Forward), Alt+Left Click (Back), Alt+Right Click (Forward), and Alt+←/→ to navigate session history', 'Antigravity-kompatibel. Unterstützt Seitentasten, Alt+Klick und Alt+Pfeiltasten zur Sitzungsnavigation')}</div>
-                  </div>
-                  <div className="flex items-center gap-3">
+                  {/* Search Input */}
+                  <div className="relative flex items-center bg-[#161820] border border-[#272a32] focus-within:border-zinc-500 rounded-xl transition-all">
+                    <Search className="w-3.5 h-3.5 absolute left-3 text-zinc-500 pointer-events-none" />
                     <input
-                      type="checkbox"
-                      checked={prefs.mouseSideButtonNavigation ?? true}
-                      onChange={(e) => updatePreferences({ mouseSideButtonNavigation: e.target.checked })}
-                      className="rounded border-zinc-700 bg-zinc-900 text-sky-500 focus:ring-sky-500/20 w-4 h-4 cursor-pointer"
+                      type="text"
+                      placeholder={tr(
+                        '搜索设置项，例如“信任时间”、“折叠”、“侧键”、“Swarm”...',
+                        'Search settings (e.g. "trust duration", "collapse", "side button", "swarm")...'
+                      )}
+                      value={generalSearch}
+                      onChange={(e) => setGeneralSearch(e.target.value)}
+                      className="w-full bg-transparent text-xs text-zinc-200 pl-8 pr-9 py-2 outline-none"
                     />
+                    {generalSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setGeneralSearch('')}
+                        className="absolute right-2.5 text-zinc-500 hover:text-zinc-300 p-0.5 cursor-pointer"
+                        title={tr('清空搜索', 'Clear search')}
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Category Filter Tabs */}
+                  <div
+                    className="flex flex-wrap items-center gap-1.5 bg-[#14171f] p-1.5 rounded-xl border border-[#232733]"
+                    role="tablist"
+                    aria-label={tr('设置分类', 'Settings Categories')}
+                  >
+                    {GENERAL_SETTING_CATEGORIES.map((cat) => {
+                      const count = filterGeneralSettings(cat.id, generalSearch).length
+                      const isActive = generalCategory === cat.id
+                      return (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={isActive}
+                          onClick={() => setGeneralCategory(cat.id)}
+                          className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-all cursor-pointer ${
+                            isActive
+                              ? cat.id === 'trust'
+                                ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40 shadow-sm'
+                                : 'bg-[#282d3d] text-white border border-zinc-600/60 shadow-sm'
+                              : 'text-zinc-400 hover:text-zinc-200 hover:bg-[#1c202b] border border-transparent'
+                          }`}
+                        >
+                          <span>{isZh ? cat.labelZh : cat.labelEn}</span>
+                          <span
+                            className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
+                              isActive
+                                ? cat.id === 'trust'
+                                  ? 'bg-sky-500/30 text-sky-200'
+                                  : 'bg-zinc-700/80 text-zinc-200'
+                                : 'bg-zinc-800/80 text-zinc-500'
+                            }`}
+                          >
+                            {count}
+                          </span>
+                        </button>
+                      )
+                    })}
+                  </div>
+
+                  {/* Settings Cards List */}
+                  <div className="space-y-2.5">
+                    {visibleGeneralIds.length === 0 ? (
+                      <div className="py-10 text-center text-xs text-zinc-500 border border-dashed border-[#232733] rounded-xl space-y-2">
+                        <div>{tr('当前分类或关键词下没有匹配的设置项', 'No matching settings found')}</div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setGeneralCategory('all')
+                            setGeneralSearch('')
+                          }}
+                          className="text-sky-400 hover:underline text-[11px] cursor-pointer"
+                        >
+                          {tr('显示全部设置项', 'Show all settings')}
+                        </button>
+                      </div>
+                    ) : (
+                      visibleGeneralIds.map(renderGeneralCard)
+                    )}
                   </div>
                 </div>
-
-                {/* Mouse Upper Side Button: Toggle Dialogue in Center of Screen */}
-                <div className="flex items-center justify-between py-2.5 border-t border-zinc-800">
-                  <div>
-                    <div className="text-xs text-zinc-300 font-medium">{tr('伸缩屏幕中央对话 (Ctrl+Shift+D)', 'Toggle Center Dialogue (Ctrl+Shift+D)', 'Dialog in Bildschirmmitte umschalten')}</div>
-                    <div className="text-[11px] text-zinc-500">{tr('按下 Ctrl+Shift+D 自动判断并展开/折叠屏幕最中间的对话块', 'Press Ctrl+Shift+D to automatically toggle the dialogue block in the center of your screen', 'Ctrl+Shift+D drücken, um den Dialog in der Bildschirmmitte ein-/auszuklappen')}</div>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <button
-                      type="button"
-                      onClick={() => window.dispatchEvent(new CustomEvent('opencode-toggle-center-dialogue'))}
-                      className="px-2.5 py-1 text-xs text-zinc-300 hover:text-white bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer shadow-sm"
-                      title="Ctrl + Shift + D"
-                    >
-                      <span>{tr('测试切换', 'Test Toggle', 'Testen')}</span>
-                      <kbd className="px-1 py-0.2 rounded bg-zinc-900 border border-zinc-700 text-[10px] font-mono text-zinc-400">Ctrl+Shift+D</kbd>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Collapse Left Sidebar on Startup */}
-                <div className="flex items-center justify-between py-2 border-t border-zinc-800">
-                  <div>
-                    <div className="text-xs text-zinc-300 font-medium">{t.settings.collapseSidebarOnStartupLabel}</div>
-                    <div className="text-[11px] text-zinc-500">{t.settings.collapseSidebarOnStartupDesc}</div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={prefs.collapseSidebarOnStartup || false}
-                    onChange={(e) => updatePreferences({ collapseSidebarOnStartup: e.target.checked })}
-                    className="w-4 h-4 rounded bg-zinc-800 border-zinc-700 text-blue-600 focus:ring-0 cursor-pointer"
-                  />
-                </div>
-
-                {/* Show Timeline Quick-Jump Buttons */}
-                <div className="flex items-center justify-between py-2 border-t border-zinc-800">
-                  <div>
-                    <div className="text-xs text-zinc-300 font-medium">{t.settings.showTimelineQuickJumpLabel}</div>
-                    <div className="text-[11px] text-zinc-500">{t.settings.showTimelineQuickJumpDesc}</div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={prefs.showTimelineQuickJump ?? true}
-                    onChange={(e) => updatePreferences({ showTimelineQuickJump: e.target.checked })}
-                    className="w-4 h-4 rounded bg-zinc-800 border-zinc-700 text-blue-600 focus:ring-0 cursor-pointer"
-                  />
-                </div>
-
-                {/* Show Timeline Zoom Widget */}
-                <div className="flex items-center justify-between py-2 border-t border-zinc-800">
-                  <div>
-                    <div className="text-xs text-zinc-300 font-medium">{t.settings.showTimelineZoomWidgetLabel}</div>
-                    <div className="text-[11px] text-zinc-500">{t.settings.showTimelineZoomWidgetDesc}</div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={prefs.showTimelineZoomWidget ?? false}
-                    onChange={(e) => updatePreferences({ showTimelineZoomWidget: e.target.checked })}
-                    className="w-4 h-4 rounded bg-zinc-800 border-zinc-700 text-blue-600 focus:ring-0 cursor-pointer"
-                  />
-                </div>
-
-                {/* Collapse Tool Batches */}
-                <div className="flex items-center justify-between py-2 border-t border-zinc-800">
-                  <div>
-                    <div className="text-xs text-zinc-300 font-medium">{t.settings.collapseToolBatchLabel}</div>
-                    <div className="text-[11px] text-zinc-500">{t.settings.collapseToolBatchDesc}</div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={prefs.collapseToolBatch}
-                    onChange={(e) => updatePreferences({ collapseToolBatch: e.target.checked })}
-                    className="w-4 h-4 rounded bg-zinc-800 border-zinc-700 text-blue-600 focus:ring-0 cursor-pointer"
-                  />
-                </div>
-
-                <div className="flex items-center justify-between py-2 border-t border-zinc-800">
-                  <div>
-                    <div className="text-xs text-zinc-300 font-medium">{t.settings.floatingDiffViewLabel}</div>
-                    <div className="text-[11px] text-zinc-500">{t.settings.floatingDiffViewDesc}</div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={prefs.floatingDiffView !== false}
-                    onChange={(e) => updatePreferences({ floatingDiffView: e.target.checked })}
-                    className="w-4 h-4 rounded bg-zinc-800 border-zinc-700 text-blue-600 focus:ring-0 cursor-pointer"
-                  />
-                </div>
-
-                <div className="flex items-center justify-between py-2 border-t border-zinc-800">
-                  <div>
-                    <div className="text-xs text-zinc-300 font-medium">{t.settings.autoGitCheckpointLabel}</div>
-                    <div className="text-[11px] text-zinc-500">{t.settings.autoGitCheckpointDesc}</div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={prefs.autoGitCheckpoint !== false}
-                    onChange={(e) => updatePreferences({ autoGitCheckpoint: e.target.checked })}
-                    className="w-4 h-4 rounded bg-zinc-800 border-zinc-700 text-blue-600 focus:ring-0 cursor-pointer"
-                  />
-                </div>
-
-                <div className="flex items-center justify-between py-2 border-t border-zinc-800">
-                  <div>
-                    <div className="text-xs text-zinc-300 font-medium">{t.settings.autoSendGoOnLabel}</div>
-                    <div className="text-[11px] text-zinc-500">{t.settings.autoSendGoOnDesc}</div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={prefs.autoSendGoOn !== false}
-                    onChange={(e) => updatePreferences({ autoSendGoOn: e.target.checked })}
-                    className="w-4 h-4 rounded bg-zinc-800 border-zinc-700 text-blue-600 focus:ring-0 cursor-pointer"
-                  />
-                </div>
-
-              </div>
-            )}
+              )
+            })()}
 
             {/* 3. APPLICATION TAB */}
             {activeTab === 'application' && (
-              <div className="space-y-6 max-w-lg">
+              <div className="space-y-6 max-w-3xl">
                 <h3 className="text-sm font-semibold text-zinc-100">Application & Daemon Server</h3>
 
                 {/* Daemon Status Card */}
@@ -1144,13 +1417,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
 
             {/* 4.5 RELAY HUB TAB */}
             {activeTab === 'relays' && (
-              <div className="space-y-4 text-sm text-zinc-300">
-                <div className="flex items-center justify-between p-3.5 rounded-xl border border-[#21242b] bg-[#151820]">
-                  <div>
+              <div className="space-y-4 max-w-3xl text-sm text-zinc-300">
+                <div>
+                  <h3 className="text-sm font-semibold text-zinc-100">
+                    {tr('中转站与权限信任', 'Relay Hub & Permission Trust')}
+                  </h3>
+                  <p className="text-[11px] text-zinc-400 mt-0.5">
+                    {tr('调整临时信任自动授权时长与中转站额度自动刷新策略。', 'Configure temporary permission trust duration and relay quota refresh behavior.')}
+                  </p>
+                </div>
+
+                <TrustDurationCard
+                  minutes={prefs.permissionTrustMinutes ?? DEFAULT_TRUST_MINUTES}
+                  onChangeMinutes={(nextMinutes) => updatePreferences({ permissionTrustMinutes: nextMinutes })}
+                  isZh={isZh}
+                  tr={tr}
+                />
+
+                <div className="flex items-center justify-between gap-4 p-3.5 rounded-xl border border-[#21242b] bg-[#151820] hover:border-zinc-700 transition-colors">
+                  <div className="min-w-0 flex-1">
                     <div className="text-xs font-medium text-zinc-200">
                       {tr('每 10 分钟自动刷新中转站额度', 'Auto-refresh relay quota every 10 minutes', 'Relay-Guthaben alle 10 Minuten aktualisieren')}
                     </div>
-                    <div className="text-[11px] text-zinc-500">
+                    <div className="text-[11px] text-zinc-500 mt-0.5 leading-relaxed">
                       {tr(
                         '默认禁用。开启后，在伴侣端处于前台时，每 10 分钟自动向各中转站请求一次最新额度并记录走势点',
                         'Disabled by default. When enabled, auto-refreshes relay quota every 10 minutes when the app is active in foreground',
@@ -1158,24 +1447,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                       )}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => updatePreferences({ autoRefreshRelayQuota: !prefs.autoRefreshRelayQuota })}
-                    className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer ${
-                      prefs.autoRefreshRelayQuota ? 'bg-blue-600' : 'bg-zinc-700'
-                    }`}
-                  >
-                    <span
-                      className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                        prefs.autoRefreshRelayQuota ? 'translate-x-6' : 'translate-x-1'
-                      }`}
-                    />
-                  </button>
+                  <ToggleSwitch
+                    checked={Boolean(prefs.autoRefreshRelayQuota)}
+                    onChange={() => updatePreferences({ autoRefreshRelayQuota: !prefs.autoRefreshRelayQuota })}
+                  />
                 </div>
 
-                <div className="space-y-1.5 text-xs text-zinc-400">
+                <div className="p-3.5 rounded-xl border border-[#21242b] bg-[#13151b] space-y-1 text-xs text-zinc-400">
                   <p>中转站额度、Key 和兑换地址已并入模型路由悬浮面板（Ctrl+Shift+3）的「中转额度」页。</p>
-                  <p className="text-[11px] text-zinc-500">顶栏金币按钮的设置入口也会打开那一页。这里不再单独维护一份。</p>
+                  <p className="text-[11px] text-zinc-500">顶栏金币按钮的设置入口也会打开那一页；各中转卡片的「永久信任此 API / 此对话信任」按钮位于左侧边栏中转站浮窗内。</p>
                 </div>
               </div>
             )}
@@ -1408,7 +1688,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
 
             {/* 6. BROWSER TAB */}
             {activeTab === 'browser' && (
-              <div className="space-y-6 max-w-lg">
+              <div className="space-y-6 max-w-3xl">
                 <h3 className="text-sm font-semibold text-zinc-100">Browser & Automation</h3>
                 <div className="p-4 rounded-xl border border-[#272a32] bg-[#161820] space-y-3">
                   <span className="text-xs font-semibold text-zinc-200">Browser Automation Profile</span>

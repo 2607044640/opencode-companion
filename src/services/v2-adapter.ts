@@ -707,12 +707,31 @@ export class V2SseTranslator {
         })
         return out
       }
-      case 'session.revert.cleared':
-      case 'session.revert.committed': {
+      case 'session.revert.cleared': {
         if (!sessionID) return out
         out.push({
           type: 'session.updated',
           properties: { id: sessionID, revert: undefined, time: { updated: created } },
+        })
+        return out
+      }
+      case 'session.revert.committed': {
+        if (!sessionID) return out
+        const messageID = data.messageID
+          ? String(data.messageID)
+          : data.revert?.messageID
+            ? String(data.revert.messageID)
+            : undefined
+        out.push({
+          type: 'session.updated',
+          properties: { id: sessionID, revert: undefined, time: { updated: created } },
+        })
+        out.push({
+          type: 'session.revert.committed',
+          properties: {
+            sessionID,
+            ...(messageID ? { messageID } : {}),
+          },
         })
         return out
       }

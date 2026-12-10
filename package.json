@@ -8,7 +8,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "test": "tsx --test src/**/*.test.ts host-api.test.ts host-revert.test.mjs skill-discovery.test.ts revert-snapshots.test.mjs swarm-plugin.test.ts swarm-host-api.test.ts v2-migration-updater.test.ts",
+    "test": "tsx --test src/**/*.test.ts host-api.test.ts backend-mode.test.ts host-revert.test.mjs skill-discovery.test.ts revert-snapshots.test.mjs swarm-plugin.test.ts swarm-host-api.test.ts v2-migration-updater.test.ts",
     "preview": "vite preview"
   },
   "dependencies": {

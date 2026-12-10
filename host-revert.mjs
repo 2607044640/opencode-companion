@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { readDaemonAuthHeader } from './daemon-auth.mjs'
+import { getActiveDaemonBaseUrl } from './backend-mode.mjs'
 
 const queues = new Map()
 const MAX_BODY = 1024 * 1024
@@ -103,7 +104,7 @@ async function defaultCheckDaemonStandby() {
   if (!fs.existsSync(pluginPath)) return false
   try {
     const authHeader = readDaemonAuthHeader()
-    const res = await fetch('http://127.0.0.1:5001/api/global/health', {
+    const res = await fetch(`${getActiveDaemonBaseUrl()}/api/global/health`, {
       method: 'GET',
       headers: authHeader ? { Authorization: authHeader } : undefined,
       signal: AbortSignal.timeout(1500),

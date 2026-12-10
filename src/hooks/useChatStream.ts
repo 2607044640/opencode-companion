@@ -46,11 +46,13 @@ import {
   applyPartDeltaToMessages,
   applyPartUpdatedToMessages,
   collectRetryDeletionIds,
+  isMessageAtOrAfterRevertBoundary,
   messageProgressSignature,
   preserveInFlightAssistantError,
   stampRelayErrorOnLastAssistant,
   stampRepetitionLoopOnMessage,
   stripAssistantErrors,
+  truncateMessagesAtRevertBoundary,
 } from './chat-stream-reducers'
 import { useChatRevert } from './useChatRevert'
 import { clearUserStop, isTurnUserStopped, markSystemAbort, markUserStop } from './stop-registry'
@@ -70,7 +72,8 @@ export interface AutoRecoveryState {
 export function useChatStream(
   sessionId: string | null,
   onSessionUpdate?: (sessionId: string, patch: Partial<Session>) => void,
-  sessionDir?: string
+  sessionDir?: string,
+  revertMessageId?: string
 ) {
   const [messages, setMessages] = useState<Message[]>([])
   const [loading, setLoading] = useState<boolean>(() => Boolean(sessionId && sessionId !== '__draft__'))
@@ -117,6 +120,17 @@ export function useChatStream(
   const sessionStatusRef = useRef<SessionStatusPayload>({ type: 'idle' })
   const runKnownRef = useRef(false)
   const revertingRef = useRef(false)
+  const historyEpochRef = useRef(0)
+  const revertBoundaryRef = useRef<string | null>(revertMessageId || null)
+  const pendingCommittedBoundaryRef = useRef<string | null>(null)
+  const unrevertingRef = useRef(false)
+
+  useEffect(() => {
+    revertBoundaryRef.current = revertMessageId || null
+    if (revertMessageId) {
+      pendingCommittedBoundaryRef.current = null
+    }
+  }, [sessionId, revertMessageId])
   const { prefs } = usePreferences()
   const autoSendGoOnRef = useRef(prefs.autoSendGoOn !== false)
   autoSendGoOnRef.current = prefs.autoSendGoOn !== false
@@ -532,6 +546,7 @@ export function useChatStream(
         fallbackFuseKind?: string
       }
     ) => {
+      if (revertingRef.current) return
       const prevOpts = reconcilingOptionsRef.current
       reconcilingOptionsRef.current = {
         abortedByUser: Boolean(prevOpts.abortedByUser || options?.abortedByUser),
@@ -546,13 +561,20 @@ export function useChatStream(
         return
       }
       reconcilingIdleInFlightRef.current = activeId
+      const reconcileEpoch = historyEpochRef.current
       setIsReconcilingIdle(true)
 
       void api
         .getMessages(activeId, { fresh: true })
         .then((history) => {
           const mergedOpts = reconcilingOptionsRef.current
-          if (currentSessionIdRef.current !== activeId) return
+          if (
+            currentSessionIdRef.current !== activeId ||
+            historyEpochRef.current !== reconcileEpoch ||
+            revertingRef.current
+          ) {
+            return
+          }
           const prevMsgs = messagesRef.current
           const reconciled = preserveInFlightAssistantError(
             reconcileHistoryWithOptimistic(history, prevMsgs),
@@ -578,7 +600,15 @@ export function useChatStream(
         .catch((err) => {
           const mergedOpts = reconcilingOptionsRef.current
           console.warn('[useChatStream] Background history reconciliation on idle failed:', err)
-          if (mergedOpts.abortedByUser || isUserStopped() || revertingRef.current) return
+          if (
+            currentSessionIdRef.current !== activeId ||
+            historyEpochRef.current !== reconcileEpoch ||
+            mergedOpts.abortedByUser ||
+            isUserStopped() ||
+            revertingRef.current
+          ) {
+            return
+          }
           if (maybeSendGoOn() === false) {
             const fallbackMsgs = mergedOpts.fallbackMessages || messagesRef.current
             finalizeCleanIdleTurn(activeId, fallbackMsgs, mergedOpts, mergedOpts.fallbackFuseKind)
@@ -621,14 +651,20 @@ export function useChatStream(
   )
 
   const loadSessionData = useCallback(
-    async (id: string, opts?: { fresh?: boolean }) => {
+    async (id: string, opts?: { fresh?: boolean; preserveIdle?: boolean }) => {
       if (currentSessionIdRef.current !== id) return
-      const peeked = api.peekMessages(id)
+      const loadEpoch = ++historyEpochRef.current
+      const peeked = opts?.fresh ? null : api.peekMessages(id)
       const statusEpoch = statusEpochRef.current
       const applySnapshot = (status: SessionStatusPayload | null) => {
         if (currentSessionIdRef.current !== id) return false
+        if (historyEpochRef.current !== loadEpoch) return false
         if (statusEpochRef.current !== statusEpoch) return false
         if (!status) return false
+        if (opts?.preserveIdle && isRunningStatus(status)) {
+          setRunKnown(true)
+          return false
+        }
         const isRecentSend = Date.now() - lastSendTimestampRef.current < 2500
         if (status.type === 'idle' && sessionBusyRef.current && isRecentSend) {
           setRunKnown(true)
@@ -657,8 +693,13 @@ export function useChatStream(
       try {
         const history = await api.getMessages(id, opts)
         const runStatus = await statusPromise
-        if (currentSessionIdRef.current !== id) return
-        if (runStatus === null && statusEpochRef.current === statusEpoch) {
+        if (currentSessionIdRef.current !== id || historyEpochRef.current !== loadEpoch) return
+        if (
+          runStatus === null &&
+          statusEpochRef.current === statusEpoch &&
+          !opts?.preserveIdle &&
+          !isUserStopped()
+        ) {
           const last = history[history.length - 1]
           if (last?.info.role === 'assistant') {
             const probed = partitionAssistantTurn(last.parts, last.info, Date.now(), false)
@@ -680,15 +721,15 @@ export function useChatStream(
         setLoadedSessionId(id)
         setLoading(false)
         const initialTodos = await todosPromise
-        if (currentSessionIdRef.current !== id) return
+        if (currentSessionIdRef.current !== id || historyEpochRef.current !== loadEpoch) return
         setTodos(initialTodos || [])
         todosRef.current = initialTodos || []
       } catch (err) {
-        if (currentSessionIdRef.current !== id) return
+        if (currentSessionIdRef.current !== id || historyEpochRef.current !== loadEpoch) return
         console.error('Failed to load session history:', err)
         setError(err instanceof Error ? err.message : String(err))
       } finally {
-        if (currentSessionIdRef.current === id) {
+        if (currentSessionIdRef.current === id && historyEpochRef.current === loadEpoch) {
           setLoadedSessionId(id)
           setLoading(false)
           if (statusEpochRef.current === statusEpoch) {
@@ -698,7 +739,7 @@ export function useChatStream(
         }
       }
     },
-    [commitSessionStatus, sessionDir]
+    [commitSessionStatus, isUserStopped, sessionDir]
   )
 
   useEffect(() => {
@@ -726,6 +767,9 @@ export function useChatStream(
       reconcilingIdleInFlightRef.current = null
       reconcilingOptionsRef.current = {}
       lastCleanTurnMsgIdRef.current = null
+      historyEpochRef.current += 1
+      pendingCommittedBoundaryRef.current = null
+      unrevertingRef.current = false
       setIsReconcilingIdle(false)
     }
 
@@ -763,6 +807,16 @@ export function useChatStream(
     const unsubDelta = sseManager.onPartDelta((data) => {
       const activeId = currentSessionIdRef.current || sessionId
       if (data.sessionID !== activeId) return
+      if (revertingRef.current) return
+      if (
+        isMessageAtOrAfterRevertBoundary(
+          messagesRef.current,
+          data.messageID,
+          revertBoundaryRef.current
+        )
+      ) {
+        return
+      }
       noteActivity('delta')
 
       const known = messagesRef.current.find((m) => m.info.id === data.messageID)
@@ -778,8 +832,18 @@ export function useChatStream(
       const activeId = currentSessionIdRef.current || sessionId
       const sid = data.sessionID || data.part?.sessionID
       if (sid !== activeId) return
-      noteActivity('part')
+      if (revertingRef.current) return
       const cleanPart = normalizeMessagePart(data.part)
+      if (
+        isMessageAtOrAfterRevertBoundary(
+          messagesRef.current,
+          cleanPart.messageID,
+          revertBoundaryRef.current
+        )
+      ) {
+        return
+      }
+      noteActivity('part')
       console.warn('[CHAT_STREAM_DEBUG] ⚡ onPartUpdated received:', {
         partId: cleanPart.id,
         type: cleanPart.type,
@@ -801,8 +865,18 @@ export function useChatStream(
       const activeId = currentSessionIdRef.current || sessionId
       const sid = data.sessionID || data.info?.sessionID
       if (sid !== activeId) return
-      noteActivity('message')
+      if (revertingRef.current) return
       const cleanInfo = normalizeMessageInfo(data.info)
+      if (
+        isMessageAtOrAfterRevertBoundary(
+          messagesRef.current,
+          cleanInfo.id,
+          revertBoundaryRef.current
+        )
+      ) {
+        return
+      }
+      noteActivity('message')
 
       setMessages((prev) => applyMessageUpdatedToMessages(prev, cleanInfo, pendingOptimisticIdRef))
     })
@@ -811,6 +885,7 @@ export function useChatStream(
       const activeId = currentSessionIdRef.current || sessionId
       if (data.sessionID !== activeId) return
       if (data.status.type === 'idle' && isSendingRef.current) return
+      if (revertingRef.current && isRunningStatus(data.status)) return
       const wasBusyOnStatus = sessionBusyRef.current
       noteActivity('status')
 
@@ -842,7 +917,9 @@ export function useChatStream(
         if (isUserStopped()) {
           noteTurnEnd('user')
         }
-        reconcileIdleHistory(activeId, { markCleanWhenWasBusy: wasBusyOnStatus })
+        if (!revertingRef.current) {
+          reconcileIdleHistory(activeId, { markCleanWhenWasBusy: wasBusyOnStatus })
+        }
       }
     })
 
@@ -858,6 +935,10 @@ export function useChatStream(
         setAutoRecoveryState(null)
         commitTerminalError(false)
         noteTurnEnd('user')
+        return
+      }
+
+      if (revertingRef.current) {
         return
       }
 
@@ -899,6 +980,10 @@ export function useChatStream(
       noteActivity('idle')
       commitSessionStatus({ type: 'idle' })
 
+      if (revertingRef.current) {
+        return
+      }
+
       const abortedByUser = isUserStopped()
 
       if (abortedByUser) {
@@ -939,7 +1024,60 @@ export function useChatStream(
     const unsubRemoved = sseManager.onMessageRemoved((data) => {
       const activeId = currentSessionIdRef.current || sessionId
       if (data.sessionID !== activeId) return
-      setMessages((prev) => prev.filter((m) => m.info.id !== data.messageID))
+      api.invalidateMessageCache(activeId)
+      historyEpochRef.current += 1
+      setMessages((prev) => {
+        const next = prev.filter((m) => m.info.id !== data.messageID)
+        messagesRef.current = next
+        return next
+      })
+    })
+
+    const unsubRevertCommitted = sseManager.on('session.revert.committed', (data: any) => {
+      const activeId = currentSessionIdRef.current || sessionId
+      if (!data || data.sessionID !== activeId) return
+      api.invalidateMessageCache(activeId)
+      historyEpochRef.current += 1
+      const boundaryId =
+        (data.messageID ? String(data.messageID) : null) ||
+        revertBoundaryRef.current ||
+        pendingCommittedBoundaryRef.current
+      revertBoundaryRef.current = null
+      pendingCommittedBoundaryRef.current = null
+      if (boundaryId) {
+        setMessages((prev) => {
+          const next = truncateMessagesAtRevertBoundary(prev, boundaryId)
+          messagesRef.current = next
+          return next
+        })
+      }
+    })
+
+    const unsubSessionUpdated = sseManager.on('session.updated', (rawSession: any) => {
+      const activeId = currentSessionIdRef.current || sessionId
+      if (!rawSession || typeof rawSession !== 'object') return
+      const incomingId = String(rawSession.id || rawSession.sessionID || '')
+      if (incomingId !== activeId) return
+      if ('revert' in rawSession) {
+        api.invalidateMessageCache(activeId)
+        const nextBoundary = rawSession.revert?.messageID ? String(rawSession.revert.messageID) : null
+        if (nextBoundary) {
+          revertBoundaryRef.current = nextBoundary
+          pendingCommittedBoundaryRef.current = null
+        } else {
+          if (!unrevertingRef.current && pendingCommittedBoundaryRef.current) {
+            const committedBoundary = pendingCommittedBoundaryRef.current
+            pendingCommittedBoundaryRef.current = null
+            historyEpochRef.current += 1
+            setMessages((prev) => {
+              const next = truncateMessagesAtRevertBoundary(prev, committedBoundary)
+              messagesRef.current = next
+              return next
+            })
+          }
+          revertBoundaryRef.current = null
+        }
+      }
     })
 
     const unsubTodo = sseManager.on('todo.updated', (data: any) => {
@@ -1007,6 +1145,7 @@ export function useChatStream(
 
       if (quietFor < GO_ON_SILENCE_MS) return
       const askedAt = lastActivityAtRef.current
+      const probeEpoch = historyEpochRef.current
       const activeDir =
         sessionDir ||
         messagesRef.current[0]?.info.path?.root ||
@@ -1016,6 +1155,7 @@ export function useChatStream(
         api.getMessages(activeId, { fresh: true }).catch(() => null),
       ]).then(([status, freshHistory]) => {
         if (!status || currentSessionIdRef.current !== activeId) return
+        if (historyEpochRef.current !== probeEpoch || revertingRef.current) return
         if (lastActivityAtRef.current !== askedAt) return
         commitSessionStatus(status)
         if (!isRunningStatus(status)) {
@@ -1078,6 +1218,8 @@ export function useChatStream(
       unsubIdle()
       unsubTodo()
       unsubRemoved()
+      unsubRevertCommitted()
+      unsubSessionUpdated()
     }
   }, [
     sessionId,
@@ -1136,12 +1278,28 @@ export function useChatStream(
         model: options?.model,
       })
 
+      const boundaryToCommit =
+        !options?.isAutoRetry
+          ? revertBoundaryRef.current ||
+            (!pendingCommittedBoundaryRef.current ? revertMessageId || null : null)
+          : null
+      if (boundaryToCommit) {
+        pendingCommittedBoundaryRef.current = boundaryToCommit
+        revertBoundaryRef.current = null
+      }
+      api.invalidateMessageCache(effectiveSessionId)
+      historyEpochRef.current += 1
+
+      const truncatedRef = boundaryToCommit
+        ? truncateMessagesAtRevertBoundary(messagesRef.current, boundaryToCommit)
+        : messagesRef.current
+      messagesRef.current = [...truncatedRef, userMsg]
       setMessages((prev) => {
-        const next = [...prev, userMsg]
+        const base = boundaryToCommit ? truncateMessagesAtRevertBoundary(prev, boundaryToCommit) : prev
+        const next = [...base, userMsg]
         messagesRef.current = next
         return next
       })
-      messagesRef.current = [...messagesRef.current, userMsg]
       pendingOptimisticIdRef.current = userMsg.info.id
       userAbortedRef.current = false
       repetitionArmedRef.current = false
@@ -1172,6 +1330,10 @@ export function useChatStream(
         return true
       } catch (err) {
         console.error('Failed to send prompt:', err)
+        if (pendingCommittedBoundaryRef.current) {
+          pendingCommittedBoundaryRef.current = null
+          void loadSessionData(effectiveSessionId, { fresh: true })
+        }
         setError(err instanceof Error ? err.message : String(err))
         commitSessionStatus({ type: 'idle' })
         noteTurnEnd('error')
@@ -1189,6 +1351,8 @@ export function useChatStream(
       noteActivity,
       clearAutoRecoveryTimer,
       isUserStopped,
+      loadSessionData,
+      revertMessageId,
     ]
   )
 
@@ -1344,6 +1508,24 @@ export function useChatStream(
     setError,
     loadSessionData,
     onSessionUpdate,
+    onRevertBoundaryChange: useCallback((boundaryId: string | null) => {
+      revertBoundaryRef.current = boundaryId
+      if (boundaryId) {
+        pendingCommittedBoundaryRef.current = null
+      }
+    }, []),
+    onUnrevertStart: useCallback(() => {
+      unrevertingRef.current = true
+    }, []),
+    onUnrevertEnd: useCallback(() => {
+      unrevertingRef.current = false
+    }, []),
+    invalidatePendingLoads: useCallback(() => {
+      historyEpochRef.current += 1
+    }, []),
+    clearPendingOptimisticId: useCallback(() => {
+      pendingOptimisticIdRef.current = null
+    }, []),
   })
 
   return {
@@ -1365,6 +1547,6 @@ export function useChatStream(
     revertToMessage,
     unrevert,
     reverting,
-    reload: () => sessionId && loadSessionData(sessionId),
+    reload: () => sessionId && loadSessionData(sessionId, { fresh: true }),
   }
 }

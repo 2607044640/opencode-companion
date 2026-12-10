@@ -1,0 +1,286 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { readDaemonAuthHeader } from './daemon-auth.mjs'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const execFileAsync = promisify(execFile)
+
+export const LINUX_PORT = 5001
+export const WINDOWS_PORT = 5002
+export const WIN_TASK_NAME = 'OpenCodeWinDaemon'
+export const WIN_PID_FILE = 'C:/APISpace/opencode-win/opencode-win.pid'
+export const SHARED_DB_SYNC_SCRIPT = path.join(__dirname, 'sync_shared_db.py')
+
+let currentMode = 'linux'
+let switching = false
+let pendingTarget = null
+let switchPromise = null
+let lastError = null
+
+export function getActiveBackendMode() {
+  return currentMode
+}
+
+export function isBackendModeSwitching() {
+  return switching
+}
+
+export function getActiveDaemonPort() {
+  return currentMode === 'windows' ? WINDOWS_PORT : LINUX_PORT
+}
+
+export function getActiveDaemonBaseUrl() {
+  return `http://127.0.0.1:${getActiveDaemonPort()}`
+}
+
+export function getBackendModeStatus() {
+  return {
+    ok: true,
+    mode: currentMode,
+    port: getActiveDaemonPort(),
+    switching,
+    lastError,
+  }
+}
+
+export function _resetBackendModeForTests() {
+  currentMode = 'linux'
+  switching = false
+  pendingTarget = null
+  switchPromise = null
+  lastError = null
+}
+
+function defaultSleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+async function defaultExec(cmd, args, opts = {}) {
+  return execFileAsync(cmd, args, {
+    timeout: opts.timeout ?? 15000,
+    windowsHide: true,
+  })
+}
+
+async function probeDaemonPort(port, deps = {}) {
+  const fetchImpl = deps.fetchImpl || globalThis.fetch
+  const authHeader = (deps.readAuth || readDaemonAuthHeader)()
+  try {
+    const res = await fetchImpl(`http://127.0.0.1:${port}/api/info`, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+        ...(authHeader ? { Authorization: authHeader } : {}),
+      },
+      signal: AbortSignal.timeout(1500),
+    })
+    return Boolean(res && res.ok)
+  } catch {
+    return false
+  }
+}
+
+async function waitForDaemonPort(port, timeoutMs, deps = {}) {
+  const sleep = deps.sleep || defaultSleep
+  const now = deps.now || Date.now
+  const deadline = now() + timeoutMs
+  while (now() < deadline) {
+    if (await probeDaemonPort(port, deps)) return true
+    await sleep(400)
+  }
+  return probeDaemonPort(port, deps)
+}
+
+async function syncSharedDbForMode(targetMode, deps = {}) {
+  const exec = deps.exec || defaultExec
+  const scriptPath = deps.syncScript || SHARED_DB_SYNC_SCRIPT
+  const fsApi = deps.fs || fs
+  if (deps.skipDbSync) return
+  if (!deps.exec && !fsApi.existsSync(scriptPath)) return
+  await exec('python', [scriptPath, '--mode', targetMode], { timeout: 25000 })
+}
+
+function writeSwitchingSentinel(deps = {}) {
+  const fsApi = deps.fs || fs
+  const pidFile = deps.winPidFile || WIN_PID_FILE
+  try {
+    if (typeof fsApi.writeFileSync === 'function') {
+      fsApi.mkdirSync?.(path.dirname(pidFile), { recursive: true })
+      fsApi.writeFileSync(pidFile, 'switching', 'utf8')
+    }
+  } catch {
+    // non-fatal; worst case watchdog starts linux
+  }
+}
+async function stopLinuxDaemon(deps = {}) {
+  const exec = deps.exec || defaultExec
+  const wslDistro = deps.wslDistro || 'opencode-jail'
+  await exec('wsl.exe', ['-d', wslDistro, '-u', 'root', '--', 'systemctl', 'stop', 'opencode-web.service'], {
+    timeout: 15000,
+  })
+}
+
+async function startLinuxDaemon(deps = {}) {
+  const exec = deps.exec || defaultExec
+  const wslDistro = deps.wslDistro || 'opencode-jail'
+  await exec('wsl.exe', ['-d', wslDistro, '-u', 'root', '--', 'systemctl', 'start', 'opencode-web.service'], {
+    timeout: 15000,
+  })
+}
+
+async function startWindowsDaemon(deps = {}) {
+  const exec = deps.exec || defaultExec
+  const taskName = deps.winTaskName || WIN_TASK_NAME
+  await exec('schtasks.exe', ['/run', '/tn', taskName], { timeout: 10000 })
+}
+
+export async function stopWindowsDaemon(deps = {}) {
+  const exec = deps.exec || defaultExec
+  const taskName = deps.winTaskName || WIN_TASK_NAME
+  const pidFile = deps.winPidFile || WIN_PID_FILE
+  const fsApi = deps.fs || fs
+
+  try {
+    await exec('schtasks.exe', ['/end', '/tn', taskName], { timeout: 8000 })
+  } catch {
+    // Ignore when task is not currently running
+  }
+
+  let rawPid = ''
+  try {
+    if (fsApi.existsSync(pidFile)) {
+      rawPid = String(fsApi.readFileSync(pidFile, 'utf8') || '').trim()
+    }
+  } catch {
+    rawPid = ''
+  }
+
+  if (/^\d+$/.test(rawPid)) {
+    try {
+      const { stdout } = await exec(
+        'tasklist.exe',
+        ['/FI', `PID eq ${rawPid}`, '/FO', 'CSV', '/NH'],
+        { timeout: 5000 },
+      )
+      if (/opencode\.exe/i.test(String(stdout || ''))) {
+        await exec('taskkill.exe', ['/PID', rawPid, '/T', '/F'], { timeout: 8000 })
+      }
+    } catch {
+      // Ignore if PID already exited
+    }
+  }
+
+  try {
+    if (fsApi.existsSync(pidFile)) {
+      fsApi.unlinkSync(pidFile)
+    }
+  } catch {
+    // Ignore stale unlink failure
+  }
+}
+
+export async function switchBackendMode(targetMode, deps = {}) {
+  if (targetMode !== 'linux' && targetMode !== 'windows') {
+    const err = new Error(`Invalid backend mode: ${String(targetMode)}`)
+    err.statusCode = 400
+    throw err
+  }
+
+  if (switching) {
+    if (pendingTarget === targetMode && switchPromise) {
+      return switchPromise
+    }
+    const err = new Error(`Backend switch to ${pendingTarget} is already in progress`)
+    err.statusCode = 409
+    throw err
+  }
+
+  if (currentMode === targetMode) {
+    const port = getActiveDaemonPort()
+    const healthy = await probeDaemonPort(port, deps)
+    if (healthy) {
+      lastError = null
+      return getBackendModeStatus()
+    }
+  }
+
+  switching = true
+  pendingTarget = targetMode
+
+  const runSwitch = async () => {
+    try {
+      if (targetMode === 'windows') {
+        try {
+          writeSwitchingSentinel(deps)
+          await stopLinuxDaemon(deps)
+          await syncSharedDbForMode('windows', deps)
+          await startWindowsDaemon(deps)
+          const ready = await waitForDaemonPort(WINDOWS_PORT, deps.winTimeoutMs ?? 15000, deps)
+          if (!ready) {
+            throw new Error(`Windows OpenCode daemon did not become ready on :${WINDOWS_PORT}`)
+          }
+          currentMode = 'windows'
+          lastError = null
+          switching = false
+          return getBackendModeStatus()
+        } catch (winErr) {
+          // Auto-rollback to Linux sandbox so the user is never stranded without a daemon
+          await stopWindowsDaemon(deps).catch(() => {})
+          await syncSharedDbForMode('linux', deps).catch(() => {})
+          await startLinuxDaemon(deps).catch(() => {})
+          await waitForDaemonPort(LINUX_PORT, deps.linuxTimeoutMs ?? 20000, deps).catch(() => {})
+          currentMode = 'linux'
+          const msg = winErr instanceof Error ? winErr.message : String(winErr)
+          lastError = msg
+          const err = new Error(`Failed to start Windows mode (rolled back to Linux): ${msg}`)
+          err.statusCode = 502
+          throw err
+        }
+      } else {
+        await stopWindowsDaemon(deps)
+        await syncSharedDbForMode('linux', deps)
+        await startLinuxDaemon(deps)
+        const ready = await waitForDaemonPort(LINUX_PORT, deps.linuxTimeoutMs ?? 20000, deps)
+        if (!ready) {
+          throw new Error(`Linux OpenCode daemon did not become ready on :${LINUX_PORT}`)
+        }
+        currentMode = 'linux'
+        lastError = null
+        switching = false
+        return getBackendModeStatus()
+      }
+    } catch (err) {
+      if (!lastError) {
+        lastError = err instanceof Error ? err.message : String(err)
+      }
+      throw err
+    } finally {
+      switching = false
+      pendingTarget = null
+      switchPromise = null
+    }
+  }
+
+  switchPromise = runSwitch()
+  return switchPromise
+}
+
+export async function reconcileStartupDefaultMode(deps = {}) {
+  currentMode = 'linux'
+  lastError = null
+  try {
+    await stopWindowsDaemon(deps)
+    const linuxUp = await probeDaemonPort(LINUX_PORT, deps)
+    if (!linuxUp) {
+      await syncSharedDbForMode('linux', deps)
+      await startLinuxDaemon(deps)
+    }
+  } catch (err) {
+    lastError = err instanceof Error ? err.message : String(err)
+    console.warn('[backend-mode] Startup reconciliation warning:', lastError)
+  }
+  return getBackendModeStatus()
+}

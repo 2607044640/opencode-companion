@@ -10,6 +10,7 @@ import { edgeLaunchArgs, resolveEdgeExecutable, OPENCODE5173_APP_ID } from './pw
 import { createJumpTicketStore, injectJumpTicketIntoHtml, isPrefetchRequest } from './jump-guard.mjs'
 import { readDaemonAuthHeader } from './daemon-auth.mjs'
 import { startAutoUpdateScheduler, stopAutoUpdateScheduler } from './opencode-updater.mjs'
+import { getActiveDaemonPort, reconcileStartupDefaultMode } from './backend-mode.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DIST_DIR = path.join(__dirname, 'dist')
@@ -191,6 +192,7 @@ const server = http.createServer((req, res) => {
   // Same-origin reverse proxy to OpenCode daemon (127.0.0.1:5001)
   if (reqPath === '/opencode-proxy' || reqPath.startsWith('/opencode-proxy/')) {
     const targetPath = req.url.replace(/^\/opencode-proxy/, '') || '/'
+    const targetPort = getActiveDaemonPort()
     const isSse =
       reqPath === '/opencode-proxy/global/event' ||
       reqPath === '/opencode-proxy/api/event' ||
@@ -207,7 +209,7 @@ const server = http.createServer((req, res) => {
       return
     }
 
-    const proxyHeaders = { ...req.headers, host: '127.0.0.1:5001' }
+    const proxyHeaders = { ...req.headers, host: `127.0.0.1:${targetPort}` }
     delete proxyHeaders['connection']
     delete proxyHeaders['accept-encoding']
     const authHeader = readDaemonAuthHeader()
@@ -218,7 +220,7 @@ const server = http.createServer((req, res) => {
     const proxyReq = http.request(
       {
         host: '127.0.0.1',
-        port: 5001,
+        port: targetPort,
         path: targetPath,
         method: req.method,
         headers: proxyHeaders,
@@ -309,7 +311,9 @@ const server = http.createServer((req, res) => {
     reqPath === '/api/skills' ||
     reqPath === '/api/model-profiles' ||
     reqPath === '/api/open-external' ||
-    reqPath === '/api/file-content'
+    reqPath === '/api/file-content' ||
+    reqPath === '/api/backend-mode' ||
+    reqPath.startsWith('/api/backend-mode/')
   ) {
     req.url = req.url || reqPath
     void handleHostApi(req, res).then((handled) => {
@@ -940,6 +944,9 @@ function fetchViaProxy(targetUrl, headers = {}, proxyUrl, signal) {
 
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`OpenCode Companion server running on port ${PORT}`)
+  void reconcileStartupDefaultMode().catch((err) => {
+    console.warn('[backend-mode] Startup reconciliation error:', err instanceof Error ? err.message : String(err))
+  })
   const scheduleInfo = startAutoUpdateScheduler()
   console.log(
     `[opencode-updater] Scheduler active (interval=${scheduleInfo.checkIntervalMs}ms, autoUpdate=${scheduleInfo.autoUpdate})`,

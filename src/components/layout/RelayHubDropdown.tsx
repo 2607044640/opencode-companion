@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react'
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import {
   Coins,
   RefreshCw,
@@ -7,7 +7,9 @@ import {
   Plus,
   AlertCircle,
   LineChart,
+  Check,
 } from 'lucide-react'
+import type { Message, Session } from '../../types/opencode'
 import {
   getRelayProviders,
   updateRelayProvider,
@@ -19,6 +21,19 @@ import {
   RELAY_PROVIDERS_UPDATED_EVENT,
   type RelayProvider,
 } from '../../utils/relay-billing'
+import {
+  DEFAULT_TRUST_MINUTES,
+  PERMISSION_TRUST_UPDATED_EVENT,
+  SESSION_MODEL_UPDATED_EVENT,
+  clearSessionTrust,
+  formatRemainingTrustTime,
+  formatTrustDurationLabel,
+  getSessionTrustStatus,
+  getTrustedRelayIds,
+  pruneExpiredSessionTrusts,
+  setSessionTrust,
+  toggleRelayTrusted,
+} from '../../utils/permission-trust'
 import { recordRelaySnapshot } from '../../utils/relay-history'
 import { usePreferences } from '../../utils/preferences'
 import { formatTimeAgo } from '../../utils/time'
@@ -26,18 +41,27 @@ import { RelayCostAnalyticsModal } from './RelayCostAnalyticsModal'
 
 interface RelayHubDropdownProps {
   onOpenSettings?: () => void
+  onOpenTrustSettings?: () => void
   compact?: boolean
   popoverPlacement?: 'right' | 'top' | 'bottom'
+  activeSessionId?: string | null
+  activeSession?: Session | null
+  messages?: Message[]
 }
 
 export const RelayHubDropdown: React.FC<RelayHubDropdownProps> = ({
   onOpenSettings,
+  onOpenTrustSettings,
   compact = false,
   popoverPlacement = 'bottom',
+  activeSessionId = null,
 }) => {
   const { prefs } = usePreferences()
   const autoRefreshRelayQuota = Boolean(prefs.autoRefreshRelayQuota)
+  const configuredTrustMinutes = prefs.permissionTrustMinutes ?? DEFAULT_TRUST_MINUTES
   const [providers, setProviders] = useState<RelayProvider[]>(() => getRelayProviders())
+  const [trustVersion, setTrustVersion] = useState(0)
+  const [nowMs, setNowMs] = useState(() => Date.now())
   const [isOpen, setIsOpen] = useState(false)
   const [isRefreshingAll, setIsRefreshingAll] = useState(false)
   const [isAnalyticsOpen, setIsAnalyticsOpen] = useState(false)
@@ -59,6 +83,74 @@ export const RelayHubDropdown: React.FC<RelayHubDropdownProps> = ({
     setProviders(getRelayProviders())
   }, [])
 
+  // Subscribe to permission trust & active session model updates and refresh when switching conversations
+  useEffect(() => {
+    const onTrustUpdate = () => {
+      setNowMs(Date.now())
+      setTrustVersion((v) => v + 1)
+    }
+    window.addEventListener(PERMISSION_TRUST_UPDATED_EVENT, onTrustUpdate)
+    window.addEventListener(SESSION_MODEL_UPDATED_EVENT, onTrustUpdate)
+    return () => {
+      window.removeEventListener(PERMISSION_TRUST_UPDATED_EVENT, onTrustUpdate)
+      window.removeEventListener(SESSION_MODEL_UPDATED_EVENT, onTrustUpdate)
+    }
+  }, [])
+
+  useEffect(() => {
+    const now = Date.now()
+    pruneExpiredSessionTrusts(now)
+    setNowMs(now)
+    setTrustVersion((v) => v + 1)
+  }, [activeSessionId, isOpen])
+
+  const trustedRelayIdSet = useMemo(() => {
+    void trustVersion
+    return new Set(getTrustedRelayIds())
+  }, [trustVersion])
+
+  const hasConcreteSession = Boolean(activeSessionId && !activeSessionId.startsWith('__'))
+
+  const hasAnyFiniteTempTrust = useMemo(() => {
+    void trustVersion
+    if (!hasConcreteSession || !activeSessionId) return false
+    return providers.some((p) => {
+      const st = getSessionTrustStatus(activeSessionId, `relay:${p.id}`, nowMs)
+      return st.trusted && st.entry?.expiresAt !== null
+    })
+  }, [activeSessionId, hasConcreteSession, nowMs, providers, trustVersion])
+
+  useEffect(() => {
+    if (!isOpen || !hasAnyFiniteTempTrust) return
+    const timer = window.setInterval(() => {
+      const now = Date.now()
+      setNowMs(now)
+      pruneExpiredSessionTrusts(now)
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [isOpen, hasAnyFiniteTempTrust])
+
+  const handleToggleCardSessionTrust = useCallback(
+    (provider: RelayProvider) => {
+      if (!hasConcreteSession || !activeSessionId) return
+      const vendorKey = `relay:${provider.id}`
+      const current = getSessionTrustStatus(activeSessionId, vendorKey, Date.now())
+      if (current.trusted) {
+        clearSessionTrust(activeSessionId, vendorKey)
+      } else {
+        setSessionTrust({
+          sessionID: activeSessionId,
+          vendorKey,
+          vendorLabel: provider.name,
+          durationMinutes: configuredTrustMinutes,
+        })
+      }
+      setNowMs(Date.now())
+      setTrustVersion((v) => v + 1)
+    },
+    [activeSessionId, configuredTrustMinutes, hasConcreteSession],
+  )
+
   // Hover grace period management (prevents popover disappearing when moving mouse to top-right buttons)
   const handleMouseEnter = useCallback(() => {
     if (closeTimerRef.current) {
@@ -66,6 +158,8 @@ export const RelayHubDropdown: React.FC<RelayHubDropdownProps> = ({
       closeTimerRef.current = null
     }
     reloadProviders()
+    setNowMs(Date.now())
+    setTrustVersion((v) => v + 1)
     setIsOpen(true)
   }, [reloadProviders])
 
@@ -612,6 +706,79 @@ export const RelayHubDropdown: React.FC<RelayHubDropdownProps> = ({
                         </button>
                       </div>
                     </div>
+
+                    {/* Per-API Permanent & This-Session Trust Checkboxes */}
+                    {(() => {
+                      const isPermTrusted = trustedRelayIdSet.has(p.id)
+                      const vendorKey = `relay:${p.id}`
+                      const cardTempStatus = getSessionTrustStatus(activeSessionId, vendorKey, nowMs)
+                      const isCardTempTrusted = cardTempStatus.trusted
+                      return (
+                        <div className="mt-1.5 pt-1.5 border-t border-[#1f232c] flex items-center justify-between gap-2 text-[11px]">
+                          <button
+                            type="button"
+                            role="checkbox"
+                            aria-checked={isPermTrusted}
+                            onClick={() => {
+                              toggleRelayTrusted(p.id)
+                              setTrustVersion((v) => v + 1)
+                            }}
+                            title={isPermTrusted ? '点击取消永久信任此 API' : '永久信任此 API（所有对话自动允许一次）'}
+                            className={`flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
+                              isPermTrusted ? 'text-emerald-300' : 'text-zinc-400 hover:text-zinc-200'
+                            }`}
+                          >
+                            <span
+                              className={`w-3.5 h-3.5 rounded border flex items-center justify-center transition-colors shrink-0 ${
+                                isPermTrusted
+                                  ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                                  : 'border-zinc-600 bg-[#11131a]'
+                              }`}
+                            >
+                              {isPermTrusted && <Check className="w-2.5 h-2.5" />}
+                            </span>
+                            <span>永久信任此 API</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            role="checkbox"
+                            aria-checked={isCardTempTrusted}
+                            disabled={!hasConcreteSession}
+                            onClick={() => handleToggleCardSessionTrust(p)}
+                            title={
+                              !hasConcreteSession
+                                ? '请先进入具体对话后开启'
+                                : isCardTempTrusted
+                                  ? `点击取消此对话对 ${p.name} 的临时信任`
+                                  : `仅在当前对话临时信任 ${p.name}（自动允许一次）`
+                            }
+                            className={`flex items-center gap-1.5 transition-colors shrink-0 ${
+                              !hasConcreteSession
+                                ? 'text-zinc-600 cursor-not-allowed'
+                                : isCardTempTrusted
+                                  ? 'text-sky-300 cursor-pointer'
+                                  : 'text-zinc-400 hover:text-zinc-200 cursor-pointer'
+                            }`}
+                          >
+                            <span
+                              className={`w-3.5 h-3.5 rounded border flex items-center justify-center transition-colors shrink-0 ${
+                                isCardTempTrusted
+                                  ? 'bg-sky-500/25 border-sky-400 text-sky-300'
+                                  : 'border-zinc-600 bg-[#11131a]'
+                              }`}
+                            >
+                              {isCardTempTrusted && <Check className="w-2.5 h-2.5" />}
+                            </span>
+                            <span>
+                              {isCardTempTrusted && cardTempStatus.entry
+                                ? `此对话信任 · ${formatRemainingTrustTime(cardTempStatus.entry.expiresAt, nowMs)}`
+                                : '此对话信任'}
+                            </span>
+                          </button>
+                        </div>
+                      )
+                    })()}
                   </div>
                 )
               })}
@@ -620,18 +787,36 @@ export const RelayHubDropdown: React.FC<RelayHubDropdownProps> = ({
 
           {/* Card Footer Link to Settings */}
           {summary.hasProviders && (
-            <div className="mt-2.5 pt-2 border-t border-[#242832] flex items-center justify-between text-[11px]">
-              <span className="text-zinc-400 font-mono">共 {providers.length} 个中转站</span>
-              <button
-                onClick={() => {
-                  setIsOpen(false)
-                  isPinnedRef.current = false
-                  onOpenSettings?.()
-                }}
-                className="text-sky-400 hover:text-sky-300 font-medium hover:underline flex items-center gap-1 cursor-pointer"
-              >
-                <span>管理中转站</span>
-              </button>
+            <div className="mt-2.5 pt-2 border-t border-[#242832] flex items-center justify-between gap-2 text-[11px]">
+              <span className="text-zinc-400 font-mono truncate">共 {providers.length} 个中转站</span>
+              <div className="flex items-center gap-2.5 shrink-0">
+                {onOpenTrustSettings && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsOpen(false)
+                      isPinnedRef.current = false
+                      onOpenTrustSettings()
+                    }}
+                    className="text-zinc-400 hover:text-sky-300 transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                    title="调整「此对话信任」默认持续时长"
+                  >
+                    <Settings className="w-3 h-3" />
+                    <span>信任时长 · {formatTrustDurationLabel(configuredTrustMinutes, true)}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsOpen(false)
+                    isPinnedRef.current = false
+                    onOpenSettings?.()
+                  }}
+                  className="text-sky-400 hover:text-sky-300 font-medium hover:underline flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                >
+                  <span>管理中转站</span>
+                </button>
+              </div>
             </div>
           )}
         </div>

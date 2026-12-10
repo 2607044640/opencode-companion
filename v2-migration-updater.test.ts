@@ -18,6 +18,7 @@ import {
   checkAndUpdateOpencode,
   compareSemver,
   loadUpdaterStatus,
+  windowsPathToWsl,
 } from './opencode-updater.mjs'
 
 describe('V2 adapter & SSE translator', () => {
@@ -217,5 +218,16 @@ describe('Daemon auth & OpenCode auto-updater', () => {
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }
+  })
+
+  test('windowsPathToWsl maps mounted workspace cache paths without relying on /mnt/c', () => {
+    assert.equal(
+      windowsPathToWsl('C:\\APISpace\\opencode-companion\\data\\opencode-cache\\cli-2.4.6.tgz'),
+      '/home/developer/projects/APISpace/opencode-companion/data/opencode-cache/cli-2.4.6.tgz',
+    )
+    assert.equal(
+      windowsPathToWsl('C:\\scripts\\safe_delete_agent.py'),
+      '/mnt/scripts/safe_delete_agent.py',
+    )
   })
 })

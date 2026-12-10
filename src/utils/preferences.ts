@@ -41,6 +41,7 @@ export interface UserPreferences {
   mouseSideButtonToggleDialogue?: boolean
   antigravitySidePanelMode?: boolean
   enableSwarmMode?: boolean
+  permissionTrustMinutes?: number
   modelVisibility?: Record<string, boolean>
   providerVisibility?: Record<string, boolean>
 
@@ -132,6 +133,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   mouseSideButtonToggleDialogue: false,
   antigravitySidePanelMode: false,
   enableSwarmMode: true,
+  permissionTrustMinutes: 60,
   modelVisibility: {},
   providerVisibility: {},
   verboseAgentChat: true,

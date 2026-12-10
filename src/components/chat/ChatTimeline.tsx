@@ -16,6 +16,7 @@ import { getShortcuts, createDoubleTapTracker, isEditableTarget, matchesShortcut
 import { groupTimelineMessages } from '../../utils/timeline-grouping'
 import { isPendingSession } from '../../utils/session-workspace'
 import { isAbortError } from '../../services/api'
+import { isProjectSelected } from '../../utils/app-helpers'
 import { useI18n, revertErrorText } from '../../utils/i18n'
 import { findCenterDialogueElement } from '../../utils/center-dialogue-finder'
 import { previewRevert, RevertApiError, type RevertConflictPolicy, type RevertMode, type RevertPlan } from '../../services/revert-api'
@@ -435,6 +436,11 @@ function hasFileEditToolCallsSince(messages: Message[], targetMessageId: string)
     : -1
 
   // Filter out any turns from the revert boundary onwards
+  const visibleMessages = useMemo(
+    () => (revertIndex === -1 ? messages : messages.slice(0, revertIndex)),
+    [messages, revertIndex]
+  )
+
   const visibleItems = useMemo(() => {
     if (revertIndex === -1) return groupedItems
     return groupedItems.filter((item) => {
@@ -452,13 +458,13 @@ function hasFileEditToolCallsSince(messages: Message[], targetMessageId: string)
   const showGeneratingCard =
     running && sessionStatus.type === 'busy' && isLastItemUser
 
-  const lastUserMsg = messages.length > 0 ? messages[messages.length - 1] : null
+  const lastUserMsg = visibleMessages.length > 0 ? visibleMessages[visibleMessages.length - 1] : null
   const latestUserMessage = useMemo(() => {
-    for (let i = messages.length - 1; i >= 0; i--) {
-      if (messages[i].info.role === 'user') return messages[i]
+    for (let i = visibleMessages.length - 1; i >= 0; i--) {
+      if (visibleMessages[i].info.role === 'user') return visibleMessages[i]
     }
     return null
-  }, [messages])
+  }, [visibleMessages])
   const targetAgent = lastUserMsg?.info?.agent || activeSession?.agent || 'build'
   const targetModelId = lastUserMsg?.info?.modelID || activeSession?.model?.id || ''
   const [showScrollBottom, setShowScrollBottom] = useState(false)
@@ -840,15 +846,15 @@ function hasFileEditToolCallsSince(messages: Message[], targetMessageId: string)
       <FindInPageBar
         isOpen={Boolean(isFindOpen)}
         onClose={onCloseFind || (() => {})}
-        messages={messages}
+        messages={visibleMessages}
         containerRef={containerRef}
       />
 
       {/* Floating Right Dialogue Track Navigator Rail (Only icon buttons, long-press enabled, toggleable in settings) */}
-      {messages.length > 0 && (prefs.showTimelineQuickJump ?? true) && !isConfirmUndoOpen && (
+      {visibleMessages.length > 0 && (prefs.showTimelineQuickJump ?? true) && !isConfirmUndoOpen && (
         <TimelineQuickJump
           containerRef={containerRef}
-          messagesCount={messages.length}
+          messagesCount={visibleMessages.length}
           onJumpToRecentUser={handleScrollToRecentUserMessage}
           onJumpToTop={handleScrollToTop}
           onJumpToNextUser={handleScrollToNextUserMessage}
@@ -940,11 +946,7 @@ function hasFileEditToolCallsSince(messages: Message[], targetMessageId: string)
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full max-w-lg mb-4">
             {orderedProjects.map((proj) => {
               const pName = proj.name || proj.id
-              const isSelected = selectedProjectId
-                ? proj.id === selectedProjectId ||
-                  proj.name?.toLowerCase() === selectedProjectId.toLowerCase() ||
-                  Boolean(proj.associatedIds?.includes(selectedProjectId))
-                : pName.toLowerCase() === 'apispace' || pName.toLowerCase() === 'aispace'
+              const isSelected = isProjectSelected(proj, selectedProjectId)
 
               return (
                 <button

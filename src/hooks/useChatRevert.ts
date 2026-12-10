@@ -25,8 +25,13 @@ export interface UseChatRevertDeps {
   commitTerminalError: (val: boolean) => void
   commitSessionStatus: (next: SessionStatusPayload, known?: boolean) => void
   setError: (err: string | null) => void
-  loadSessionData: (id: string, opts?: { fresh?: boolean }) => Promise<void>
+  loadSessionData: (id: string, opts?: { fresh?: boolean; preserveIdle?: boolean }) => Promise<void>
   onSessionUpdate?: (sessionId: string, patch: Partial<Session>) => void
+  onRevertBoundaryChange?: (boundaryMessageId: string | null) => void
+  onUnrevertStart?: () => void
+  onUnrevertEnd?: () => void
+  invalidatePendingLoads?: () => void
+  clearPendingOptimisticId?: () => void
 }
 
 export function useChatRevert({
@@ -42,6 +47,11 @@ export function useChatRevert({
   setError,
   loadSessionData,
   onSessionUpdate,
+  onRevertBoundaryChange,
+  onUnrevertStart,
+  onUnrevertEnd,
+  invalidatePendingLoads,
+  clearPendingOptimisticId,
 }: UseChatRevertDeps) {
   const [reverting, setReverting] = useState<boolean>(false)
   const operationsRef = useRef(new Map<string, { revertId: string; sessionIds: string[] }>())
@@ -57,15 +67,18 @@ export function useChatRevert({
       clearAutoRecoveryTimer()
       setAutoRecoveryState(null)
       commitTerminalError(false)
+      invalidatePendingLoads?.()
       revertingRef.current = true
       setReverting(true)
 
+      let didAbort = false
       if (sessionBusyRef.current || isRunningStatus(sessionStatusRef.current)) {
         console.log('[Revert:Hook] Active prompt/retry in flight during revert, aborting session first:', sessionId)
         userAbortedRef.current = true
         markUserStop(sessionId)
         try {
           await api.abortSession(sessionId)
+          didAbort = true
         } catch {
           revertingRef.current = false
           setReverting(false)
@@ -87,8 +100,11 @@ export function useChatRevert({
         if (mode === 'conversation_only') {
           try {
             const updated = await api.revertSession(sessionId, messageId, { files: false, partID: options?.partID })
-            onSessionUpdate?.(sessionId, { revert: updated.revert || { messageID: messageId } })
-            await loadSessionData(sessionId, { fresh: true })
+            const nextRevert = updated.revert || { messageID: messageId }
+            clearPendingOptimisticId?.()
+            onRevertBoundaryChange?.(nextRevert.messageID)
+            onSessionUpdate?.(sessionId, { revert: nextRevert })
+            await loadSessionData(sessionId, { fresh: true, preserveIdle: didAbort })
             return { ok: true, session: updated }
           } catch (convErr) {
             console.error('[Revert:Hook] conversation_only revert failed:', convErr)
@@ -127,8 +143,11 @@ export function useChatRevert({
 
         try {
           const updated = await api.revertSession(sessionId, messageId, { files: false, partID: options?.partID })
-          onSessionUpdate?.(sessionId, { revert: updated.revert || { messageID: messageId } })
-          await loadSessionData(sessionId, { fresh: true })
+          const nextRevert = updated.revert || { messageID: messageId }
+          clearPendingOptimisticId?.()
+          onRevertBoundaryChange?.(nextRevert.messageID)
+          onSessionUpdate?.(sessionId, { revert: nextRevert })
+          await loadSessionData(sessionId, { fresh: true, preserveIdle: didAbort })
           return { ok: true, session: updated, ...(revertId ? { revertId } : {}) }
         } catch (convErr) {
           console.error('[Revert:Hook] conversation revert failed after file rollback:', convErr)
@@ -155,6 +174,9 @@ export function useChatRevert({
       clearAutoRecoveryTimer,
       commitSessionStatus,
       commitTerminalError,
+      invalidatePendingLoads,
+      clearPendingOptimisticId,
+      onRevertBoundaryChange,
       revertingRef,
       sessionBusyRef,
       sessionStatusRef,
@@ -167,17 +189,22 @@ export function useChatRevert({
   const unrevert = useCallback(async (options?: Pick<RevertRequestOptions, 'revertId' | 'sessionIds' | 'onConflict'> & { filesOnly?: boolean }) => {
       if (!sessionId) return { ok: false, error: 'INVALID_REQUEST', code: 'INVALID_REQUEST' }
       clearAutoRecoveryTimer()
+      invalidatePendingLoads?.()
+      onUnrevertStart?.()
       revertingRef.current = true
       setReverting(true)
+      let didAbort = false
       if (sessionBusyRef.current || isRunningStatus(sessionStatusRef.current)) {
         try {
           userAbortedRef.current = true
           markUserStop(sessionId)
           await api.abortSession(sessionId)
+          didAbort = true
           sessionBusyRef.current = false
           commitSessionStatus({ type: 'idle' })
           setError(null)
         } catch {
+          onUnrevertEnd?.()
           revertingRef.current = false
           setReverting(false)
           return { ok: false, error: 'ABORT_FAILED', code: 'ABORT_FAILED' }
@@ -207,18 +234,20 @@ export function useChatRevert({
           }
         }
        if (options?.filesOnly) {
-         await loadSessionData(sessionId, { fresh: true })
+         await loadSessionData(sessionId, { fresh: true, preserveIdle: didAbort })
          return { ok: true }
        }
        const updatedSession = await api.unrevertSession(sessionId)
+      onRevertBoundaryChange?.(null)
       onSessionUpdate?.(sessionId, { revert: undefined })
-      await loadSessionData(sessionId, { fresh: true })
+      await loadSessionData(sessionId, { fresh: true, preserveIdle: didAbort })
       return { ok: true, session: updatedSession }
     } catch (err) {
       console.error('Failed to unrevert session:', err)
       const code = err instanceof RevertApiError ? err.code : 'REVERT_FAILED'
       return { ok: false, error: code, code }
     } finally {
+      onUnrevertEnd?.()
       revertingRef.current = false
       setReverting(false)
     }
@@ -226,6 +255,10 @@ export function useChatRevert({
     sessionId,
     loadSessionData,
     onSessionUpdate,
+    onRevertBoundaryChange,
+    onUnrevertStart,
+    onUnrevertEnd,
+    invalidatePendingLoads,
     clearAutoRecoveryTimer,
     commitSessionStatus,
     sessionBusyRef,

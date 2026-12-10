@@ -37,7 +37,25 @@ test('normalizePermissionRequest rejects malformed input', () => {
 test('normalizePermissionList handles arrays, items wrapper and junk', () => {
   assert.equal(normalizePermissionList([raw, { bad: true }]).length, 1)
   assert.equal(normalizePermissionList({ items: [raw] }).length, 1)
+  assert.equal(normalizePermissionList({ data: [raw] }).length, 1)
   assert.deepEqual(normalizePermissionList(undefined), [])
+})
+
+test('normalizePermissionRequest accepts V2 action/resources/save payload', () => {
+  const v2 = {
+    id: 'per_v2',
+    sessionID: 'ses_v2',
+    action: 'shell',
+    resources: ['echo hi'],
+    save: ['echo *'],
+  }
+  const p = normalizePermissionRequest(v2)
+  assert.equal(p?.id, 'per_v2')
+  assert.equal(p?.sessionID, 'ses_v2')
+  assert.equal(p?.permission, 'shell')
+  assert.deepEqual(p?.patterns, ['echo hi'])
+  assert.deepEqual(p?.always, ['echo *'])
+  assert.equal(describePermission(p!), 'echo hi')
 })
 
 test('upsert replaces by id and remove drops it', () => {

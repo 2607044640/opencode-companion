@@ -366,3 +366,50 @@ export function collectRetryDeletionIds(
 
   return { assistantIdsToDelete, userIdsToDelete, allRemovedIds }
 }
+
+function isOptimisticUserMessage(msg: Message): boolean {
+  return (
+    msg.info.role === 'user' &&
+    (msg.info.id.startsWith('usr_') ||
+      msg.parts.some((pt) => Boolean((pt as { isOptimistic?: boolean }).isOptimistic)))
+  )
+}
+
+/**
+ * Checks whether a message belongs to the staged-reverted tail at or after `revertBoundaryId`.
+ * Messages created after the revert boundary as new in-flight optimistic turns are excluded.
+ */
+export function isMessageAtOrAfterRevertBoundary(
+  messages: readonly Message[],
+  messageId: string,
+  revertBoundaryId: string | null | undefined
+): boolean {
+  if (!revertBoundaryId || !messageId) return false
+  const boundaryIdx = messages.findIndex((m) => m.info.id === revertBoundaryId)
+  if (boundaryIdx === -1) return false
+  const targetIdx = messages.findIndex((m) => m.info.id === messageId)
+  if (targetIdx === -1) return false
+  return targetIdx >= boundaryIdx && !isOptimisticUserMessage(messages[targetIdx])
+}
+
+/**
+ * Drops the committed-reverted span starting at `boundaryMessageId` while preserving
+ * any newer in-flight optimistic user turn (and subsequent stream frames) appended after it.
+ */
+export function truncateMessagesAtRevertBoundary(
+  messages: readonly Message[],
+  boundaryMessageId: string | null | undefined
+): Message[] {
+  if (!boundaryMessageId) return [...messages]
+  const boundaryIdx = messages.findIndex((m) => m.info.id === boundaryMessageId)
+  if (boundaryIdx === -1) return [...messages]
+
+  const keptBefore = messages.slice(0, boundaryIdx)
+  const trailingStart = messages
+    .slice(boundaryIdx)
+    .findIndex((m) => isOptimisticUserMessage(m))
+  if (trailingStart === -1) {
+    return keptBefore
+  }
+  return [...keptBefore, ...messages.slice(boundaryIdx + trailingStart)]
+}

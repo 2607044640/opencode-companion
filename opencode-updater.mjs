@@ -5,6 +5,7 @@ import { execFile, execFileSync } from 'node:child_process'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { DEFAULT_SECRET_PATH, ensureDaemonSecret, readDaemonAuthHeader } from './daemon-auth.mjs'
+import { getActiveBackendMode, isBackendModeSwitching } from './backend-mode.mjs'
 
 const execFileAsync = promisify(execFile)
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -174,8 +175,27 @@ function appendHistory(existingHistory, entry) {
   return [entry, ...list]
 }
 
-function windowsPathToWsl(winPath) {
+const WIN_TO_WSL_MOUNTS = [
+  ['c:/apispace', '/home/developer/projects/APISpace'],
+  ['c:/aicore', '/home/developer/projects/AICore'],
+  ['c:/obsidiannote', '/home/developer/projects/ObsidianNote'],
+  ['c:/obsidiandev', '/home/developer/projects/ObsidianDev'],
+  ['c:/godot/aispace', '/home/developer/projects/AISpace'],
+  ['c:/nullspace', '/home/developer/projects/NullSpace'],
+  ['c:/scripts', '/mnt/scripts'],
+  ['c:/users/26070/desktop/ai', '/mnt/desktop'],
+  ['c:/users/26070/downloads', '/mnt/downloads'],
+]
+
+export function windowsPathToWsl(winPath) {
   const normalized = path.resolve(winPath).replace(/\\/g, '/')
+  const lower = normalized.toLowerCase()
+  for (const [winPrefix, wslPrefix] of WIN_TO_WSL_MOUNTS) {
+    if (lower === winPrefix) return wslPrefix
+    if (lower.startsWith(`${winPrefix}/`)) {
+      return `${wslPrefix}${normalized.slice(winPrefix.length)}`
+    }
+  }
   const drive = normalized.match(/^([A-Za-z]):\/(.*)$/)
   if (!drive) return normalized
   return `/mnt/${drive[1].toLowerCase()}/${drive[2]}`
@@ -793,6 +813,11 @@ export async function checkAndUpdateOpencode({
     const effectiveRegistryUrl = registryUrl || config.registryUrl
     let status = loadUpdaterStatus({ statusPath, configPath })
 
+    if (!force && (getActiveBackendMode() === 'windows' || isBackendModeSwitching())) {
+      console.log('[opencode-updater] skipped: active mode is windows or switching')
+      return status
+    }
+
     const persist = (patch) => {
       status = {
         ...status,
@@ -906,6 +931,11 @@ export async function checkAndUpdateOpencode({
           error: null,
           history: appendHistory(status.history, entry),
         })
+      }
+
+      if (!force && (getActiveBackendMode() === 'windows' || isBackendModeSwitching())) {
+        console.log('[opencode-updater] aborted upgrade: backend mode switched to windows')
+        return status
       }
 
       // Perform upgrade

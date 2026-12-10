@@ -440,3 +440,18 @@ describe('jump-guard one-time handoff ticket and stale tab restore protection', 
     assert.ok(redirectIdx > ticketIdx)
   })
 })
+
+describe('Windows native path resolution and sensitive boundary enforcement', () => {
+  test('allows Windows workspace files and rejects sensitive/system paths', () => {
+    const allowedPkg = resolveRollbackDiskPath('C:\\APISpace\\opencode-companion\\package.json')
+    assert.ok(allowedPkg && /package\.json$/i.test(allowedPkg))
+
+    const allowedSlash = resolveRollbackDiskPath('C:/APISpace/opencode-companion/package.json')
+    assert.ok(allowedSlash && /package\.json$/i.test(allowedSlash))
+
+    assert.equal(resolveRollbackDiskPath('C:\\APIGatewayData\\one-api.db'), null)
+    assert.equal(resolveRollbackDiskPath('C:\\APISpace\\.env'), null)
+    assert.equal(resolveRollbackDiskPath('C:\\Windows\\System32\\drivers\\etc\\hosts'), null)
+    assert.equal(resolveRollbackDiskPath('C:\\APISpace\\..\\Windows\\win.ini'), null)
+  })
+})

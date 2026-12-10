@@ -10,8 +10,8 @@
     "window-controls-overlay",
     "standalone"
   ],
-  "background_color": "#1e222d",
-  "theme_color": "#1e222d",
+  "background_color": "#0c0d0e",
+  "theme_color": "#0f0f15",
   "launch_handler": {
     "client_mode": "navigate-existing"
   },

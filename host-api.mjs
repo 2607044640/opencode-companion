@@ -6,6 +6,7 @@ import { openInVSCode, openInExplorer } from './vscode-launcher.mjs'
 import { handleRevertApi } from './host-revert.mjs'
 import { handleSwarmApi } from './swarm-host-api.mjs'
 import { handleUpdaterApi } from './opencode-updater.mjs'
+import { getBackendModeStatus, switchBackendMode } from './backend-mode.mjs'
 
 const PROJECTS_ROOT = process.env.PROJECTS_ROOT || '/workspace/projects/'
 const PROJECTS_JAIL_ROOT = '/home/developer/projects'
@@ -881,7 +882,8 @@ export async function handleHostApi(req, res) {
     url !== '/api/skills' &&
     url !== '/api/model-profiles' &&
     url !== '/api/open-external' &&
-    url !== '/api/file-content'
+    url !== '/api/file-content' &&
+    url !== '/api/backend-mode'
   ) {
     return false
   }
@@ -904,6 +906,31 @@ export async function handleHostApi(req, res) {
     const directory = query.get('directory') || ''
     const result = readFileFromWorkspace(targetPath, { directory })
     sendJson(res, result.ok ? 200 : 404, result)
+    return true
+  }
+
+  if (url === '/api/backend-mode') {
+    if (req.method === 'GET') {
+      sendJson(res, 200, getBackendModeStatus())
+      return true
+    }
+    if (req.method === 'POST') {
+      try {
+        const raw = await readBody(req)
+        const body = raw ? JSON.parse(raw) : {}
+        const status = await switchBackendMode(body?.mode)
+        sendJson(res, 200, status)
+      } catch (err) {
+        const statusCode = err && typeof err.statusCode === 'number' ? err.statusCode : 502
+        sendJson(res, statusCode, {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+          ...getBackendModeStatus(),
+        })
+      }
+      return true
+    }
+    sendJson(res, 405, { ok: false, error: 'method not allowed' })
     return true
   }
 

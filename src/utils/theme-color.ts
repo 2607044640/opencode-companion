@@ -3,9 +3,9 @@
  * Controls the PWA / Edge desktop app window title bar color.
  */
 
-export const DEFAULT_LIGHT_TITLEBAR_COLOR = '#1e222d'
+export const DEFAULT_LIGHT_TITLEBAR_COLOR = '#0f0f15'
 export const DARK_TITLEBAR_COLOR = '#0c0d0e'
-export const TRANSLUCENT_TITLEBAR_COLOR = '#222634'
+export const TRANSLUCENT_TITLEBAR_COLOR = '#121219'
 
 export function resolveTitlebarColor(options?: {
   lightTitlebar?: boolean

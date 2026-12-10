@@ -30,6 +30,9 @@ export interface OpencodeUpdateStatus {
 
 export type BannerKind = 'error' | 'updating' | 'updated' | 'none'
 
+/** The green "auto-updated" banner hides itself after this long. */
+export const UPDATED_BANNER_AUTO_HIDE_MS = 5000
+
 export function deriveUpdateBannerPresentation(
   status: OpencodeUpdateStatus | null,
   dismissedErrorAt: string | null,
@@ -150,6 +153,22 @@ export const OpencodeUpdateBanner: React.FC<{ isZh?: boolean }> = ({ isZh = true
     }
   }
 
+  const dismissUpdated = useCallback(() => {
+    const at = status?.lastSuccessAt
+    if (!at) return
+    setDismissedUpdatedAt(at)
+    try {
+      localStorage.setItem('oc_update_dismissed_ok', at)
+    } catch {}
+  }, [status?.lastSuccessAt])
+
+  // Success banner is informational only: hide it by itself after 5s (and remember it was seen).
+  useEffect(() => {
+    if (bannerKind !== 'updated') return
+    const timer = window.setTimeout(dismissUpdated, UPDATED_BANNER_AUTO_HIDE_MS)
+    return () => window.clearTimeout(timer)
+  }, [bannerKind, dismissUpdated])
+
   if (bannerKind === 'none' || !status) return null
 
   if (bannerKind === 'error' && status.error) {
@@ -264,17 +283,12 @@ export const OpencodeUpdateBanner: React.FC<{ isZh?: boolean }> = ({ isZh = true
         </div>
         <button
           type="button"
-          onClick={() => {
-            if (status.lastSuccessAt) {
-              setDismissedUpdatedAt(status.lastSuccessAt)
-              try {
-                localStorage.setItem('oc_update_dismissed_ok', status.lastSuccessAt)
-              } catch {}
-            }
-          }}
-          className="px-2 py-0.5 rounded bg-emerald-800/60 hover:bg-emerald-700/70 text-[11px] text-emerald-100 cursor-pointer"
+          onClick={dismissUpdated}
+          title={isZh ? '隐藏' : 'Hide'}
+          aria-label={isZh ? '隐藏' : 'Hide'}
+          className="p-1 rounded hover:bg-emerald-800/70 text-emerald-200 cursor-pointer"
         >
-          {isZh ? '知道了' : 'Dismiss'}
+          <X className="w-3.5 h-3.5" />
         </button>
       </div>
     )

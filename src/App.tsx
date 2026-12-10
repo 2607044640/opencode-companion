@@ -2,6 +2,11 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { Sidebar } from './components/layout/Sidebar'
 import { Header } from './components/layout/Header'
 import { OpencodeUpdateBanner } from './components/layout/OpencodeUpdateBanner'
+import { BackendModeBanner } from './components/layout/BackendModeBanner'
+import { BackendModePicker } from './components/layout/BackendModePicker'
+import { CountdownConfirmDialog } from './components/common/CountdownConfirmDialog'
+import { useBackendMode } from './hooks/useBackendMode'
+import type { BackendMode } from './utils/backend-mode'
 import { ChatTimeline } from './components/chat/ChatTimeline'
 import { PromptInput, type DraftInjection } from './components/chat/PromptInput'
 import { SessionRevertDock } from './components/chat/SessionRevertDock'
@@ -285,8 +290,16 @@ export default function App() {
     deleteSession,
     updateSession,
     promoteSessionToMain,
+    reloadAfterBackendSwitch,
     refresh,
   } = useSessions()
+
+  const reloadMessagesRef = useRef<() => void>(() => {})
+  const backendModeState = useBackendMode(async () => {
+    await reloadAfterBackendSwitch()
+    reloadMessagesRef.current()
+  })
+  const [pendingSwitchMode, setPendingSwitchMode] = useState<BackendMode | null>(null)
 
   const {
     messages,
@@ -307,7 +320,11 @@ export default function App() {
     unrevert,
     reverting,
     reload: reloadMainMessages,
-  } = useChatStream(activeSessionId, updateSession, activeSession?.directory)
+  } = useChatStream(activeSessionId, updateSession, activeSession?.directory, activeSession?.revert?.messageID)
+
+  reloadMessagesRef.current = () => {
+    void reloadMainMessages()
+  }
 
   const isBusy =
     isSending ||
@@ -322,6 +339,18 @@ export default function App() {
     }
     return Array.from(set)
   }, [busySessionIds, activeSessionId, isBusy])
+
+  const handleRequestBackendSwitch = useCallback(
+    (target: BackendMode) => {
+      if (target === backendModeState.mode || backendModeState.switching) return
+      if (effectiveBusySessionIds.length > 0) {
+        setPendingSwitchMode(target)
+        return
+      }
+      void backendModeState.switchMode(target)
+    },
+    [backendModeState, effectiveBusySessionIds.length],
+  )
 
   const {
     currentSideQuestion,
@@ -347,7 +376,12 @@ export default function App() {
   const [activePane, setActivePane] = useState<'main' | 'side'>('main')
   const [sidePanelDraftRequest, setSidePanelDraftRequest] = useState<SidePanelDraftRequest | null>(null)
 
-  const permissionRequests = usePermissionRequests()
+  const permissionRequests = usePermissionRequests({
+    activeSessionId,
+    activeSession,
+    sessions,
+    messages,
+  })
   const rightSidePanel = useRightSidePanel({
     activeMainSession: activeSession,
     activeMainSessionId: activeSessionId,
@@ -581,7 +615,10 @@ export default function App() {
 
   const lastAutoInjectedSessionRef = useRef<string | null>(null)
   useEffect(() => {
-    if (!activeSessionId || !activeSession?.revert?.messageID) return
+    if (!activeSessionId || !activeSession?.revert?.messageID) {
+      lastAutoInjectedSessionRef.current = null
+      return
+    }
     const key = `${activeSessionId}:${activeSession.revert.messageID}`
     if (lastAutoInjectedSessionRef.current === key) return
 
@@ -1146,6 +1183,9 @@ export default function App() {
             onDaemonLost={handleDaemonLost}
             onUpdateSessionTitle={(sessionId, newTitle) => updateSession(sessionId, { title: newTitle })}
             onShowInMap={handleAddSessionToMap}
+            backendMode={backendModeState.mode}
+            backendSwitching={backendModeState.switching}
+            onSelectBackendMode={handleRequestBackendSwitch}
             />
           </div>
         )}
@@ -1170,6 +1210,11 @@ export default function App() {
             }
           }}
         >
+          <BackendModeBanner
+            switchError={backendModeState.switchError}
+            isZh={isZh}
+            onDismissError={backendModeState.clearSwitchError}
+          />
           <OpencodeUpdateBanner isZh={isZh} />
           {!isZenMode && isHeaderVisible && (
             <Header
@@ -1528,6 +1573,45 @@ export default function App() {
           isZh={isZh}
           sessionTitleOf={(sid) => sessions.find((s) => s.id === sid)?.title}
           onReply={(id, answer) => void permissionRequests.reply(id, answer)}
+        />
+        <BackendModePicker
+          isOpen={backendModeState.needsInitialPick}
+          serverMode={backendModeState.serverMode}
+          switching={backendModeState.switching}
+          pickingTarget={backendModeState.pickingTarget}
+          error={backendModeState.switchError}
+          isZh={isZh}
+          onPickMode={(target) => void backendModeState.pickMode(target)}
+          onDismissError={backendModeState.clearSwitchError}
+        />
+        <CountdownConfirmDialog
+          isOpen={pendingSwitchMode !== null}
+          title={
+            isZh
+              ? `当前有 ${effectiveBusySessionIds.length} 个任务正在执行`
+              : `${effectiveBusySessionIds.length} active task(s) running`
+          }
+          description={
+            isZh
+              ? '建议先等当前任务完成再切换模式。若现在就要切，我会先向运行中的会话发送暂停/中止信号，再关闭原后端并切换（两套聊天记录各自保留）。'
+              : 'Waiting for running tasks to finish is recommended. Proceeding will first send a pause/abort signal to running sessions, then switch daemons (histories stay separate).'
+          }
+          confirmText={isZh ? '先暂停任务并立即切换' : 'Pause Tasks & Switch'}
+          cancelText={isZh ? '等待任务完成' : 'Wait for Tasks'}
+          countdownSeconds={0}
+          isDestructive={false}
+          onConfirm={() => {
+            const target = pendingSwitchMode
+            const busyIds = [...effectiveBusySessionIds]
+            setPendingSwitchMode(null)
+            if (!target) return
+            void (async () => {
+              await Promise.allSettled(busyIds.map((id) => api.abortSession(id)))
+              await new Promise((resolve) => setTimeout(resolve, 250))
+              await backendModeState.switchMode(target)
+            })()
+          }}
+          onClose={() => setPendingSwitchMode(null)}
         />
         <SettingsModal
           isOpen={isSettingsOpen}

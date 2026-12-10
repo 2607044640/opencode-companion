@@ -9,6 +9,7 @@ import {
   FolderX,
 } from 'lucide-react'
 import type { Project, Session } from '../../types/opencode'
+import { findSelectedProject } from '../../utils/app-helpers'
 import { useI18n } from '../../utils/i18n'
 import { NewProjectModal } from './NewProjectModal'
 import { ProjectSettingsModal } from './ProjectSettingsModal'
@@ -79,14 +80,7 @@ export const ProjectDropdown: React.FC<ProjectDropdownProps> = ({
 
   // Find active project
   const currentProject = useMemo(() => {
-    if (!selectedProjectId || selectedProjectId === 'global') return null
-    return (
-      projects.find(
-        (p) =>
-          p.id === selectedProjectId ||
-          Boolean(p.associatedIds && p.associatedIds.includes(selectedProjectId))
-      ) || null
-    )
+    return findSelectedProject(projects, selectedProjectId)
   }, [projects, selectedProjectId])
 
   const currentDisplayName = currentProject ? currentProject.name || currentProject.id : (isZh ? '全部项目' : 'APISpace')

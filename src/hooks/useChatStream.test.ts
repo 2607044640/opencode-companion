@@ -6,6 +6,10 @@ import {
   buildOptimisticMessage,
   reconcileHistoryWithOptimistic,
 } from '../utils/prompt-parts'
+import {
+  isMessageAtOrAfterRevertBoundary,
+  truncateMessagesAtRevertBoundary,
+} from './chat-stream-reducers'
 import type { Message, SessionStatusPayload } from '../types/opencode'
 
 describe('useChatStream Transition and SSE Lifecycle Contracts', () => {
@@ -345,5 +349,89 @@ describe('useChatStream Transition and SSE Lifecycle Contracts', () => {
     }
     assert.equal(accepted, true)
     assert.equal(committedStatus?.type, 'idle')
+  })
+
+  it('truncates committed revert boundary without dropping new post-commit optimistic turns', () => {
+    const u0: Message = {
+      info: { id: 'msg_u0', sessionID: 'ses_1', role: 'user', time: { created: 100 } },
+      parts: [{ id: 'p_u0', sessionID: 'ses_1', messageID: 'msg_u0', type: 'text', text: 'Keep me' }],
+    }
+    const a0: Message = {
+      info: { id: 'msg_a0', sessionID: 'ses_1', role: 'assistant', time: { created: 110, completed: 120 }, finish: 'stop' },
+      parts: [{ id: 'p_a0', sessionID: 'ses_1', messageID: 'msg_a0', type: 'text', text: 'Kept reply' }],
+    }
+    const u1: Message = {
+      info: { id: 'msg_u1', sessionID: 'ses_1', role: 'user', time: { created: 200 } },
+      parts: [{ id: 'p_u1', sessionID: 'ses_1', messageID: 'msg_u1', type: 'text', text: 'Reverted astra prompt' }],
+    }
+    const a1: Message = {
+      info: { id: 'msg_a1', sessionID: 'ses_1', role: 'assistant', time: { created: 210 }, modelID: 'gpt-6.2-astra' },
+      parts: [],
+    }
+    const newOpt = buildOptimisticMessage({
+      sessionId: 'ses_1',
+      text: 'Re-sent sol prompt',
+      model: { providerID: 'obsidian', modelID: 'gpt-6.2-sol' },
+    })
+    const newReply: Message = {
+      info: { id: 'msg_a2', sessionID: 'ses_1', role: 'assistant', time: { created: 310 }, modelID: 'gpt-6.2-sol' },
+      parts: [{ id: 'p_a2', sessionID: 'ses_1', messageID: 'msg_a2', type: 'text', text: 'Running' }],
+    }
+
+    // 1. Reverted tail messages are recognized so late SSE frames cannot resurrect or mark them busy
+    const stagedList = [u0, a0, u1, a1]
+    assert.equal(isMessageAtOrAfterRevertBoundary(stagedList, 'msg_u0', 'msg_u1'), false)
+    assert.equal(isMessageAtOrAfterRevertBoundary(stagedList, 'msg_a0', 'msg_u1'), false)
+    assert.equal(isMessageAtOrAfterRevertBoundary(stagedList, 'msg_u1', 'msg_u1'), true)
+    assert.equal(isMessageAtOrAfterRevertBoundary(stagedList, 'msg_a1', 'msg_u1'), true)
+
+    // 2. Sending a new prompt after revert drops [u1, a1] immediately before appending newOpt
+    const beforeSendAppend = truncateMessagesAtRevertBoundary(stagedList, 'msg_u1')
+    assert.deepEqual(
+      beforeSendAppend.map((m) => m.info.id),
+      ['msg_u0', 'msg_a0']
+    )
+
+    // 3. Even if session.revert.committed arrives after newOpt + newReply were already appended,
+    //    only the reverted span [u1, a1] is removed while [u0, a0, newOpt, newReply] stay intact.
+    const withNewTurn = [u0, a0, u1, a1, newOpt, newReply]
+    assert.equal(isMessageAtOrAfterRevertBoundary(withNewTurn, newOpt.info.id, 'msg_u1'), false)
+    const afterCommit = truncateMessagesAtRevertBoundary(withNewTurn, 'msg_u1')
+    assert.deepEqual(
+      afterCommit.map((m) => m.info.id),
+      ['msg_u0', 'msg_a0', newOpt.info.id, 'msg_a2']
+    )
+  })
+
+  it('discards stale pre-revert loadSessionData/reconcile results when historyEpochRef advances', async () => {
+    const historyEpochRef = { current: 1 }
+    const revertingRef = { current: false }
+    let appliedMessages: string[] = ['msg_kept']
+
+    let resolveStale!: (msgs: Message[]) => void
+    const stalePromise = new Promise<Message[]>((resolve) => {
+      resolveStale = resolve
+    })
+
+    const epochAtStart = historyEpochRef.current
+    const staleTask = stalePromise.then((history) => {
+      if (historyEpochRef.current !== epochAtStart || revertingRef.current) return
+      appliedMessages = history.map((m) => m.info.id)
+    })
+
+    // Revert executes and bumps historyEpochRef
+    historyEpochRef.current += 1
+    appliedMessages = []
+
+    // Stale pre-revert reconcile resolves afterwards -> must be ignored
+    resolveStale([
+      {
+        info: { id: 'msg_stale_reverted', sessionID: 'ses_1', role: 'assistant', time: { created: 50 } },
+        parts: [],
+      },
+    ])
+    await staleTask
+
+    assert.deepEqual(appliedMessages, [])
   })
 })

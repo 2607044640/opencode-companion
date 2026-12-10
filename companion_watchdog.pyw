@@ -19,6 +19,8 @@ import subprocess
 HOST = '127.0.0.1'
 PORT_FRONTEND = 5173
 PORT_BACKEND = 5001
+PORT_BACKEND_WIN = 5002
+WIN_PID_FILE = r"C:\APISpace\opencode-win\opencode-win.pid"
 PORT_GATEWAY = 3000
 PORT_BRIDGE = 5000
 COMPANION_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -128,6 +130,8 @@ def ensure_gateway():
         log(f"docker compose up -d error: {e}")
 
 def ensure_wsl_daemon():
+    if is_port_listening(PORT_BACKEND_WIN, timeout=0.2) or os.path.exists(WIN_PID_FILE):
+        return
     if is_port_listening(PORT_BACKEND, timeout=0.3):
         return
     log("WSL opencode-web.service not listening on port 5001. Starting...")

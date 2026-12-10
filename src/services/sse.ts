@@ -295,6 +295,23 @@ class GlobalEventStreamManager {
     this.startLeaderElection()
   }
 
+  public reconnect() {
+    if (typeof window === 'undefined' || this.isDestroyed) return
+    if (this.retryTimeout) {
+      clearTimeout(this.retryTimeout)
+      this.retryTimeout = null
+    }
+    this.cleanup()
+    this.isConnected = false
+    this.retryDelay = 2000
+    this.emit('connection.change', { connected: false })
+    if (this.isLeader) {
+      this.connect()
+    } else {
+      this.startLeaderElection()
+    }
+  }
+
   private scheduleReconnect() {
     if (typeof window === 'undefined' || this.isDestroyed) return
     if (this.retryTimeout) return

@@ -76,6 +76,9 @@ import {
   calculateNextLimit,
 } from '../../utils/sidebar-helpers'
 import { isSessionUnread, markSessionUnread, markSessionRead } from '../../utils/session-unread'
+import { isProjectSelected } from '../../utils/app-helpers'
+import type { BackendMode } from '../../utils/backend-mode'
+import { BackendModeToggle } from './BackendModeToggle'
 
 interface SidebarProps {
   isOpen?: boolean
@@ -122,6 +125,9 @@ interface SidebarProps {
   onOpenColorTheme?: () => void
   onDaemonRestored?: () => void
   onDaemonLost?: () => void
+  backendMode?: BackendMode
+  backendSwitching?: boolean
+  onSelectBackendMode?: (mode: BackendMode) => void
 }
 
 function getProjectDisplayName(proj?: Project | null): string {
@@ -178,6 +184,9 @@ export function Sidebar({
   onOpenColorTheme,
   onDaemonRestored,
   onDaemonLost,
+  backendMode = 'linux',
+  backendSwitching = false,
+  onSelectBackendMode,
 }: SidebarProps) {
   const { lang } = useI18n()
   const isZh = lang === 'zh-CN'
@@ -545,8 +554,12 @@ export function Sidebar({
           {/* Relay Hub Billing (compact with hover popover) */}
           <RelayHubDropdown
             onOpenSettings={() => (onOpenRelayHub ? onOpenRelayHub() : onOpenSettings?.('relays'))}
+            onOpenTrustSettings={() => onOpenSettings?.('relays')}
             compact
             popoverPlacement="right"
+            activeSessionId={activeSessionId}
+            activeSession={activeSession}
+            messages={messages}
           />
 
           <div className="w-6 border-t border-[#21242b] my-0.5" />
@@ -766,8 +779,16 @@ export function Sidebar({
         </div>
       </div>
 
-      {/* 2. Compact Search Input Bar */}
-      <div className="p-2 border-b border-[#21242b] bg-[#0e1014]">
+      {/* 2. Runtime Mode Switch & Compact Search Input Bar */}
+      <div className="p-2 border-b border-[#21242b] bg-[#0e1014] space-y-1.5">
+        {onSelectBackendMode && (
+          <BackendModeToggle
+            mode={backendMode}
+            switching={backendSwitching}
+            isZh={isZh}
+            onSelectMode={onSelectBackendMode}
+          />
+        )}
         <div
           className="relative cursor-pointer group"
           onClick={() => onOpenSearch?.()}
@@ -979,9 +1000,7 @@ export function Sidebar({
               const projName = canonical?.name || getProjectDisplayName(proj)
               const isExpanded = expandedProjects[proj.id] ?? true
               const projSessions = projectSessionsMap.get(proj.id) || []
-              const isSelectedProject =
-                selectedProjectId === proj.id ||
-                Boolean(proj.associatedIds && selectedProjectId && proj.associatedIds.includes(selectedProjectId))
+              const isSelectedProject = isProjectSelected(proj, selectedProjectId)
 
               return (
                 <div key={proj.id} className="rounded-lg overflow-hidden">

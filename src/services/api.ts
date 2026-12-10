@@ -34,6 +34,11 @@ import {
   sessionListPath,
 } from './session-pages'
 import {
+  canonicalizeDirectoryForMode,
+  type BackendMode,
+  type BackendModeStatus,
+} from '../utils/backend-mode'
+import {
   buildV2PromptPayload,
   isHtmlText,
   joinV2ConfigDocs,
@@ -44,6 +49,16 @@ import {
 } from './v2-adapter'
 
 export const DAEMON_LOOPBACK_URL = 'http://127.0.0.1:5001'
+
+let currentBackendMode: BackendMode = 'linux'
+
+export function getActiveBackendMode(): BackendMode {
+  return currentBackendMode
+}
+
+export function setActiveBackendMode(mode: BackendMode): void {
+  currentBackendMode = mode
+}
 
 export type DaemonApiMode = 'v1' | 'v2'
 let detectedDaemonMode: DaemonApiMode = 'v1'
@@ -155,44 +170,8 @@ export function matchCanonicalWorkspace(worktree?: string, name?: string): Canon
   return null
 }
 
-const JAIL_PROJECT_ROOTS: Readonly<Record<string, string>> = {
-  apispace: '/home/developer/projects/APISpace',
-  obsidiannote: '/home/developer/projects/ObsidianNote',
-  obsidiandev: '/home/developer/projects/ObsidianDev',
-  aispace: '/home/developer/projects/AISpace',
-}
-
-const WINDOWS_PROJECT_ROOTS: Readonly<Record<string, string>> = {
-  'c:/apispace': JAIL_PROJECT_ROOTS.apispace,
-  'c:/obsidiannote': JAIL_PROJECT_ROOTS.obsidiannote,
-  'c:/obsidiandev': JAIL_PROJECT_ROOTS.obsidiandev,
-  'c:/godot/aispace': JAIL_PROJECT_ROOTS.aispace,
-}
-
 export function canonicalizeDirectory(dir?: string): string | undefined {
-  if (!dir) return undefined
-  const normalized = dir.replace(/\\/g, '/').replace(/\/+$/, '').trim()
-  if (!normalized || normalized === '/') return undefined
-
-  const lower = normalized.toLowerCase()
-  if (Object.prototype.hasOwnProperty.call(JAIL_PROJECT_ROOTS, lower)) {
-    return JAIL_PROJECT_ROOTS[lower]
-  }
-  if (Object.values(JAIL_PROJECT_ROOTS).some((root) => root.toLowerCase() === lower)) {
-    return Object.values(JAIL_PROJECT_ROOTS).find((root) => root.toLowerCase() === lower)
-  }
-  if (Object.prototype.hasOwnProperty.call(WINDOWS_PROJECT_ROOTS, lower)) {
-    return WINDOWS_PROJECT_ROOTS[lower]
-  }
-
-  const legacy = normalized.match(/^\/workspace\/projects\/(APISpace|ObsidianNote|ObsidianDev|AISpace)$/i)
-  if (legacy) {
-    return JAIL_PROJECT_ROOTS[legacy[1].toLowerCase()]
-  }
-
-  throw new Error(
-    `directory must be one of the 4 project roots (APISpace, ObsidianNote, ObsidianDev, AISpace); got ${dir}`,
-  )
+  return canonicalizeDirectoryForMode(dir, currentBackendMode)
 }
 
 export function resolveAgentName(agentName?: string): string | undefined {
@@ -254,7 +233,7 @@ export function deduplicateAndFilterProjects(rawProjects: Project[]): Project[] 
     if (matches.length === 0) {
       return {
         id: meta.fallbackId,
-        worktree: meta.defaultWorktree,
+        worktree: canonicalizeDirectoryForMode(meta.defaultWorktree, currentBackendMode) || meta.defaultWorktree,
         name: meta.name,
         vcs: 'git',
         icon: { color: meta.defaultColor },
@@ -272,8 +251,13 @@ export function deduplicateAndFilterProjects(rawProjects: Project[]): Project[] 
     const chosenColor =
       matches.find((m) => m.icon?.color)?.icon?.color || meta.defaultColor
 
-    // Use the worktree provided by the daemon, fallback to default worktree
-    const chosenWorktree = primary.worktree || meta.defaultWorktree
+    // Use the worktree provided by the daemon, normalized to the active backend mode
+    let chosenWorktree = primary.worktree || meta.defaultWorktree
+    try {
+      chosenWorktree = canonicalizeDirectoryForMode(chosenWorktree, currentBackendMode) || chosenWorktree
+    } catch {
+      // keep raw worktree if outside canonical roots
+    }
 
     return {
       ...primary,
@@ -946,9 +930,45 @@ export function getCachedAgents(): AgentInfo[] | null {
 }
 
 export const api = {
-  /** Pending tool-permission requests (daemon `GET /permission`). Returns [] on any failure. */
-  async listPermissions(): Promise<PendingPermission[]> {
+  /** Current host-managed backend mode ('linux' :5001 or 'windows' :5002). */
+  async getBackendMode(): Promise<BackendModeStatus | null> {
     try {
+      const res = await fetch('/api/backend-mode', {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(4000),
+      })
+      if (!res.ok) return null
+      return (await res.json()) as BackendModeStatus
+    } catch {
+      return null
+    }
+  },
+
+  /** Switch mutually exclusively between 'linux' (:5001) and 'windows' (:5002). */
+  async switchBackendMode(mode: BackendMode): Promise<BackendModeStatus> {
+    const res = await fetch('/api/backend-mode', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ mode }),
+      signal: AbortSignal.timeout(40000),
+    })
+    const payload = (await res.json().catch(() => null)) as BackendModeStatus | null
+    if (!res.ok || !payload?.ok) {
+      throw new Error(payload?.error || `Failed to switch backend mode (HTTP ${res.status})`)
+    }
+    return payload
+  },
+
+  /** Pending tool-permission requests (V2 `GET /api/session/{id}/permission`, V1 `GET /permission`). */
+  async listPermissions(sessionID?: string): Promise<PendingPermission[]> {
+    try {
+      const mode = await detectDaemonApiMode()
+      if (mode === 'v2') {
+        if (!sessionID || sessionID.startsWith('draft_')) return []
+        return normalizePermissionList(
+          await request<unknown>(`/api/session/${encodeURIComponent(sessionID)}/permission`)
+        )
+      }
       return normalizePermissionList(await request<unknown>('/permission'))
     } catch (err) {
       console.warn('[Companion:Permission] list failed:', err)
@@ -956,8 +976,24 @@ export const api = {
     }
   },
 
-  /** Answer a permission request (daemon `POST /permission/{id}/reply`). Throws on failure. */
-  async replyPermission(requestID: string, reply: PermissionReply, message?: string): Promise<void> {
+  /** Answer a permission request (V2 `POST /api/session/{sid}/permission/{id}/reply`, V1 `POST /permission/{id}/reply`). */
+  async replyPermission(
+    requestID: string,
+    reply: PermissionReply,
+    sessionID?: string,
+    message?: string
+  ): Promise<void> {
+    const mode = await detectDaemonApiMode()
+    if (mode === 'v2' && sessionID) {
+      await request<unknown>(
+        `/api/session/${encodeURIComponent(sessionID)}/permission/${encodeURIComponent(requestID)}/reply`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ decision: reply }),
+        }
+      )
+      return
+    }
     await request<unknown>(`/permission/${encodeURIComponent(requestID)}/reply`, {
       method: 'POST',
       body: JSON.stringify(message ? { reply, message } : { reply }),
@@ -1299,6 +1335,7 @@ export const api = {
    * Pass the messageID of the assistant turn; call again for the paired user turn if desired.
    */
   async deleteMessage(sessionID: string, messageID: string): Promise<void> {
+    messageCache.delete(sessionID)
     const mode = await detectDaemonApiMode()
     if (mode === 'v2') {
       // V2 daemon does not expose per-message DELETE; skip gracefully rather than failing with 405
@@ -1477,6 +1514,15 @@ export const api = {
     void this.getMessages(sessionID).catch(() => {})
   },
 
+  /** Clear cached message history for a session (or all sessions) so subsequent reloads fetch fresh daemon state. */
+  invalidateMessageCache(sessionID?: string): void {
+    if (sessionID) {
+      messageCache.delete(sessionID)
+    } else {
+      messageCache.clear()
+    }
+  },
+
   /**
    * Fetch the complete raw message array for export (no normalization, no limit cap).
    * Returns the raw JSON string directly for clipboard / file export.
@@ -1505,6 +1551,7 @@ export const api = {
     input: string | MessagePartInput[],
     options?: SendPromptOptions
   ): Promise<void> {
+    messageCache.delete(sessionID)
     const mode = await detectDaemonApiMode()
     if (mode === 'v2') {
       const parts = buildPromptParts(input, options?.attachments)
@@ -1680,6 +1727,7 @@ export const api = {
    * Abort running generation in a session
    */
   async abortSession(sessionID: string): Promise<void> {
+    messageCache.delete(sessionID)
     const mode = await detectDaemonApiMode()
     if (mode === 'v2') {
       await request<void>(`/api/session/${sessionID}/interrupt`, { method: 'POST' })

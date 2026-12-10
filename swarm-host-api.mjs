@@ -4,9 +4,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { isSensitiveGitPath, resolveRollbackDiskPath } from './host-api.mjs'
 import { readDaemonAuthHeader } from './daemon-auth.mjs'
+import { getActiveDaemonBaseUrl } from './backend-mode.mjs'
 
 const MAX_BODY_BYTES = 1_000_000
-const DEFAULT_DAEMON_BASE_URL = 'http://127.0.0.1:5001'
 const WORKER_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,23}$/
 const RESERVED_WORKER_NAMES = new Set(['all', 'coordinator', 'user', 'system', 'monitor'])
 const SCREENSHOT_LINE_RE = /^\s*Screenshot:\s*(.+?)\s*\|\s*(.+?)\s*$/gm
@@ -510,7 +510,7 @@ export async function handleSwarmApi(req, res, deps = {}) {
   const query = new URLSearchParams(queryAt >= 0 ? rawUrl.slice(queryAt + 1) : '')
   const swarmRoot = deps.swarmRoot || resolveSwarmRoot()
   const fetchImpl = deps.fetchImpl || globalThis.fetch
-  const daemonBaseUrl = deps.daemonBaseUrl || DEFAULT_DAEMON_BASE_URL
+  const daemonBaseUrl = deps.daemonBaseUrl || getActiveDaemonBaseUrl()
 
   if (url === '/api/swarm/list') {
     if (req.method !== 'GET') {

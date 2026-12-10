@@ -347,4 +347,29 @@ describe('V2 normalization and SSE translation', () => {
       assert.equal(turn2.compositeMessage.parts.filter((p) => p.type === 'tool').length, 1)
     }
   })
+
+  it('distinguishes session.revert.committed from session.revert.cleared so UI truncates committed turns', () => {
+    const translator = new V2SseTranslator()
+
+    const cleared = translator.translate({
+      type: 'session.revert.cleared',
+      created: 4000,
+      data: { sessionID: 'ses_rev_1' },
+    })
+    assert.equal(cleared.length, 1)
+    assert.equal(cleared[0].type, 'session.updated')
+    assert.equal(cleared[0].properties.revert, undefined)
+
+    const committed = translator.translate({
+      type: 'session.revert.committed',
+      created: 4100,
+      data: { sessionID: 'ses_rev_1', messageID: 'msg_reverted_1' },
+    })
+    assert.equal(committed.length, 2)
+    assert.equal(committed[0].type, 'session.updated')
+    assert.equal(committed[0].properties.revert, undefined)
+    assert.equal(committed[1].type, 'session.revert.committed')
+    assert.equal(committed[1].properties.sessionID, 'ses_rev_1')
+    assert.equal(committed[1].properties.messageID, 'msg_reverted_1')
+  })
 })

@@ -1,22 +1,34 @@
 import type { Message, Project, PromptAttachment } from '../types/opencode'
 import { canonicalizeDirectory } from '../services/api'
 
+export function isProjectSelected(project: Project, selectedProjectId: string | null): boolean {
+  if (!selectedProjectId || selectedProjectId === 'global') return false
+  return (
+    project.id === selectedProjectId ||
+    project.name?.toLowerCase() === selectedProjectId.toLowerCase() ||
+    Boolean(project.associatedIds?.includes(selectedProjectId))
+  )
+}
+
+export function findSelectedProject(
+  projects: readonly Project[],
+  selectedProjectId: string | null,
+): Project | null {
+  if (!selectedProjectId || selectedProjectId === 'global') return null
+  return projects.find((p) => isProjectSelected(p, selectedProjectId)) || null
+}
+
 export function resolveDraftSessionLaunch(
   text: string,
   options: { attachments?: PromptAttachment[] } | undefined,
   selectedProjectId: string | null,
   projects: readonly Project[]
 ): { projectDirectory: string; sessionTitle: string } {
-  const selectedProject = selectedProjectId
-    ? projects.find(
-        (p) =>
-          p.id === selectedProjectId ||
-          Boolean(p.associatedIds && p.associatedIds.includes(selectedProjectId))
-      )
-    : null
+  const selectedProject = findSelectedProject(projects, selectedProjectId)
+  const fallbackDirectory = canonicalizeDirectory('APISpace') || '/home/developer/projects/APISpace'
   const projectDirectory = (selectedProject?.worktree
     ? canonicalizeDirectory(selectedProject.worktree)
-    : '/home/developer/projects/APISpace') || '/home/developer/projects/APISpace'
+    : fallbackDirectory) || fallbackDirectory
   const sessionTitle =
     text.trim().slice(0, 40) ||
     (options?.attachments && options.attachments.length > 0
@@ -57,7 +69,7 @@ export function resolveActiveMapDirectory(
   selectedProjectId: string | null,
   activeSessionDirectory?: string
 ): string | undefined {
-  const selectedWorktree = projects.find((p) => p.id === selectedProjectId)?.worktree
+  const selectedWorktree = findSelectedProject(projects, selectedProjectId)?.worktree
   if (selectedWorktree && selectedWorktree !== '/') {
     return selectedWorktree
   }

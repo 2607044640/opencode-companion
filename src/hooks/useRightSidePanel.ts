@@ -273,7 +273,8 @@ export function useRightSidePanel({
   } = useChatStream(
     panelState.isOpen && viewMode === 'chat' ? activeSideSessionId : null,
     handleSideSessionUpdate,
-    activeSideSession?.directory || activeMainSession?.directory
+    activeSideSession?.directory || activeMainSession?.directory,
+    activeSideSession?.revert?.messageID
   )
 
   const togglePanel = useCallback((force?: boolean) => {

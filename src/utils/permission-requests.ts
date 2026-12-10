@@ -20,24 +20,31 @@ function asStringArray(value: unknown): string[] {
   return value.filter((v): v is string => typeof v === 'string' && v.length > 0)
 }
 
-/** Accepts a V1 event `properties`, a V2 `data` object, or a `GET /permission` list item. */
+/** Accepts a V1 event `properties`, a V2 `data` object (`action`/`resources`/`save`), or a list item. */
 export function normalizePermissionRequest(raw: unknown): PendingPermission | null {
   if (!raw || typeof raw !== 'object') return null
   const r = raw as Record<string, unknown>
   const id = typeof r.id === 'string' ? r.id : typeof r.requestID === 'string' ? r.requestID : ''
   const sessionID = typeof r.sessionID === 'string' ? r.sessionID : ''
-  const permission = typeof r.permission === 'string' ? r.permission : ''
+  const permission =
+    typeof r.permission === 'string' && r.permission
+      ? r.permission
+      : typeof r.action === 'string'
+        ? r.action
+        : ''
   if (!id || !permission) return null
   const metadata =
     r.metadata && typeof r.metadata === 'object' && !Array.isArray(r.metadata)
       ? (r.metadata as Record<string, unknown>)
       : {}
+  const patterns = r.patterns !== undefined ? asStringArray(r.patterns) : asStringArray(r.resources)
+  const always = r.always !== undefined ? asStringArray(r.always) : asStringArray(r.save)
   return {
     id,
     sessionID,
     permission,
-    patterns: asStringArray(r.patterns),
-    always: asStringArray(r.always),
+    patterns,
+    always,
     metadata,
   }
 }
@@ -45,9 +52,11 @@ export function normalizePermissionRequest(raw: unknown): PendingPermission | nu
 export function normalizePermissionList(raw: unknown): PendingPermission[] {
   const list = Array.isArray(raw)
     ? raw
-    : raw && typeof raw === 'object' && Array.isArray((raw as { items?: unknown }).items)
-      ? (raw as { items: unknown[] }).items
-      : []
+    : raw && typeof raw === 'object' && Array.isArray((raw as { data?: unknown }).data)
+      ? (raw as { data: unknown[] }).data
+      : raw && typeof raw === 'object' && Array.isArray((raw as { items?: unknown }).items)
+        ? (raw as { items: unknown[] }).items
+        : []
   const out: PendingPermission[] = []
   for (const item of list) {
     const n = normalizePermissionRequest(item)

@@ -144,6 +144,31 @@ function extractUserMessageText(msg: Message): string {
     .trim()
 }
 
+function collectInFlightUnmatchedMessages(
+  prev: readonly Message[],
+  historyIds: ReadonlySet<string>,
+  matchedPrevMessageIds: ReadonlySet<string>
+): Message[] {
+  const inFlightUnmatched: Message[] = []
+  let seenUnmatchedInFlight = false
+
+  for (const prevMsg of prev) {
+    if (!historyIds.has(prevMsg.info.id) && !matchedPrevMessageIds.has(prevMsg.info.id)) {
+      const isOptimisticUser =
+        prevMsg.info.role === 'user' &&
+        (prevMsg.info.id.startsWith('usr_') ||
+          prevMsg.parts.some((pt) => Boolean((pt as any).isOptimistic)))
+
+      if (isOptimisticUser || seenUnmatchedInFlight) {
+        seenUnmatchedInFlight = true
+        inFlightUnmatched.push(prevMsg)
+      }
+    }
+  }
+
+  return inFlightUnmatched
+}
+
 /**
  * Resolves session message history against previous local state.
  * Prevents wiping active optimistic parts if backend history has not yet materialized them.
@@ -152,16 +177,18 @@ function extractUserMessageText(msg: Message): string {
  * 1. File parts from an older historical turn MUST NEVER be leaked into a subsequent user message turn.
  * 2. Unsettled in-flight optimistic prompts in `prev` that have NOT yet been committed/returned by the
  *    backend MUST BE PRESERVED and appended, never silently dropped (fixes "Send Now" prompt disappearing bug).
- * 3. Once backend history catches up with the matching user prompt, optimistic parts are merged and the
+ * 3. Settled historical messages absent from backend `history` (including when `history` is `[]` after
+ *    reverting/committing all turns) MUST NOT be resurrected from `prev`.
+ * 4. Once backend history catches up with the matching user prompt, optimistic parts are merged and the
  *    optimistic client-side message is consumed without duplicating turns.
  */
 export function reconcileHistoryWithOptimistic(
   history: Message[],
   prev: Message[]
 ): Message[] {
-  // If backend history is still empty (in-flight new prompt), retain current timeline
+  // When backend history is empty, preserve ONLY unsettled in-flight optimistic turns — never settled deleted turns.
   if (history.length === 0 && prev.length > 0) {
-    return prev
+    return collectInFlightUnmatchedMessages(prev, new Set(), new Set())
   }
 
   if (history.length === 0 || prev.length === 0) {
@@ -279,22 +306,7 @@ export function reconcileHistoryWithOptimistic(
   // Identify in-flight optimistic messages in `prev` that backend history does not yet contain
   // (e.g. prompt_async in-flight or history fetched right when prior turn was aborted).
   // These MUST NOT be dropped; otherwise the user's prompt disappears from the UI!
-  const inFlightUnmatched: Message[] = []
-  let seenUnmatchedInFlight = false
-
-  for (const prevMsg of prev) {
-    if (!historyIds.has(prevMsg.info.id) && !matchedPrevMessageIds.has(prevMsg.info.id)) {
-      const isOptimisticUser =
-        prevMsg.info.role === 'user' &&
-        (prevMsg.info.id.startsWith('usr_') ||
-          prevMsg.parts.some((pt) => Boolean((pt as any).isOptimistic)))
-
-      if (isOptimisticUser || seenUnmatchedInFlight) {
-        seenUnmatchedInFlight = true
-        inFlightUnmatched.push(prevMsg)
-      }
-    }
-  }
+  const inFlightUnmatched = collectInFlightUnmatchedMessages(prev, historyIds, matchedPrevMessageIds)
 
   if (inFlightUnmatched.length > 0) {
     return [...reconciledHistory, ...inFlightUnmatched]

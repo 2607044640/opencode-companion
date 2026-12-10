@@ -7,6 +7,7 @@ import {
   sanitizeSessionTitle,
 } from "../services/api";
 import { sseManager } from "../services/sse";
+import { findSelectedProject } from "../utils/app-helpers";
 import {
   calculateCloseTabState,
   closeOtherTabsState,
@@ -887,13 +888,7 @@ export function useSessions() {
 
   // Filter and group sessions with directory-based matching
   const filteredSessions = useMemo(() => {
-    const selectedProject = selectedProjectId
-      ? projects.find(
-          (p) =>
-            p.id === selectedProjectId ||
-            (p.associatedIds && p.associatedIds.includes(selectedProjectId)),
-        )
-      : null;
+    const selectedProject = findSelectedProject(projects, selectedProjectId);
 
     return sessions.filter((s) => {
       // Never show draft session in history list
@@ -983,22 +978,14 @@ export function useSessions() {
 
   const activeSession = useMemo(() => {
     if (activeSessionId === DRAFT_SESSION_ID) {
-      const selectedProject = selectedProjectId
-        ? projects.find(
-            (p) =>
-              p.id === selectedProjectId ||
-              Boolean(
-                p.associatedIds && p.associatedIds.includes(selectedProjectId),
-              ),
-          )
-        : null;
+      const selectedProject = findSelectedProject(projects, selectedProjectId);
       return {
         id: DRAFT_SESSION_ID,
         slug: "draft",
         projectID: selectedProjectId || "global",
         directory: selectedProject?.worktree
           ? canonicalizeDirectory(selectedProject.worktree) || ""
-          : "/home/developer/projects/APISpace",
+          : canonicalizeDirectory("APISpace") || "/home/developer/projects/APISpace",
         title: "新会话",
         agent: "build",
         model: { id: "", providerID: "" },
@@ -1179,6 +1166,10 @@ export function useSessions() {
     [selectSession],
   );
 
+  const reloadAfterBackendSwitch = useCallback(async () => {
+    await refresh();
+  }, [refresh]);
+
   return {
     projects,
     sessions,
@@ -1212,6 +1203,7 @@ export function useSessions() {
     deleteSession,
     updateSession,
     promoteSessionToMain,
+    reloadAfterBackendSwitch,
     refresh,
   };
 }

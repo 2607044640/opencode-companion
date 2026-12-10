@@ -31,7 +31,9 @@ import {
   resolveEffectivePromptModel,
 } from './prompt-input-helpers'
 import { usePreferences } from '../../utils/preferences'
+import { isProjectSelected } from '../../utils/app-helpers'
 import { useI18n } from '../../utils/i18n'
+import { publishSessionModel } from '../../utils/permission-trust'
 import { ManageModelsModal } from '../models/ManageModelsModal'
 import { categorizeDroppedFiles, formatFileMentions, hasFilePayload } from './drag-drop'
 import { ImageLightboxModal, type LightboxImage } from './ImageLightboxModal'
@@ -198,7 +200,10 @@ export function PromptInput({
   const selectedAgentRef = useRef(selectedAgent)
   useEffect(() => {
     selectedModelRef.current = selectedModel
-  }, [selectedModel])
+    if (paneScope === 'main' && activeSessionId && selectedModel.modelID) {
+      publishSessionModel(activeSessionId, selectedModel)
+    }
+  }, [activeSessionId, paneScope, selectedModel])
   useEffect(() => {
     selectedAgentRef.current = selectedAgent
   }, [selectedAgent])
@@ -338,10 +343,10 @@ export function PromptInput({
       }
     }
     if (selectedProjectId && projects) {
-      const p = projects.find((proj) => proj.id === selectedProjectId)
+      const p = projects.find((proj) => isProjectSelected(proj, selectedProjectId))
       if (p) return p.name
     }
-    return 'AISpace'
+    return 'APISpace'
   }, [activeSession, projects, selectedProjectId])
 
   useEffect(() => {
