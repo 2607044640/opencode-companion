@@ -2,9 +2,6 @@ import { useState, useRef, useEffect, useMemo, useCallback } from 'react'
 import {
   Search,
   X,
-  FolderGit2,
-  Clock,
-  ArrowRight,
   Folder,
   MessageSquare,
   FileText,
@@ -13,15 +10,19 @@ import {
   Bot,
   Sparkles,
   Archive,
+  ArchiveRestore,
   Hash,
   Pin,
   Network,
+  MoreHorizontal,
+  ChevronDown,
+  Check,
 } from 'lucide-react'
 import type { Session, Project } from '../../types/opencode'
 import { matchCanonicalWorkspace, api } from '../../services/api'
 import { useI18n, type TranslationDictionary } from '../../utils/i18n'
-import { getArchivedSessionIds, isSessionArchived } from '../../utils/archiving'
-import { getPinnedSessionIds, isSessionPinned } from '../../utils/pinning'
+import { getArchivedSessionIds, isSessionArchived, toggleArchiveSessionId } from '../../utils/archiving'
+import { getPinnedSessionIds, isSessionPinned, togglePinSessionId } from '../../utils/pinning'
 import type { SearchMode } from './search-types'
 import { messageCache, extractSearchableDocs, loadIndexedDocs } from './message-cache'
 import {
@@ -36,6 +37,11 @@ import {
   type SessionSearchTarget,
 } from './message-search'
 import { filterSessionsById } from './session-id-search'
+import {
+  filterSessionsByStatus,
+  toggleSearchStatusFilter,
+  type SearchStatusFilter,
+} from './session-status-filter'
 import {
   formatProjectPill,
   resolveSessionProject,
@@ -118,8 +124,8 @@ export function FloatingSearchModal(props: FloatingSearchModalProps) {
       data-modal="floating-search"
       className="fixed inset-0 z-50 flex items-center justify-center p-4 select-none"
       style={{
-        backdropFilter: 'blur(8px)',
-        background: 'rgba(0, 0, 0, 0.6)',
+        backdropFilter: 'blur(6px)',
+        background: 'rgba(0, 0, 0, 0.42)',
       }}
       onClick={(e) => {
         if (e.target === e.currentTarget) {
@@ -128,14 +134,14 @@ export function FloatingSearchModal(props: FloatingSearchModalProps) {
       }}
     >
       <div
-        className="flex flex-col bg-[#0f1115] border border-[#272a31] text-[#e6edf3] overflow-hidden"
+        className="flex flex-col bg-[#111318]/80 backdrop-blur-2xl border border-white/[0.08] text-[#e6edf3] overflow-hidden"
         style={{
           width: '85vw',
           height: '85vh',
           maxWidth: '98vw',
           maxHeight: '96vh',
-          borderRadius: '12px',
-          boxShadow: '0 20px 48px rgba(0, 0, 0, 0.45)',
+          borderRadius: '14px',
+          boxShadow: '0 24px 64px rgba(0, 0, 0, 0.55)',
         }}
       >
         <FloatingSearchContent {...props} />
@@ -160,6 +166,7 @@ function FloatingSearchContent({
   const [archivedIds, setArchivedIds] = useState<string[]>(() => getArchivedSessionIds())
   const [pinnedIds, setPinnedIds] = useState<string[]>(() => getPinnedSessionIds())
   const [includeSwarmWorkers, setIncludeSwarmWorkers] = useState(false)
+  const [statusFilter, setStatusFilter] = useState<SearchStatusFilter>('all')
 
   useEffect(() => {
     const handleArchivedUpdate = () => setArchivedIds(getArchivedSessionIds())
@@ -196,11 +203,30 @@ function FloatingSearchContent({
 
   const [indexedTargets, setIndexedTargets] = useState<SessionSearchTarget[]>([])
   const [isSearchingMessages, setIsSearchingMessages] = useState(false)
+  const [isModeMenuOpen, setIsModeMenuOpen] = useState(false)
+  const [isOptionsMenuOpen, setIsOptionsMenuOpen] = useState(false)
 
   const isComposingRef = useRef(false)
   const lastCompositionEndTimeRef = useRef(0)
   const searchInputRef = useRef<HTMLInputElement | null>(null)
   const listContainerRef = useRef<HTMLDivElement | null>(null)
+  const modeMenuRef = useRef<HTMLDivElement | null>(null)
+  const optionsMenuRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!isModeMenuOpen && !isOptionsMenuOpen) return
+    const handlePointerDown = (e: MouseEvent) => {
+      const target = e.target as Node | null
+      if (isModeMenuOpen && modeMenuRef.current && target && !modeMenuRef.current.contains(target)) {
+        setIsModeMenuOpen(false)
+      }
+      if (isOptionsMenuOpen && optionsMenuRef.current && target && !optionsMenuRef.current.contains(target)) {
+        setIsOptionsMenuOpen(false)
+      }
+    }
+    window.addEventListener('mousedown', handlePointerDown)
+    return () => window.removeEventListener('mousedown', handlePointerDown)
+  }, [isModeMenuOpen, isOptionsMenuOpen])
 
   // 1. Continuous input focus: auto-focus search input immediately on modal open
   useEffect(() => {
@@ -269,11 +295,23 @@ function FloatingSearchContent({
       const seen = new Set(baseSessions.map((s) => s.id))
       corpus = [...baseSessions, ...searchableSwarmWorkers.filter((w) => !seen.has(w.id))]
     }
-    return selectSearchCorpus(corpus, query, selectedProjectIdFilter, (session) => {
+    const projectScoped = selectSearchCorpus(corpus, query, selectedProjectIdFilter, (session) => {
       const badge = sessionProjectMap.get(session.id) || FALLBACK_SEARCH_BADGE
       return sessionBelongsToProjectFilter(session, selectedProjectIdFilter, projects, badge)
     })
-  }, [sessions, includeSwarmWorkers, searchableSwarmWorkers, query, selectedProjectIdFilter, sessionProjectMap, projects])
+    return filterSessionsByStatus(projectScoped, statusFilter, unreadSessionIds, archivedIds)
+  }, [
+    sessions,
+    includeSwarmWorkers,
+    searchableSwarmWorkers,
+    query,
+    selectedProjectIdFilter,
+    sessionProjectMap,
+    projects,
+    statusFilter,
+    unreadSessionIds,
+    archivedIds,
+  ])
 
   // Titles mode: Filtered & Ranked sessions
   const filteredSessions = useMemo(() => {
@@ -568,6 +606,12 @@ function FloatingSearchContent({
 
       if (e.key === 'Escape') {
         e.preventDefault()
+        if (isModeMenuOpen || isOptionsMenuOpen) {
+          setIsModeMenuOpen(false)
+          setIsOptionsMenuOpen(false)
+          searchInputRef.current?.focus()
+          return
+        }
         onClose()
         return
       }
@@ -700,18 +744,93 @@ function FloatingSearchContent({
 
     window.addEventListener('keydown', handleGlobalKeyDown)
     return () => window.removeEventListener('keydown', handleGlobalKeyDown)
-  }, [currentItemCount, handleSelectCurrent, onClose])
+  }, [currentItemCount, handleSelectCurrent, onClose, isModeMenuOpen, isOptionsMenuOpen])
 
   // Continuous input focus: clicking non-interactive modal areas keeps focus in search input
   const handleNonInteractiveMouseDown = (e: React.MouseEvent) => {
     const target = e.target as HTMLElement
-    if (target.closest('button, select, input, textarea, a, .session-search-item')) {
+    if (target.closest('button, select, input, textarea, a, .session-search-item, .search-popover-menu')) {
       return
     }
     e.preventDefault()
     if (document.activeElement !== searchInputRef.current) {
       searchInputRef.current?.focus()
     }
+  }
+
+  const handleTogglePinRow = useCallback((e: React.MouseEvent, sessionId: string) => {
+    e.preventDefault()
+    e.stopPropagation()
+    const res = togglePinSessionId(sessionId)
+    setPinnedIds(res.pinnedIds)
+  }, [])
+
+  const handleToggleArchiveRow = useCallback((e: React.MouseEvent, sessionId: string) => {
+    e.preventDefault()
+    e.stopPropagation()
+    const res = toggleArchiveSessionId(sessionId)
+    setArchivedIds(res.archivedIds)
+  }, [])
+
+  const renderRowStatusAndActions = (sessionId: string, timeDisplay: string) => {
+    const pinned = isSessionPinned(sessionId, pinnedIds)
+    const archived = isSessionArchived(sessionId, archivedIds)
+
+    return (
+      <div className="flex items-center gap-2 shrink-0">
+        {Boolean(busySessionIds?.includes(sessionId)) && (
+          <AntigravityRunningIndicator />
+        )}
+
+        {Boolean(unreadSessionIds?.includes(sessionId)) && (
+          <SessionUnreadDot title={isZh ? '新消息未读' : 'Unread'} />
+        )}
+
+        {pinned && (
+          <span title={isZh ? '已置顶' : 'Pinned'} className="shrink-0 flex items-center group-hover:hidden">
+            <Pin className="w-3 h-3 text-zinc-500 rotate-45" />
+          </span>
+        )}
+
+        <div
+          className="hidden group-hover:flex items-center gap-0.5 shrink-0"
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            onClick={(e) => handleTogglePinRow(e, sessionId)}
+            className={`p-1 rounded-md transition-colors cursor-pointer ${
+              pinned
+                ? 'text-sky-400 hover:bg-white/[0.1]'
+                : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08]'
+            }`}
+            title={pinned ? (isZh ? '取消置顶' : 'Unpin') : (isZh ? '置顶对话' : 'Pin')}
+          >
+            <Pin className={`w-3.5 h-3.5 ${pinned ? 'rotate-45 fill-current' : 'rotate-45'}`} />
+          </button>
+          <button
+            type="button"
+            onClick={(e) => handleToggleArchiveRow(e, sessionId)}
+            className={`p-1 rounded-md transition-colors cursor-pointer ${
+              archived
+                ? 'text-amber-300 hover:bg-white/[0.1]'
+                : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08]'
+            }`}
+            title={archived ? (isZh ? '取消归档' : 'Unarchive') : (isZh ? '归档对话' : 'Archive')}
+          >
+            {archived ? (
+              <ArchiveRestore className="w-3.5 h-3.5" />
+            ) : (
+              <Archive className="w-3.5 h-3.5" />
+            )}
+          </button>
+        </div>
+
+        <span className="text-xs text-zinc-500 tabular-nums">
+          {timeDisplay}
+        </span>
+      </div>
+    )
   }
 
   return (
@@ -725,16 +844,90 @@ function FloatingSearchContent({
           display: none !important;
           -webkit-appearance: none;
         }
+        @keyframes searchPopoverIn {
+          from {
+            opacity: 0;
+            transform: scale(0.95) translateY(-4px);
+          }
+          to {
+            opacity: 1;
+            transform: scale(1) translateY(0);
+          }
+        }
+        .search-popover-menu {
+          animation: searchPopoverIn 0.16s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .search-popover-menu {
+            animation: none;
+          }
+        }
       `}</style>
 
-      {/* 2. Unified Single-Row Top Bar & Anti-Clutter */}
+      {/* 2. Minimalist Single-Row Top Bar (Image 2 style + ... popover) */}
       <div
-        className="h-12 border-b border-[#24272b] px-4 flex items-center gap-3 bg-[#12141a] shrink-0"
+        className="h-12 border-b border-white/[0.06] px-3.5 flex items-center gap-2.5 bg-transparent shrink-0 relative z-20"
         onMouseDown={handleNonInteractiveMouseDown}
       >
-        {/* Left: Search input occupying remaining width */}
-        <div className="relative flex-1 min-w-[200px]">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-zinc-400 pointer-events-none" />
+        {/* Left: Compact Mode Pill Dropdown (matches "Conversations v" in Image 2) */}
+        <div className="relative shrink-0" ref={modeMenuRef}>
+          <button
+            type="button"
+            onClick={() => {
+              setIsModeMenuOpen((p) => !p)
+              setIsOptionsMenuOpen(false)
+            }}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-zinc-200 text-xs font-medium transition-colors cursor-pointer"
+            title={isZh ? '切换搜索模式' : 'Switch search mode'}
+          >
+            <span>
+              {searchMode === 'titles'
+                ? t.search.modeTitles
+                : searchMode === 'session_id'
+                  ? t.search.modeSessionId
+                  : t.search.modeMessages}
+            </span>
+            <ChevronDown className="w-3.5 h-3.5 text-zinc-400" />
+          </button>
+
+          {isModeMenuOpen && (
+            <div className="search-popover-menu absolute left-0 top-full mt-1.5 w-44 rounded-xl bg-[#16181f]/95 backdrop-blur-xl border border-white/[0.1] shadow-2xl p-1 z-50">
+              {(
+                [
+                  { id: 'titles', label: t.search.modeTitles, icon: MessageSquare },
+                  { id: 'session_id', label: t.search.modeSessionId, icon: Hash },
+                  { id: 'messages', label: t.search.modeMessages, icon: FileText },
+                ] as const
+              ).map(({ id, label, icon: Icon }) => {
+                const active = searchMode === id
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => {
+                      handleSwitchMode(id)
+                      setIsModeMenuOpen(false)
+                    }}
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-white/[0.09] text-white font-medium'
+                        : 'text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.05]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Icon className="w-3.5 h-3.5 text-zinc-400" />
+                      <span>{label}</span>
+                    </span>
+                    {active && <Check className="w-3.5 h-3.5 text-sky-400" />}
+                  </button>
+                )
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Middle: Clean Borderless Search Input */}
+        <div className="relative flex-1 min-w-[160px] flex items-center">
           <input
             ref={searchInputRef}
             type="search"
@@ -753,135 +946,193 @@ function FloatingSearchContent({
                   ? t.search.placeholderSessionId
                   : t.search.placeholderMessages
             }
-            className="a1-search-input w-full bg-[#16181e] text-zinc-200 pl-9 pr-8 py-1.5 text-xs rounded-md border border-[#272a31] focus:outline-none focus:border-sky-500/80 transition-colors placeholder:text-zinc-500"
+            className="a1-search-input w-full bg-transparent text-zinc-100 pr-7 py-1.5 text-[13px] border-0 focus:outline-none placeholder:text-zinc-500"
           />
           {query && (
             <button
+              type="button"
               onClick={() => {
                 setQuery('')
                 setSelectedIndex(0)
                 searchInputRef.current?.focus()
               }}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-300 p-0.5 rounded"
+              className="absolute right-0.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-200 p-1 rounded-md hover:bg-white/[0.06] transition-colors cursor-pointer"
               title={t.search.clearInput}
             >
-              <X className="w-3 h-3" />
+              <X className="w-3.5 h-3.5" />
             </button>
           )}
         </div>
 
-        {/* Search Mode Segmented Control (Titles vs Session ID vs Messages) */}
-        <div className="flex items-center bg-[#16181e] p-0.5 rounded-md border border-[#272a31] shrink-0">
-          <button
-            type="button"
-            onClick={() => handleSwitchMode('titles')}
-            className={`flex items-center gap-1.5 px-2.5 py-1 text-xs rounded transition-all ${
-              searchMode === 'titles'
-                ? 'bg-sky-950/40 text-sky-400 border border-sky-800/50 font-medium shadow-xs'
-                : 'text-zinc-400 hover:text-zinc-200 hover:bg-[#1c1f26]'
-            }`}
-            title="搜索会话标题"
-          >
-            <MessageSquare className="w-3.5 h-3.5" />
-            <span>{t.search.modeTitles}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => handleSwitchMode('session_id')}
-            className={`flex items-center gap-1.5 px-2.5 py-1 text-xs rounded transition-all ${
-              searchMode === 'session_id'
-                ? 'bg-sky-950/40 text-sky-400 border border-sky-800/50 font-medium shadow-xs'
-                : 'text-zinc-400 hover:text-zinc-200 hover:bg-[#1c1f26]'
-            }`}
-            title="按会话 ID 检索 (如 ses_...)"
-          >
-            <Hash className="w-3.5 h-3.5" />
-            <span>{t.search.modeSessionId}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => handleSwitchMode('messages')}
-            className={`flex items-center gap-1.5 px-2.5 py-1 text-xs rounded transition-all ${
-              searchMode === 'messages'
-                ? 'bg-sky-950/40 text-sky-400 border border-sky-800/50 font-medium shadow-xs'
-                : 'text-zinc-400 hover:text-zinc-200 hover:bg-[#1c1f26]'
-            }`}
-            title="搜索消息正文与代码片段"
-          >
-            <FileText className="w-3.5 h-3.5" />
-            <span>{t.search.modeMessages}</span>
-          </button>
-        </div>
+        {/* Right: Loading indicator, Three-Dots (...) Options Popover, Minimal Close */}
+        <div className="flex items-center gap-1 shrink-0">
+          {searchMode === 'messages' && isSearchingMessages && (
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-400 mr-1" />
+          )}
 
-        {/* Right: Swarm filter toggle, Project dropdown, Result count badge, Close button */}
-        <div className="flex items-center gap-2 shrink-0">
-          {searchableSwarmWorkers.length > 0 && (
+          <div className="relative" ref={optionsMenuRef}>
             <button
               type="button"
               onClick={() => {
-                setIncludeSwarmWorkers((p) => !p)
-                setSelectedIndex(0)
-                searchInputRef.current?.focus()
+                setIsOptionsMenuOpen((p) => !p)
+                setIsModeMenuOpen(false)
               }}
-              className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border transition-colors cursor-pointer shrink-0 ${
-                includeSwarmWorkers
-                  ? 'bg-violet-950/50 border-violet-500/60 text-violet-200'
-                  : 'bg-[#16181e] border-[#272a31] text-zinc-400 hover:text-zinc-200 hover:bg-[#1c1f26]'
+              className={`relative p-1.5 rounded-lg transition-colors cursor-pointer ${
+                isOptionsMenuOpen
+                  ? 'bg-white/[0.1] text-zinc-100'
+                  : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.07]'
               }`}
-              title={
-                isZh
-                  ? '在搜索结果中包含未 Promote 的 Swarm Worker 子对话'
-                  : 'Include unpromoted Swarm Worker sub-sessions in search'
-              }
+              title={isZh ? '筛选与更多选项' : 'Filters & options'}
             >
-              <Network className="w-3 h-3 text-violet-400" />
-              <span>{isZh ? '含 Swarm Worker' : 'Swarm Workers'}</span>
-              <span className="font-mono text-[10px] opacity-80">{searchableSwarmWorkers.length}</span>
+              <MoreHorizontal className="w-4 h-4" />
+              {(selectedProjectIdFilter !== 'ALL' || includeSwarmWorkers || statusFilter !== 'all') && (
+                <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-sky-400" />
+              )}
             </button>
-          )}
 
-          {/* Project dropdown */}
-          <div className="flex items-center gap-1.5 bg-[#16181e] px-2 py-1 rounded-md border border-[#272a31]">
-            <FolderGit2 className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-            <select
-              value={selectedProjectIdFilter}
-              onChange={(e) => {
-                setSelectedProjectIdFilter(e.target.value)
-                setSelectedIndex(0)
-              }}
-              className="bg-transparent text-xs text-zinc-300 focus:outline-none cursor-pointer max-w-[160px] truncate"
-              title={t.search.filterByProject}
-            >
-              <option value="ALL" className="bg-[#16181e] text-zinc-300">
-                {t.search.allProjects}
-              </option>
-              {filterProjectOptions.map((opt) => (
-                <option key={opt.id} value={opt.id} className="bg-[#16181e] text-zinc-300">
-                  {opt.name}
-                </option>
-              ))}
-            </select>
+            {isOptionsMenuOpen && (
+              <div className="search-popover-menu origin-top-right absolute right-0 top-full mt-1.5 w-64 max-h-[70vh] overflow-y-auto rounded-xl bg-[#16181f]/95 backdrop-blur-xl border border-white/[0.1] shadow-2xl p-1.5 z-50 space-y-1.5">
+                {/* Status Filter Section (Unread / Archived) */}
+                <div>
+                  <div className="px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-zinc-500">
+                    {isZh ? '状态筛选' : 'Filter'}
+                  </div>
+                  <div className="space-y-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStatusFilter((prev) => toggleSearchStatusFilter(prev, 'unread'))
+                        setSelectedIndex(0)
+                      }}
+                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs transition-colors cursor-pointer ${
+                        statusFilter === 'unread'
+                          ? 'bg-white/[0.09] text-white font-medium'
+                          : 'text-zinc-300 hover:bg-white/[0.05]'
+                      }`}
+                    >
+                      <span className="truncate">{isZh ? '仅看未读' : 'Only Unread'}</span>
+                      {statusFilter === 'unread' && <Check className="w-3.5 h-3.5 text-sky-400 shrink-0" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStatusFilter((prev) => toggleSearchStatusFilter(prev, 'archived'))
+                        setSelectedIndex(0)
+                      }}
+                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs transition-colors cursor-pointer ${
+                        statusFilter === 'archived'
+                          ? 'bg-white/[0.09] text-white font-medium'
+                          : 'text-zinc-300 hover:bg-white/[0.05]'
+                      }`}
+                    >
+                      <span className="truncate">{isZh ? '仅看已归档' : 'Only Archived'}</span>
+                      {statusFilter === 'archived' && <Check className="w-3.5 h-3.5 text-sky-400 shrink-0" />}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Project Filter Section */}
+                <div className="border-t border-white/[0.06] pt-1.5">
+                  <div className="px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-zinc-500">
+                    {t.search.filterByProject}
+                  </div>
+                  <div className="max-h-48 overflow-y-auto space-y-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedProjectIdFilter('ALL')
+                        setSelectedIndex(0)
+                      }}
+                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs transition-colors cursor-pointer ${
+                        selectedProjectIdFilter === 'ALL'
+                          ? 'bg-white/[0.09] text-white font-medium'
+                          : 'text-zinc-300 hover:bg-white/[0.05]'
+                      }`}
+                    >
+                      <span className="truncate">{t.search.allProjects}</span>
+                      {selectedProjectIdFilter === 'ALL' && <Check className="w-3.5 h-3.5 text-sky-400 shrink-0" />}
+                    </button>
+                    {filterProjectOptions.map((opt) => {
+                      const active = selectedProjectIdFilter === opt.id
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedProjectIdFilter(opt.id)
+                            setSelectedIndex(0)
+                          }}
+                          className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-white/[0.09] text-white font-medium'
+                              : 'text-zinc-300 hover:bg-white/[0.05]'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2 truncate">
+                            <Folder className="w-3 h-3 text-zinc-500 shrink-0" />
+                            <span className="truncate">{opt.name}</span>
+                          </span>
+                          {active && <Check className="w-3.5 h-3.5 text-sky-400 shrink-0" />}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+
+                {/* Swarm Worker Toggle */}
+                {searchableSwarmWorkers.length > 0 && (
+                  <div className="border-t border-white/[0.06] pt-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIncludeSwarmWorkers((p) => !p)
+                        setSelectedIndex(0)
+                      }}
+                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs transition-colors cursor-pointer ${
+                        includeSwarmWorkers
+                          ? 'bg-violet-500/15 text-violet-200'
+                          : 'text-zinc-300 hover:bg-white/[0.05]'
+                      }`}
+                      title={
+                        isZh
+                          ? '在搜索结果中包含未 Promote 的 Swarm Worker 子对话'
+                          : 'Include unpromoted Swarm Worker sub-sessions in search'
+                      }
+                    >
+                      <span className="flex items-center gap-2">
+                        <Network className="w-3.5 h-3.5 text-violet-400 shrink-0" />
+                        <span>{isZh ? '含 Swarm Worker' : 'Swarm Workers'}</span>
+                        <span className="font-mono text-[10px] text-zinc-500">{searchableSwarmWorkers.length}</span>
+                      </span>
+                      {includeSwarmWorkers && <Check className="w-3.5 h-3.5 text-violet-400 shrink-0" />}
+                    </button>
+                  </div>
+                )}
+
+                {/* Stats Footer inside popover */}
+                <div className="border-t border-white/[0.06] pt-1.5 px-2.5 pb-1 flex items-center justify-between text-[11px] text-zinc-500 font-mono">
+                  <span>{isZh ? '当前结果' : 'Results'}</span>
+                  {searchMode === 'titles' || searchMode === 'session_id' ? (
+                    <span>
+                      <strong className="text-zinc-300">
+                        {searchMode === 'titles' ? filteredSessions.length : filteredSessionIds.length}
+                      </strong>{' '}
+                      / {sessions.length}
+                    </span>
+                  ) : (
+                    <span>
+                      <strong className="text-zinc-300">{messageHits.length}</strong> {isZh ? '条命中' : 'hits'}
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
 
-          {/* Result count badge */}
-          {searchMode === 'titles' || searchMode === 'session_id' ? (
-            <div className="px-2.5 py-1 bg-[#16181e] text-[11px] font-mono text-zinc-400 rounded-md border border-[#272a31] shrink-0">
-              <strong className="text-zinc-200">
-                {searchMode === 'titles' ? filteredSessions.length : filteredSessionIds.length}
-              </strong> / {sessions.length}
-            </div>
-          ) : (
-            <div className="flex items-center gap-1.5 px-2.5 py-1 bg-[#16181e] text-[11px] font-mono text-zinc-400 rounded-md border border-[#272a31] shrink-0">
-              {isSearchingMessages && <Loader2 className="w-3 h-3 animate-spin text-sky-400 shrink-0" />}
-              <strong className="text-zinc-200">{messageHits.length}</strong>
-              <span className="text-zinc-500">条命中</span>
-            </div>
-          )}
-
-          {/* Close button */}
           <button
+            type="button"
             onClick={onClose}
-            className="p-1.5 text-zinc-400 hover:text-red-400 hover:bg-[#1c1f26] rounded-md border border-[#272a31] transition-colors"
+            className="p-1.5 text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.07] rounded-lg transition-colors cursor-pointer"
             title={t.search.close}
           >
             <X className="w-4 h-4" />
@@ -889,10 +1140,10 @@ function FloatingSearchContent({
         </div>
       </div>
 
-      {/* Main List Body Canvas (Strictly NO bottom footer bar) */}
+      {/* Main List Body Canvas (Translucent, borderless rows like Image 2) */}
       <div
         ref={listContainerRef}
-        className="flex-1 overflow-y-auto p-3 space-y-1.5 bg-[#0c0d0e]"
+        className="flex-1 overflow-y-auto px-2 py-2 space-y-0.5 bg-transparent"
         onMouseDown={handleNonInteractiveMouseDown}
       >
         {searchMode === 'titles' || searchMode === 'session_id' ? (
@@ -911,150 +1162,86 @@ function FloatingSearchContent({
             (searchMode === 'titles' ? filteredSessions : filteredSessionIds).map((session, index) => {
               const isActive = index === safeIndex
               const projMeta = sessionProjectMap.get(session.id) || FALLBACK_SEARCH_BADGE
-              const projectPill = formatProjectPill(projMeta.name)
-              const agentInitial = ((session.agent || 'A').charAt(0) || 'A').toUpperCase()
               const timeDisplay = formatSessionTime(session.time?.updated || session.time?.created, t)
-
-              let displayDir = ''
-              if (session.directory) {
-                const parts = session.directory.replace(/\\/g, '/').split('/').filter(Boolean)
-                displayDir = parts.slice(-2).join('/')
-              }
+              const isSwarm = isSwarmWorkerSession(session)
+              const isArchived = isSessionArchived(session.id, archivedIds)
 
               return (
                 <div
                   key={session.id}
                   data-index={index}
                   onClick={() => handleSelectSessionAction(session.id)}
-                  className={`session-search-item group px-3.5 py-2.5 rounded-lg flex items-center justify-between gap-3 cursor-pointer transition-all border ${
+                  className={`session-search-item group px-3 py-2 rounded-lg flex items-center justify-between gap-3 cursor-pointer transition-colors ${
                     isActive
-                      ? 'bg-[#181c24] border-sky-500/60 shadow-md text-[#f0f6fc]'
-                      : 'bg-[#101216] border-[#1d2026] hover:bg-[#15181f] hover:border-zinc-700/60 text-[#8b949e]'
+                      ? 'bg-white/[0.08] text-zinc-100'
+                      : 'bg-transparent hover:bg-white/[0.04] text-zinc-300'
                   }`}
                 >
                   <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                    <span className="w-6 text-center font-mono text-[11px] text-zinc-500 shrink-0">
-                      {String(index + 1).padStart(2, '0')}
-                    </span>
+                    {isSwarm ? (
+                      <Network className="w-4 h-4 text-violet-400/80 shrink-0" />
+                    ) : isArchived ? (
+                      <Archive className="w-4 h-4 text-zinc-500 shrink-0" />
+                    ) : (
+                      <MessageSquare className={`w-4 h-4 shrink-0 ${isActive ? 'text-zinc-300' : 'text-zinc-500'}`} />
+                    )}
 
                     <span
-                      className="w-5 h-5 rounded flex items-center justify-center text-[10px] font-bold bg-sky-950/60 text-sky-300 border border-sky-700/50 shrink-0"
-                      title={`Agent: ${session.agent || 'Default'}`}
+                      className={`truncate text-[13px] font-medium ${
+                        isActive ? 'text-white' : 'text-zinc-200/90'
+                      }`}
+                      title={session.title || 'Untitled Session'}
                     >
-                      {agentInitial}
+                      <HighlightedText
+                        text={session.title || 'Untitled Session'}
+                        query={query}
+                        preset="sky"
+                      />
                     </span>
 
                     <span
-                      className={`px-2 py-0.5 rounded text-[10px] font-medium border shrink-0 ${projMeta.colorClass}`}
+                      className="inline-flex items-center gap-1 text-xs text-zinc-500 shrink-0"
                       title={`工程: ${projMeta.name}`}
                     >
-                      {projectPill}
+                      <Folder className="w-3 h-3 text-zinc-500/80 shrink-0" />
+                      <span className="truncate max-w-[140px]">{projMeta.name}</span>
                     </span>
 
-                    {isSwarmWorkerSession(session) && (
+                    {(searchMode === 'session_id' ||
+                      (query.trim() && session.id.toLowerCase().includes(query.trim().toLowerCase()))) && (
                       <span
-                        className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-violet-950/50 text-violet-300 border border-violet-700/50 shrink-0 flex items-center gap-1"
+                        className="inline-flex items-center gap-0.5 font-mono text-[10px] text-zinc-400 bg-white/[0.05] px-1.5 py-0.5 rounded shrink-0 max-w-[200px] truncate"
+                        title={`Session ID: ${session.id}`}
+                      >
+                        <Hash className="w-2.5 h-2.5 text-sky-400/80 shrink-0" />
+                        <HighlightedText
+                          text={session.id}
+                          query={query}
+                          preset="sky"
+                        />
+                      </span>
+                    )}
+
+                    {isSwarm && (
+                      <span
+                        className="px-1.5 py-0.5 rounded text-[10px] bg-violet-500/15 text-violet-300 shrink-0"
                         title={isZh ? 'Swarm Worker 子对话（点击在右侧栏打开）' : 'Swarm Worker session (opens in Right Side Panel)'}
                       >
-                        <Network className="w-2.5 h-2.5" />
-                        <span>Swarm</span>
+                        Swarm
                       </span>
                     )}
 
-                    {isSessionArchived(session.id, archivedIds) && (
+                    {isArchived && (
                       <span
-                        className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-zinc-800 text-zinc-300 border border-zinc-700 shrink-0 flex items-center gap-1"
+                        className="px-1.5 py-0.5 rounded text-[10px] bg-white/[0.06] text-zinc-400 shrink-0"
                         title={isZh ? '此会话已归档' : 'Archived conversation'}
                       >
-                        <Archive className="w-2.5 h-2.5" />
-                        <span>{isZh ? '已归档' : 'Archived'}</span>
-                      </span>
-                    )}
-
-                    <div className="min-w-0 flex-1 flex flex-col justify-center">
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={`truncate text-xs font-medium ${
-                            isActive ? 'text-white' : 'text-[#d0d7de]'
-                          }`}
-                          title={session.title || 'Untitled Session'}
-                        >
-                          <HighlightedText
-                            text={session.title || 'Untitled Session'}
-                            query={query}
-                            preset="sky"
-                          />
-                        </span>
-                      </div>
-
-                      <div className="flex items-center gap-2 mt-0.5 min-w-0 flex-wrap">
-                        {(searchMode === 'session_id' ||
-                          (query.trim() && session.id.toLowerCase().includes(query.trim().toLowerCase()))) && (
-                          <span
-                            className="inline-flex items-center gap-1 font-mono text-[10px] text-zinc-400 bg-[#16181e] border border-zinc-700/60 px-1.5 py-0.5 rounded shrink-0 max-w-[320px] truncate"
-                            title={`Session ID: ${session.id}`}
-                          >
-                            <Hash className="w-2.5 h-2.5 text-sky-400/80 shrink-0" />
-                            <HighlightedText
-                              text={session.id}
-                              query={query}
-                              preset="sky"
-                            />
-                          </span>
-                        )}
-
-                        {displayDir && (
-                          <span className="truncate text-[11px] text-zinc-500 font-mono flex items-center gap-1">
-                            <Folder className="w-2.5 h-2.5 text-zinc-600 shrink-0" />
-                            <span className="truncate">{displayDir}</span>
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2.5 shrink-0">
-                    {session.tokens ? (
-                      <span className="hidden sm:inline-block text-[10px] font-mono text-zinc-500">
-                        {(
-                          (session.tokens.input || 0) +
-                          (session.tokens.output || 0) +
-                          (session.tokens.reasoning || 0) +
-                          (session.tokens.cache?.read || 0) +
-                          (session.tokens.cache?.write || 0)
-                        ).toLocaleString()} tok
-                      </span>
-                    ) : null}
-
-                    {/* In-progress animated icon (Figure 1 & Figure 2) */}
-                    {Boolean(busySessionIds?.includes(session.id)) && (
-                      <AntigravityRunningIndicator />
-                    )}
-
-                    {/* Pinned icon (Figure 4: 📌) */}
-                    {isSessionPinned(session.id, pinnedIds) && (
-                      <span title={isZh ? '已置顶' : 'Pinned'} className="shrink-0 flex items-center">
-                        <Pin className="w-3 h-3 text-zinc-400 rotate-45" />
-                      </span>
-                    )}
-
-                    {/* Unread blue dot (Figure 4: ●) */}
-                    {Boolean(unreadSessionIds?.includes(session.id)) && (
-                      <SessionUnreadDot title={isZh ? '新消息未读' : 'Unread'} />
-                    )}
-
-                    <span className="text-[11px] font-mono text-zinc-400 flex items-center gap-1">
-                      <Clock className="w-3 h-3 text-zinc-500 shrink-0" />
-                      <span>{timeDisplay}</span>
-                    </span>
-
-                    {isActive && (
-                      <span className="hidden md:flex items-center gap-1 text-[10px] font-mono text-sky-400 bg-sky-950/40 border border-sky-800/60 px-1.5 py-0.5 rounded shrink-0">
-                        <span>Enter</span>
-                        <ArrowRight className="w-2.5 h-2.5" />
+                        {isZh ? '已归档' : 'Archived'}
                       </span>
                     )}
                   </div>
+
+                  {renderRowStatusAndActions(session.id, timeDisplay)}
                 </div>
               )
             })
@@ -1105,97 +1292,59 @@ function FloatingSearchContent({
                   key={`${hit.sessionId}-${hit.messageId}-${hit.turnIndex}`}
                   data-index={index}
                   onClick={() => handleSelectSessionAction(hit.sessionId, hit.messageId)}
-                  className={`session-search-item group px-3.5 py-2.5 rounded-lg flex flex-col gap-1.5 cursor-pointer transition-all border ${
+                  className={`session-search-item group px-3 py-2 rounded-lg flex flex-col gap-1.5 cursor-pointer transition-colors ${
                     isActive
-                      ? 'bg-[#181c24] border-sky-500/60 shadow-md text-[#f0f6fc]'
-                      : 'bg-[#101216] border-[#1d2026] hover:bg-[#15181f] hover:border-zinc-700/60 text-[#8b949e]'
+                      ? 'bg-white/[0.08] text-zinc-100'
+                      : 'bg-transparent hover:bg-white/[0.04] text-zinc-300'
                   }`}
                 >
-                  {/* Top line: Index + Role badge + Project pill + Session Title + Time */}
+                  {/* Top line: Role icon + Session Title + inline Folder + Time */}
                   <div className="flex items-center justify-between gap-3 min-w-0">
                     <div className="flex items-center gap-2 min-w-0 flex-1">
-                      <span className="w-6 text-center font-mono text-[11px] text-zinc-500 shrink-0">
-                        {String(index + 1).padStart(2, '0')}
-                      </span>
-
-                      {/* Role Pill */}
                       {hit.role === 'user' ? (
-                        <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-cyan-950/80 text-cyan-300 border border-cyan-700/50 flex items-center gap-1 shrink-0">
-                          <User className="w-2.5 h-2.5" />
-                          <span>{t.search.userRole} #{hit.turnIndex}</span>
-                        </span>
+                        <User className="w-3.5 h-3.5 text-cyan-400/80 shrink-0" />
                       ) : (
-                        <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-zinc-800 text-zinc-300 border border-zinc-700/60 flex items-center gap-1 shrink-0">
-                          <Bot className="w-2.5 h-2.5" />
-                          <span>{t.search.assistantRole} #{hit.turnIndex}</span>
-                        </span>
+                        <Bot className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
                       )}
 
-                      <span
-                        className={`px-2 py-0.5 rounded text-[10px] font-medium border shrink-0 ${
-                          hit.projectColorClass || 'bg-zinc-800 text-zinc-300 border-zinc-700'
-                        }`}
-                      >
-                        {formatProjectPill(hit.projectName || 'Project')}
+                      <span className="text-[11px] font-mono text-zinc-500 shrink-0">
+                        #{hit.turnIndex}
                       </span>
 
-                      {isSessionArchived(hit.sessionId, archivedIds) && (
-                        <span
-                          className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-zinc-800 text-zinc-300 border border-zinc-700 shrink-0 flex items-center gap-1"
-                          title={isZh ? '此会话已归档' : 'Archived conversation'}
-                        >
-                          <Archive className="w-2.5 h-2.5" />
-                          <span>{isZh ? '已归档' : 'Archived'}</span>
-                        </span>
-                      )}
-
-                      {/* Session Title Header */}
                       <span
-                        className={`truncate text-xs font-semibold ${
-                          isActive ? 'text-white' : 'text-[#d0d7de]'
+                        className={`truncate text-[13px] font-medium ${
+                          isActive ? 'text-white' : 'text-zinc-200/90'
                         }`}
                         title={hit.sessionTitle}
                       >
                         {hit.sessionTitle}
                       </span>
-                    </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
-                      {Boolean(busySessionIds?.includes(hit.sessionId)) && (
-                        <AntigravityRunningIndicator />
-                      )}
-
-                      {isSessionPinned(hit.sessionId, pinnedIds) && (
-                        <span title={isZh ? '已置顶' : 'Pinned'} className="shrink-0 flex items-center">
-                          <Pin className="w-3 h-3 text-zinc-400 rotate-45" />
-                        </span>
-                      )}
-
-                      {Boolean(unreadSessionIds?.includes(hit.sessionId)) && (
-                        <SessionUnreadDot title={isZh ? '新消息未读' : 'Unread'} />
-                      )}
-
-                      <span className="text-[11px] font-mono text-zinc-400 flex items-center gap-1">
-                        <Clock className="w-3 h-3 text-zinc-500 shrink-0" />
-                        <span>{timeDisplay}</span>
+                      <span className="inline-flex items-center gap-1 text-xs text-zinc-500 shrink-0">
+                        <Folder className="w-3 h-3 text-zinc-500/80 shrink-0" />
+                        <span className="truncate max-w-[120px]">{hit.projectName || 'Project'}</span>
                       </span>
 
-                      {isActive && (
-                        <span className="hidden md:flex items-center gap-1 text-[10px] font-mono text-sky-400 bg-sky-950/40 border border-sky-800/60 px-1.5 py-0.5 rounded shrink-0">
-                          <span>Enter 直达</span>
-                          <ArrowRight className="w-2.5 h-2.5" />
+                      {isSessionArchived(hit.sessionId, archivedIds) && (
+                        <span
+                          className="px-1.5 py-0.5 rounded text-[10px] bg-white/[0.06] text-zinc-400 shrink-0"
+                          title={isZh ? '此会话已归档' : 'Archived conversation'}
+                        >
+                          {isZh ? '已归档' : 'Archived'}
                         </span>
                       )}
                     </div>
+
+                    {renderRowStatusAndActions(hit.sessionId, timeDisplay)}
                   </div>
 
                   {/* Bottom Snippet Line with highlighted matching keywords */}
-                  <div className="pl-8">
+                  <div className="pl-5">
                     <div
-                      className={`text-xs font-mono px-2.5 py-1.5 rounded border transition-colors leading-relaxed break-all ${
+                      className={`text-xs font-mono px-2.5 py-1.5 rounded-md transition-colors leading-relaxed break-all ${
                         isActive
-                          ? 'bg-[#111318] border-sky-950/80 text-zinc-200'
-                          : 'bg-[#0d0e12] border-[#1d2026] text-zinc-400'
+                          ? 'bg-white/[0.05] text-zinc-200'
+                          : 'bg-white/[0.03] text-zinc-400'
                       }`}
                     >
                       <HighlightedText text={hit.snippet} query={query} />

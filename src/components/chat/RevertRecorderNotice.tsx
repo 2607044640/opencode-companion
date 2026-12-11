@@ -1,6 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { getRevertStatus, type RevertStatus } from '../../services/revert-api'
-import { useI18n } from '../../utils/i18n'
 
 const STATUS_CACHE_MS = 10_000
 
@@ -32,15 +31,42 @@ function loadRevertStatus(): Promise<RevertStatus | null> {
   return statusRequest
 }
 
+/**
+ * Silent revert-recorder telemetry probe.
+ * Reports offline/unavailable states to console diagnostics instead of rendering
+ * a persistent warning line above the prompt composer.
+ */
 export function RevertRecorderNotice() {
-  const { tr } = useI18n()
-  const [status, setStatus] = useState<RevertStatus | null | undefined>(undefined)
+  const lastLogKeyRef = useRef<string | null>(null)
 
   useEffect(() => {
     let mounted = true
     const refreshStatus = () => {
       void loadRevertStatus().then((nextStatus) => {
-        if (mounted) setStatus(nextStatus)
+        if (!mounted) return
+        const state = nextStatus?.recorder?.alive === true
+          ? 'alive'
+          : nextStatus?.recorder?.alive === false
+            ? 'offline'
+            : 'unavailable'
+        const logKey = `${state}:${nextStatus?.recorder?.state || 'unknown'}`
+        if (typeof window !== 'undefined') {
+          const prevDiag = (window as any).__ocCompanionDiagnostics
+          ;(window as any).__ocCompanionDiagnostics = {
+            ...(prevDiag && typeof prevDiag === 'object' ? prevDiag : {}),
+            revertRecorder: nextStatus ?? { recorder: { alive: false, state: 'unavailable' } },
+          }
+        }
+        if (state !== 'alive' && lastLogKeyRef.current !== logKey) {
+          lastLogKeyRef.current = logKey
+          console.warn(
+            `[Companion:Diagnostics][RevertRecorder] state=${state}`,
+            nextStatus?.recorder ?? null
+          )
+        } else if (state === 'alive' && lastLogKeyRef.current !== logKey) {
+          lastLogKeyRef.current = logKey
+          console.log('[Companion:Diagnostics][RevertRecorder] state=alive', nextStatus?.recorder ?? null)
+        }
       })
     }
 
@@ -52,16 +78,5 @@ export function RevertRecorderNotice() {
     }
   }, [])
 
-  if (status?.recorder?.alive === true) return null
-  if (status === undefined) return null
-
-  const message = status?.recorder?.alive === false
-    ? tr('撤回记录器当前离线。', 'Revert recorder is currently offline.', 'Der Revert-Recorder ist derzeit offline.')
-    : tr('撤回记录器状态不可用。', 'Revert recorder status is unavailable.', 'Der Status des Revert-Recorders ist nicht verfügbar.')
-
-  return (
-    <div className="px-1 pb-2 text-[11px] text-amber-300/90" role="status">
-      {message}
-    </div>
-  )
+  return null
 }

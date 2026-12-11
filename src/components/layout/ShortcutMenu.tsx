@@ -532,7 +532,7 @@ export function ShortcutMenu({
                   </button>
                 )}
 
-                {/* 2. Session Board (Ctrl+Shift+A) */}
+                {/* 2. Session Board (Ctrl+Shift+S) */}
                 {onOpenSessionBoard && (
                   <button
                     type="button"
@@ -547,7 +547,7 @@ export function ShortcutMenu({
                       <span>{isZh ? '会话整理看板' : 'Session Board'}</span>
                     </div>
                     <kbd className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700/60 font-mono text-[10px] text-zinc-400">
-                      Ctrl+Shift+A
+                      Ctrl+Shift+S
                     </kbd>
                   </button>
                 )}

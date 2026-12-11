@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { getShortcuts, matchesShortcut, type ShortcutsMap } from '../utils/shortcuts'
+import { getShortcuts, hasBlockingModalOverlay, matchesShortcut, type ShortcutsMap } from '../utils/shortcuts'
+import { handleConversationArchiveShortcut } from '../utils/archive-shortcut'
 import { getNextTabId, getPrevTabId } from '../utils/tab-navigation'
 import {
   parsePinnedShortcutDigit,
@@ -70,6 +71,7 @@ export function useGlobalShortcuts({
   setIsFindOpen,
   isModelRouterOpen,
   setIsModelRouterOpen,
+  isBackgroundTasksOpen = false,
   setIsBackgroundTasksOpen,
   setIsSubagentTopologyOpen,
   setIsSwarmBoardOpen,
@@ -165,7 +167,13 @@ export function useGlobalShortcuts({
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) return
-      if (matchesShortcut(e, shortcuts.toggleSessionBoard)) {
+      if (
+        !isSettingsOpen &&
+        !isMapOpen &&
+        !isSearchOpen &&
+        !isModelRouterOpen &&
+        matchesShortcut(e, shortcuts.toggleSessionBoard)
+      ) {
         e.preventDefault()
         e.stopPropagation()
         setIsSessionBoardOpen(prev => !prev)
@@ -469,6 +477,41 @@ export function useGlobalShortcuts({
         return
       }
 
+      // Archive/Unarchive active conversation (Ctrl+Shift+A by default) — active only in conversation view
+      if (shortcuts.toggleArchiveSession) {
+        const archiveRes = handleConversationArchiveShortcut({
+          event: e,
+          shortcut: shortcuts.toggleArchiveSession,
+          activeSessionId: activeSessionIdRef.current,
+          isInConversationView:
+            !isSettingsOpen &&
+            !isMapOpen &&
+            !isSearchOpen &&
+            !isSessionBoardOpen &&
+            !isModelRouterOpen &&
+            !isBackgroundTasksOpen &&
+            !hasBlockingModalOverlay(),
+          onArchivedCloseTab: (id) => closeTab(id),
+        })
+        if (archiveRes.handled) {
+          e.preventDefault()
+          e.stopPropagation()
+          if (typeof archiveRes.archived === 'boolean') {
+            const isZh = typeof localStorage === 'undefined' || !localStorage.getItem('opencode_language')?.startsWith('en')
+            const shortcutLabel = shortcuts.toggleArchiveSession.label || 'Ctrl+Shift+A'
+            const msg = archiveRes.archived
+              ? (isZh ? `已归档并隐藏当前对话 (${shortcutLabel})` : `Archived & hid conversation (${shortcutLabel})`)
+              : (isZh ? `已取消归档当前对话 (${shortcutLabel})` : `Unarchived conversation (${shortcutLabel})`)
+            window.dispatchEvent(
+              new CustomEvent('opencode:toast', {
+                detail: { message: msg, duration: 2000 },
+              })
+            )
+          }
+          return
+        }
+      }
+
       const pinnedSlotIndex = parsePinnedShortcutDigit(e.key, e.code)
       const isCtrlDigit =
         (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && pinnedSlotIndex !== null
@@ -644,6 +687,7 @@ export function useGlobalShortcuts({
     setIsSessionBoardOpen,
     isFindOpen,
     isModelRouterOpen,
+    isBackgroundTasksOpen,
     handleNewSession,
     toggleZenMode,
     toggleSidebar,

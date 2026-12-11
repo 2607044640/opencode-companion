@@ -46,7 +46,8 @@ At most three. System-wide. Modules reference these; they do not restate them.
                  \--quota view--> [New API 127.0.0.1:3000]   (RelayGateway only)
 ```
 
-- `src/services/api.ts` — REST + defensive normalize (`extra="allow"`). Every daemon payload crosses here before React state.
+- `src/services/api.ts` — REST + V1/V2 transport & caching (`src/services/api-normalizers.ts` owns pure `extra="allow"` payload normalization and error extraction, re-exported by `api.ts`). Every daemon payload crosses here before React state.
+- `host-api.mjs` — security path boundary, git checkpoint, and `/api/*` router (`host-routing-config.mjs` owns routing/profile SSOT I/O; `host-file-reader.mjs` owns `/api/file-content` workspace resolution; `host-revert.mjs` owns dual-mode file revert).
 - `src/services/sse.ts` — single `EventSource` to `/global/event`.
 - `src/hooks/useSessions.ts` / `useChatStream.ts` — session list vs transcript.
 - `src/hooks/usePromptQueue.ts` / `src/utils/message-queue.ts` — session prompt queue state machine, level-triggered auto-drain, paragraph-boundary smooth preemption, pause latch.

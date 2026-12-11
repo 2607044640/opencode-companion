@@ -71,6 +71,7 @@ export interface ShortcutsMap {
   collapseAllConversations: ShortcutItem
   toggleCenterDialogue: ShortcutItem
   togglePinSession: ShortcutItem
+  toggleArchiveSession: ShortcutItem
   quoteSelection: ShortcutItem
   zoomIn: ShortcutItem
   zoomOut: ShortcutItem
@@ -78,7 +79,8 @@ export interface ShortcutsMap {
 }
 
 export const DEFAULT_SHORTCUTS: ShortcutsMap = {
-  toggleSessionBoard: { key: 'a', ctrlKey: true, shiftKey: true, description: '会话整理看板 (Session Board)', label: 'Ctrl + Shift + A', category: 'workspace' },
+  toggleSessionBoard: { key: 's', ctrlKey: true, shiftKey: true, description: '会话整理看板 (Session Board)', label: 'Ctrl + Shift + S', category: 'workspace' },
+  toggleArchiveSession: { key: 'a', ctrlKey: true, shiftKey: true, description: '归档/取消归档当前对话 (Archive/Unarchive Conversation)', label: 'Ctrl + Shift + A', category: 'workspace' },
   toggleSubagentTopology: { key: 'q', ctrlKey: true, shiftKey: true, description: '子代理拓扑 (Subagent Topology)', label: 'Ctrl + Shift + Q', category: 'workspace' },
   toggleSwarmBoard: { key: 'g', ctrlKey: true, shiftKey: true, description: 'Swarm 蜂群总览与留言板 (Toggle Swarm Board)', label: 'Ctrl + Shift + G', category: 'workspace' },
   zenMode: {
@@ -401,6 +403,7 @@ export function filterShortcutKeys(
 
 const STORAGE_KEY = 'opencode_companion_shortcuts'
 const RIGHT_PANEL_SHORTCUT_SWAP_KEY = 'opencode_swap_right_panel_shortcut_v1'
+const ARCHIVE_BOARD_SHORTCUT_SWAP_KEY = 'opencode_swap_archive_board_shortcut_v1'
 
 export function getShortcuts(): ShortcutsMap {
   try {
@@ -422,11 +425,11 @@ export function getShortcuts(): ShortcutsMap {
           }
         }
         // First board upgrade: preserve existing custom actions without letting them
-        // shadow the newly reserved A/Q chords. Later user edits remain configurable.
+        // shadow the newly reserved A/Q/S chords. Later user edits remain configurable.
         if (!parsed.toggleSessionBoard && !parsed.toggleSubagentTopology) {
-          const reserved = ['a', 'q']
+          const reserved = ['a', 'q', 's']
           for (const k of Object.keys(DEFAULT_SHORTCUTS) as (keyof ShortcutsMap)[]) {
-            if (k === 'toggleSessionBoard' || k === 'toggleSubagentTopology') continue
+            if (k === 'toggleSessionBoard' || k === 'toggleSubagentTopology' || k === 'toggleArchiveSession') continue
             const item = merged[k]
             if (!(item.ctrlKey || item.metaKey) || !item.shiftKey || item.altKey || !reserved.includes(item.key.toLowerCase())) continue
             const fallback = DEFAULT_SHORTCUTS[k]
@@ -457,6 +460,36 @@ export function getShortcuts(): ShortcutsMap {
             !rawRight.shiftKey
           ) {
             merged.toggleRightSidePanel = { ...DEFAULT_SHORTCUTS.toggleRightSidePanel }
+            if (typeof localStorage.setItem === 'function') {
+              localStorage.setItem(STORAGE_KEY, JSON.stringify(merged))
+            }
+          }
+        }
+        // Swap upgrade: migrate old default Session Board Ctrl+Shift+A to Ctrl+Shift+S so Ctrl+Shift+A defaults to Archive
+        const boardItem = merged.toggleSessionBoard
+        const archiveItem = merged.toggleArchiveSession
+        const boardIsDefaultA =
+          boardItem &&
+          boardItem.key?.toLowerCase() === 'a' &&
+          Boolean(boardItem.ctrlKey || boardItem.metaKey) &&
+          Boolean(boardItem.shiftKey) &&
+          !boardItem.altKey
+        const archiveIsDefaultA =
+          archiveItem &&
+          archiveItem.key?.toLowerCase() === 'a' &&
+          Boolean(archiveItem.ctrlKey || archiveItem.metaKey) &&
+          Boolean(archiveItem.shiftKey) &&
+          !archiveItem.altKey
+
+        if (!localStorage.getItem(ARCHIVE_BOARD_SHORTCUT_SWAP_KEY) || (boardIsDefaultA && archiveIsDefaultA)) {
+          if (typeof localStorage.setItem === 'function') {
+            localStorage.setItem(ARCHIVE_BOARD_SHORTCUT_SWAP_KEY, 'true')
+          }
+          if (boardIsDefaultA) {
+            merged.toggleSessionBoard = { ...DEFAULT_SHORTCUTS.toggleSessionBoard }
+            if (!parsed.toggleArchiveSession) {
+              merged.toggleArchiveSession = { ...DEFAULT_SHORTCUTS.toggleArchiveSession }
+            }
             if (typeof localStorage.setItem === 'function') {
               localStorage.setItem(STORAGE_KEY, JSON.stringify(merged))
             }
@@ -626,5 +659,20 @@ export function hasActiveOverlay(customDoc?: Document): boolean {
     doc.querySelector('[data-context-menu]') ||
     doc.querySelector('[data-model-menu]') ||
     doc.querySelector('[data-popover]')
+  )
+}
+
+/**
+ * Checks strictly for blocking modal dialogs or floating panels (ignoring non-modal popovers/toasts).
+ */
+export function hasBlockingModalOverlay(customDoc?: Document): boolean {
+  const doc = customDoc || (typeof document !== 'undefined' ? document : undefined)
+  if (!doc) return false
+
+  return Boolean(
+    doc.querySelector('[role="dialog"][aria-modal="true"]') ||
+    doc.querySelector('[data-modal]') ||
+    doc.querySelector('[data-floating-modal]') ||
+    doc.querySelector('[data-context-menu]')
   )
 }

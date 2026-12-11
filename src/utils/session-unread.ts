@@ -138,6 +138,14 @@ export function markSessionRead(sessionId: string, storage?: Storage): string[] 
 }
 
 /**
+ * Clears all unread session markers at once.
+ */
+export function markAllSessionsRead(storage?: Storage): string[] {
+  saveUnreadSessionIds([], storage)
+  return []
+}
+
+/**
  * Toggles unread status (for manual user action like right-click Mark Unread / Mark Read).
  */
 export function toggleSessionUnread(sessionId: string, storage?: Storage): string[] {

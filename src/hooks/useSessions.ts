@@ -120,23 +120,28 @@ export function useSessions() {
   );
   const [activeSessionId, setActiveSessionId] = useState<string | null>(() => {
     try {
-      const { initialActiveId } = resolveInitialTabsState({
+      const archivedSet = new Set(getArchivedSessionIds());
+      const { initialActiveId, initialTabs } = resolveInitialTabsState({
         draftSessionId: DRAFT_SESSION_ID,
       });
-      const id = initialActiveId;
-      if (id && id !== DRAFT_SESSION_ID) {
-        api.prefetchMessages(id);
-        return id;
+      const candidate =
+        initialActiveId && !archivedSet.has(initialActiveId)
+          ? initialActiveId
+          : initialTabs.find((tid) => !archivedSet.has(tid)) ?? null;
+      if (candidate && candidate !== DRAFT_SESSION_ID) {
+        api.prefetchMessages(candidate);
+        return candidate;
       }
     } catch {}
     return null;
   });
   const [openTabIds, setOpenTabIds] = useState<string[]>(() => {
     try {
+      const archivedSet = new Set(getArchivedSessionIds());
       const { initialTabs } = resolveInitialTabsState({
         draftSessionId: DRAFT_SESSION_ID,
       });
-      return initialTabs;
+      return initialTabs.filter((id) => !archivedSet.has(id));
     } catch {}
     return [];
   });
@@ -597,6 +602,34 @@ export function useSessions() {
     };
   }, [refresh]);
 
+  const prevArchivedIdsRef = useRef<string[]>(archivedIds);
+  useEffect(() => {
+    const prevSet = new Set(prevArchivedIdsRef.current);
+    prevArchivedIdsRef.current = archivedIds;
+    const newlyArchived = archivedIds.filter((id) => !prevSet.has(id));
+    if (newlyArchived.length === 0) return;
+
+    const toClose = newlyArchived.filter((id) =>
+      openTabIdsRef.current.includes(id),
+    );
+    if (toClose.length === 0) return;
+
+    const archivedSet = new Set(toClose);
+    let nextActive = activeSessionIdRef.current;
+    let nextTabs = [...openTabIdsRef.current];
+    for (const targetId of toClose) {
+      const res = calculateCloseTabState(nextTabs, nextActive, targetId);
+      nextTabs = res.nextTabs;
+      nextActive = res.nextActiveId;
+    }
+    nextTabs = nextTabs.filter((id) => !archivedSet.has(id));
+    setOpenTabIds(nextTabs);
+    if (nextActive !== activeSessionIdRef.current) {
+      setActiveSessionId(nextActive);
+      writeSessionUrl(nextActive);
+    }
+  }, [archivedIds, writeSessionUrl]);
+
   useEffect(() => {
     const handleStorage = (e: StorageEvent) => {
       if (e.key === "opencode_archived_sessions") {
@@ -766,8 +799,12 @@ export function useSessions() {
   // Reopen the most recently closed session tab (Ctrl+Shift+T)
   const reopenClosedTab = useCallback(() => {
     const list = recentlyClosedRef.current;
+    const archivedSet = new Set(archivedIds);
     const foundIdx = list.findIndex(
-      (id) => sessions.some((s) => s.id === id) && !openTabIds.includes(id),
+      (id) =>
+        !archivedSet.has(id) &&
+        sessions.some((s) => s.id === id) &&
+        !openTabIds.includes(id),
     );
     if (foundIdx === -1) return false;
     const targetId = list[foundIdx];
@@ -778,7 +815,7 @@ export function useSessions() {
     setRecentlyClosedTabIds([...recentlyClosedRef.current]);
     selectSession(targetId);
     return true;
-  }, [sessions, openTabIds, selectSession]);
+  }, [sessions, openTabIds, archivedIds, selectSession]);
 
   // Close all tabs except the specified one
   const closeOtherTabs = useCallback(

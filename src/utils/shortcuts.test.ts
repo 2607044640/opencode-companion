@@ -13,13 +13,15 @@ import {
 } from './shortcuts'
 
 describe('shortcuts matching and registration', () => {
-  it('uses A for the session board and Q for topology, without matching plain select-all', () => {
+  it('uses A for archive conversation, S for the session board, and Q for topology, without matching plain select-all', () => {
     const event = { key: 'a', ctrlKey: true, shiftKey: true, altKey: false, metaKey: false } as KeyboardEvent
-    assert.equal(matchesShortcut(event, DEFAULT_SHORTCUTS.toggleSessionBoard), true)
+    assert.equal(matchesShortcut(event, DEFAULT_SHORTCUTS.toggleArchiveSession), true)
+    assert.equal(matchesShortcut(event, DEFAULT_SHORTCUTS.toggleSessionBoard), false)
+    assert.equal(matchesShortcut({ ...event, key: 's' } as KeyboardEvent, DEFAULT_SHORTCUTS.toggleSessionBoard), true)
     assert.equal(matchesShortcut(event, DEFAULT_SHORTCUTS.toggleSubagentTopology), false)
     assert.equal(matchesShortcut({ ...event, key: 'q' } as KeyboardEvent, DEFAULT_SHORTCUTS.toggleSubagentTopology), true)
     assert.equal(matchesShortcut({ ...event, key: 'g' } as KeyboardEvent, DEFAULT_SHORTCUTS.toggleSwarmBoard), true)
-    assert.equal(matchesShortcut({ ...event, shiftKey: false } as KeyboardEvent, DEFAULT_SHORTCUTS.toggleSessionBoard), false)
+    assert.equal(matchesShortcut({ ...event, shiftKey: false } as KeyboardEvent, DEFAULT_SHORTCUTS.toggleArchiveSession), false)
     const rightPanelEvent = { key: 'b', ctrlKey: true, shiftKey: true, altKey: false, metaKey: false } as KeyboardEvent
     assert.equal(matchesShortcut(rightPanelEvent, DEFAULT_SHORTCUTS.toggleRightSidePanel), true)
     assert.equal(matchesShortcut(rightPanelEvent, DEFAULT_SHORTCUTS.toggleSidebar), false)
@@ -62,11 +64,12 @@ describe('shortcuts matching and registration', () => {
     }
 
     const workspaceKeys = filterShortcutKeys(DEFAULT_SHORTCUTS, 'workspace')
-    assert.equal(workspaceKeys.length, 14)
+    assert.equal(workspaceKeys.length, 15)
     assert.ok(workspaceKeys.includes('maximizeSidePanel'))
     assert.ok(workspaceKeys.includes('toggleSwarmBoard'))
     assert.ok(workspaceKeys.includes('toggleRightSidePanel'))
     assert.ok(workspaceKeys.includes('toggleSessionBoard'))
+    assert.ok(workspaceKeys.includes('toggleArchiveSession'))
     assert.ok(workspaceKeys.includes('toggleSubagentTopology'))
     assert.ok(workspaceKeys.includes('togglePinSession'))
     assert.ok(workspaceKeys.includes('historyBack'))
@@ -350,16 +353,40 @@ describe('shortcuts matching and registration', () => {
     }
   })
 
-  it('migrates legacy A/Q collisions while preserving custom actions and later board bindings', () => {
+  it('migrates legacy A/Q collisions and swaps old Ctrl+Shift+A board binding to Ctrl+Shift+S for archive default', () => {
     const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
-    let saved = JSON.stringify({ openSettings: { ...DEFAULT_SHORTCUTS.openSettings, key: 'a', ctrlKey: true, shiftKey: true } })
-    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => saved } })
+    const store: Record<string, string> = {}
+    store['opencode_companion_shortcuts'] = JSON.stringify({
+      openSettings: { ...DEFAULT_SHORTCUTS.openSettings, key: 'a', ctrlKey: true, shiftKey: true },
+    })
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (k: string) => store[k] ?? null,
+        setItem: (k: string, v: string) => {
+          store[k] = String(v)
+        },
+      },
+    })
     try {
       const migrated = getShortcuts()
-      assert.equal(migrated.toggleSessionBoard.key, 'a')
+      assert.equal(migrated.toggleArchiveSession.key, 'a')
+      assert.equal(migrated.toggleSessionBoard.key, 's')
       assert.equal(migrated.toggleSubagentTopology.key, 'q')
       assert.equal(migrated.openSettings.key, DEFAULT_SHORTCUTS.openSettings.key)
-      saved = JSON.stringify({ toggleSessionBoard: { ...DEFAULT_SHORTCUTS.toggleSessionBoard, key: 'b' } })
+
+      delete store['opencode_swap_archive_board_shortcut_v1']
+      store['opencode_companion_shortcuts'] = JSON.stringify({
+        toggleSessionBoard: { key: 'a', ctrlKey: true, shiftKey: true, label: 'Ctrl + Shift + A', description: 'board', category: 'workspace' },
+      })
+      const swapped = getShortcuts()
+      assert.equal(swapped.toggleSessionBoard.key, 's')
+      assert.equal(swapped.toggleArchiveSession.key, 'a')
+      assert.equal(store['opencode_swap_archive_board_shortcut_v1'], 'true')
+
+      store['opencode_companion_shortcuts'] = JSON.stringify({
+        toggleSessionBoard: { ...DEFAULT_SHORTCUTS.toggleSessionBoard, key: 'b' },
+      })
       assert.equal(getShortcuts().toggleSessionBoard.key, 'b')
     } finally {
       if (previous) Object.defineProperty(globalThis, 'localStorage', previous)

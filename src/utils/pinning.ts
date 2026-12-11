@@ -148,6 +148,18 @@ export function unpinSessionId(sessionId: string, storage?: Storage): string[] {
 }
 
 /**
+ * Pins a session ID explicitly (no-op if already pinned).
+ */
+export function pinSessionId(sessionId: string, storage?: Storage): string[] {
+  if (!sessionId || !sessionId.trim()) return getPinnedSessionIds(storage)
+  const current = getPinnedSessionIds(storage)
+  if (current.includes(sessionId)) return current
+  const updated = [sessionId, ...current]
+  savePinnedSessionIds(updated, storage)
+  return updated
+}
+
+/**
  * Sorts project list descending by the timestamp of their latest visible unpinned session.
  * Projects with newer visible sessions rank first.
  * If pinned sessions are hidden from a project, its rank is determined solely by its remaining unpinned sessions.

@@ -63,6 +63,8 @@ import { resolveSidePanelCtrlWAction } from './utils/side-panel-tabs'
 import { isSwarmWorkerSession } from './utils/swarm-helpers'
 import { SessionHistoryStack } from './utils/session-history'
 import { getPreferences, usePreferences } from './utils/preferences'
+import { pinSessionId } from './utils/pinning'
+import { getSidebarViewOptions } from './components/layout/sidebar-view-options'
 import { resolveTitlebarColor, syncTitlebarThemeColor } from './utils/theme-color'
 import { applyMarkdownThemeToDocument } from './utils/markdown-theme'
 
@@ -529,6 +531,9 @@ export default function App() {
           })
 
           markHumanInitiated(newSession.id)
+          if (getSidebarViewOptions().autoPin) {
+            pinSessionId(newSession.id)
+          }
           migrateDraftSideQuestions(newSession.id)
           migrateDraftQueue(newSession.id)
           return await sendPrompt(text, options, newSession.id)
@@ -543,6 +548,9 @@ export default function App() {
       }
 
       markHumanInitiated(activeSessionId)
+      if (getSidebarViewOptions().autoPin) {
+        pinSessionId(activeSessionId)
+      }
       return await sendPrompt(text, options)
     },
     [activeSessionId, projects, selectedProjectId, createNewSession, sendPrompt, isArchived, unarchiveSession]

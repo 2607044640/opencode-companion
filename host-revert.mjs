@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { readDaemonAuthHeader } from './daemon-auth.mjs'
-import { getActiveDaemonBaseUrl } from './backend-mode.mjs'
+import { getActiveBackendMode, getActiveDaemonBaseUrl } from './backend-mode.mjs'
 
 const queues = new Map()
 const MAX_BODY = 1024 * 1024
@@ -97,25 +97,68 @@ function lineCounts(before, after) {
   }
 }
 
-async function defaultCheckDaemonStandby() {
-  const pluginPath = process.platform === 'win32'
+export function resolveRecorderPluginPath({
+  mode = getActiveBackendMode(),
+  platform = process.platform,
+  homedir = os.homedir(),
+} = {}) {
+  if (mode === 'windows') {
+    return path.win32.join(homedir, '.config', 'opencode-win', 'plugins', 'revert-recorder.js')
+  }
+  return platform === 'win32'
     ? 'C:/AICore/opencode-jail/plugins/revert-recorder.js'
     : '/home/developer/.config/opencode/plugins/revert-recorder.js'
-  if (!fs.existsSync(pluginPath)) return false
+}
+
+export async function checkDaemonStandbyProbe({
+  mode = getActiveBackendMode(),
+  baseUrl = getActiveDaemonBaseUrl(),
+  authHeader = readDaemonAuthHeader(),
+  existsSync = fs.existsSync,
+  fetchImpl = globalThis.fetch,
+  platform = process.platform,
+  homedir = os.homedir(),
+} = {}) {
+  const pluginPath = resolveRecorderPluginPath({ mode, platform, homedir })
+  if (!existsSync(pluginPath)) return false
+  const headers = {
+    Accept: 'application/json',
+    ...(authHeader ? { Authorization: authHeader } : {}),
+  }
   try {
-    const authHeader = readDaemonAuthHeader()
-    const res = await fetch(`${getActiveDaemonBaseUrl()}/api/global/health`, {
+    const res = await fetchImpl(`${baseUrl}/api/info`, {
       method: 'GET',
-      headers: authHeader ? { Authorization: authHeader } : undefined,
+      headers,
       signal: AbortSignal.timeout(1500),
     })
-    return res.ok
+    if (res && res.ok) return true
+    if (res && res.status === 404) {
+      const legacyRes = await fetchImpl(`${baseUrl}/global/health`, {
+        method: 'GET',
+        headers,
+        signal: AbortSignal.timeout(1500),
+      })
+      return Boolean(legacyRes && legacyRes.ok)
+    }
+    return false
   } catch {
     return false
   }
 }
 
-export function createRevertService({ root, core, validatePath: extraValidator, safeDelete = defaultDelete, fixtureRoot, checkDaemonStandby = false }) {
+async function defaultCheckDaemonStandby() {
+  return checkDaemonStandbyProbe()
+}
+
+export function createRevertService({
+  root,
+  core,
+  validatePath: extraValidator,
+  safeDelete = defaultDelete,
+  fixtureRoot,
+  checkDaemonStandby = false,
+  getBackendMode,
+}) {
   if (!root || !core) throw fault('INVALID_CONFIGURATION')
   root = path.resolve(root)
   const cas = core.createCAS(root)
@@ -244,17 +287,30 @@ export function createRevertService({ root, core, validatePath: extraValidator, 
       for (const cachedFile of journalCountCache.keys()) {
         if (!seenJournals.has(cachedFile)) journalCountCache.delete(cachedFile)
       }
-      const heartbeatFresh = ageSec !== null && ageSec <= 90
+      const activeMode = typeof getBackendMode === 'function'
+        ? getBackendMode()
+        : (checkDaemonStandby === true ? getActiveBackendMode() : null)
+      const hbMode = typeof hb.mode === 'string' && hb.mode ? hb.mode : null
+      const heartbeatModeMatches = !activeMode || !hbMode || hbMode === activeMode
+      const heartbeatFresh = ageSec !== null && ageSec <= 90 && heartbeatModeMatches
       let standby = false
       if (!heartbeatFresh && checkDaemonStandby) {
         standby = typeof checkDaemonStandby === 'function'
-          ? Boolean(await checkDaemonStandby().catch(() => false))
+          ? Boolean(await checkDaemonStandby(activeMode).catch(() => false))
           : await defaultCheckDaemonStandby()
       }
       const alive = heartbeatFresh || standby
       const state = heartbeatFresh ? 'active' : standby ? 'standby' : 'offline'
       return {
-        recorder: { alive, standby, state, ageSec, version: hb.version ?? null },
+        recorder: {
+          alive,
+          standby,
+          state,
+          ageSec,
+          version: hb.version ?? null,
+          mode: activeMode ?? hbMode ?? null,
+          heartbeatMode: hbMode,
+        },
         store: { bytes, entries },
         mounts: (hb.mounts || []).filter(m => m.rw).map(m => m.winRoot),
       }
@@ -410,8 +466,11 @@ async function loadDefaultService() {
       : '/home/developer/projects/AICore/opencode-jail/revert-core/index.mjs')
     if (!path.isAbsolute(location)) throw fault('INVALID_CONFIGURATION')
     const core = await import(pathToFileURL(location).href)
-    const root = process.env.OPENCODE_REVERT_STORE ||
-      (process.platform === 'win32' ? 'C:/AIRevertData/store' : '/mnt/c/AIRevertData/store')
+    const root = process.env.OPENCODE_REVERT_STORE || (
+      typeof core.defaultRevertStoreRoot === 'function'
+        ? core.defaultRevertStoreRoot()
+        : (process.platform === 'win32' ? 'C:/AIRevertData/store' : '/mnt/c/AIRevertData/store')
+    )
     const service = createRevertService({ core, root, checkDaemonStandby: true })
     const collect = core.createGC({ root, safeDelete: defaultDelete })
     void collect().catch(() => console.warn('[Revert:GC] Collection deferred'))

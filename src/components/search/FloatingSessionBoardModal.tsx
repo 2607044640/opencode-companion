@@ -413,7 +413,7 @@ export function FloatingSessionBoardModal({ sessions, projects, initialSelectedP
           <div className="sb-help-item"><kbd>Ctrl+点击</kbd><span>{zh ? '悬浮快速预览' : 'Preview session'}</span></div>
           <div className="sb-help-item"><kbd>单击</kbd><span>{zh ? '直接进入会话' : 'Open chat'}</span></div>
           <div className="sb-help-item"><kbd>拖拽</kbd><span>{zh ? '跨组 / 跨列自由分类' : 'Drag to arrange'}</span></div>
-          <div className="sb-help-item"><kbd>Ctrl+Shift+A</kbd><span>{zh ? '切换看板' : 'Toggle board'}</span></div>
+          <div className="sb-help-item"><kbd>Ctrl+Shift+S</kbd><span>{zh ? '切换看板' : 'Toggle board'}</span></div>
           <div className="sb-help-item"><kbd>Esc</kbd><span>{zh ? '关闭看板' : 'Close'}</span></div>
         </div>
       </div>

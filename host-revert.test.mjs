@@ -5,7 +5,12 @@ import path from 'node:path'
 import os from 'node:os'
 import { Readable } from 'node:stream'
 import { pathToFileURL } from 'node:url'
-import { createRevertService, handleRevertApi } from './host-revert.mjs'
+import {
+  checkDaemonStandbyProbe,
+  createRevertService,
+  handleRevertApi,
+  resolveRecorderPluginPath,
+} from './host-revert.mjs'
 
 const core = await import(pathToFileURL(process.env.REVERT_CORE_DIR ||
   (process.platform === 'win32' ? 'C:/AICore/opencode-jail/revert-core/index.mjs' : '/home/developer/projects/AICore/opencode-jail/revert-core/index.mjs')).href)
@@ -398,4 +403,153 @@ test('status caches journal line counts across polls, updates on change, and han
   assert.equal(offlineStatus.recorder.alive, false)
   assert.equal(offlineStatus.recorder.standby, false)
   assert.equal(offlineStatus.recorder.state, 'offline')
+})
+
+test('dual-mode standby probe checks active mode plugin path and probes /api/info with V1 404 fallback', async () => {
+  assert.equal(
+    resolveRecorderPluginPath({ mode: 'windows', platform: 'win32', homedir: 'C:\\Users\\demo' }),
+    'C:\\Users\\demo\\.config\\opencode-win\\plugins\\revert-recorder.js',
+  )
+  assert.equal(
+    resolveRecorderPluginPath({ mode: 'linux', platform: 'win32', homedir: 'C:\\Users\\demo' }),
+    'C:/AICore/opencode-jail/plugins/revert-recorder.js',
+  )
+
+  const seenUrls = []
+  const okV2 = await checkDaemonStandbyProbe({
+    mode: 'windows',
+    baseUrl: 'http://127.0.0.1:5002',
+    authHeader: 'Basic dGVzdA==',
+    platform: 'win32',
+    homedir: 'C:\\Users\\demo',
+    existsSync: (p) => p.endsWith('opencode-win\\plugins\\revert-recorder.js'),
+    fetchImpl: async (url) => {
+      seenUrls.push(url)
+      return { ok: true, status: 200 }
+    },
+  })
+  assert.equal(okV2, true)
+  assert.deepEqual(seenUrls, ['http://127.0.0.1:5002/api/info'])
+
+  const missingPlugin = await checkDaemonStandbyProbe({
+    mode: 'windows',
+    baseUrl: 'http://127.0.0.1:5002',
+    existsSync: () => false,
+    fetchImpl: async () => { throw new Error('should not fetch when plugin missing') },
+  })
+  assert.equal(missingPlugin, false)
+
+  const fallbackUrls = []
+  const okLegacy = await checkDaemonStandbyProbe({
+    mode: 'linux',
+    baseUrl: 'http://127.0.0.1:5001',
+    existsSync: () => true,
+    fetchImpl: async (url) => {
+      fallbackUrls.push(url)
+      if (url.endsWith('/api/info')) return { ok: false, status: 404 }
+      return { ok: true, status: 200 }
+    },
+  })
+  assert.equal(okLegacy, true)
+  assert.deepEqual(fallbackUrls, ['http://127.0.0.1:5001/api/info', 'http://127.0.0.1:5001/global/health'])
+})
+
+test('status does not treat a fresh heartbeat from the inactive backend mode as active', async t => {
+  let activeMode = 'linux'
+  let standbyModeSeen = null
+  let standbyOk = true
+  const f = fixture(t, {
+    getBackendMode: () => activeMode,
+    checkDaemonStandby: async (mode) => {
+      standbyModeSeen = mode
+      return standbyOk
+    },
+  })
+  fs.writeFileSync(path.join(f.root, 'heartbeat.json'), JSON.stringify({
+    ts: Date.now(),
+    version: 2,
+    mode: 'linux',
+    mounts: [],
+  }))
+
+  const linuxActive = await f.service.status()
+  assert.equal(linuxActive.recorder.state, 'active')
+  assert.equal(linuxActive.recorder.mode, 'linux')
+  assert.equal(linuxActive.recorder.heartbeatMode, 'linux')
+
+  // Switching to windows while heartbeat.json still holds a fresh linux heartbeat must probe windows standby
+  activeMode = 'windows'
+  const winStandby = await f.service.status()
+  assert.equal(standbyModeSeen, 'windows')
+  assert.equal(winStandby.recorder.state, 'standby')
+  assert.equal(winStandby.recorder.alive, true)
+  assert.equal(winStandby.recorder.mode, 'windows')
+  assert.equal(winStandby.recorder.heartbeatMode, 'linux')
+
+  standbyOk = false
+  const winOffline = await f.service.status()
+  assert.equal(winOffline.recorder.state, 'offline')
+  assert.equal(winOffline.recorder.alive, false)
+})
+
+test('end-to-end Windows V2 recorder hooks integrate with host-revert preview, apply, and redo', async t => {
+  if (process.platform !== 'win32') return
+  const recorderMod = await import(pathToFileURL('C:/AICore/opencode-jail/revert-core/recorder.mjs').href)
+  const scratchBase = path.resolve('C:\\APISpace\\temp\\host-revert-e2e')
+  fs.mkdirSync(scratchBase, { recursive: true })
+  const dir = fs.mkdtempSync(path.join(scratchBase, 'win-'))
+  t.after(() => { try { fs.rmSync(dir, { recursive: true, force: true }) } catch {} })
+
+  const store = path.join(dir, 'store')
+  const targetFile = path.join(dir, 'demo.txt')
+  fs.writeFileSync(targetFile, 'original-win\r\n')
+
+  const hooks = {}
+  const dispose = await recorderMod.setupRecorder({
+    location: { directory: dir },
+    tool: {
+      hook: async (name, cb) => {
+        hooks[name] = cb
+        return { dispose: async () => {} }
+      },
+    },
+    event: { subscribe: async function* () {} },
+  }, { root: store, mode: 'windows', noTimer: true })
+  t.after(async () => { await dispose?.() })
+
+  const beforeTs = Date.now() - 10
+  await hooks['execute.before']({
+    sessionID: 'win-e2e-s1',
+    id: 'call-win-1',
+    tool: 'edit',
+    input: { filePath: targetFile },
+  })
+  fs.writeFileSync(targetFile, 'edited-by-ai\r\n')
+  await hooks['execute.after']({ sessionID: 'win-e2e-s1', id: 'call-win-1' })
+
+  // Use production-like createRevertService (NO fixtureRoot!) so real heartbeat mounts + windowsPath + physicalPath run
+  const service = createRevertService({
+    root: store,
+    core,
+    safeDelete: file => fs.renameSync(file, `${file}.recycled`),
+    getBackendMode: () => 'windows',
+  })
+
+  const status = await service.status()
+  assert.equal(status.recorder.alive, true)
+  assert.equal(status.recorder.state, 'active')
+  assert.equal(status.recorder.mode, 'windows')
+  assert.ok(status.mounts.includes('C:\\'))
+
+  const plan = await service.preview({ sessionIds: ['win-e2e-s1'], since: beforeTs })
+  assert.equal(plan.files.length, 1)
+  assert.equal(plan.files[0].status, 'ready')
+
+  const applied = await service.apply({ sessionIds: ['win-e2e-s1'], since: beforeTs, planId: plan.planId })
+  assert.equal(applied.ok, true)
+  assert.equal(fs.readFileSync(targetFile, 'utf8'), 'original-win\r\n')
+
+  const redone = await service.redo({ sessionIds: ['win-e2e-s1'] })
+  assert.equal(redone.ok, true)
+  assert.equal(fs.readFileSync(targetFile, 'utf8'), 'edited-by-ai\r\n')
 })

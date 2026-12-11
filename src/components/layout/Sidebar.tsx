@@ -75,10 +75,21 @@ import {
   getVisibleSessions,
   calculateNextLimit,
 } from '../../utils/sidebar-helpers'
-import { isSessionUnread, markSessionUnread, markSessionRead } from '../../utils/session-unread'
+import { isSessionUnread, markSessionUnread, markSessionRead, markAllSessionsRead } from '../../utils/session-unread'
 import { isProjectSelected } from '../../utils/app-helpers'
 import type { BackendMode } from '../../utils/backend-mode'
 import { BackendModeToggle } from './BackendModeToggle'
+import { SidebarOptionsMenu } from './SidebarOptionsMenu'
+import {
+  filterSidebarSessions,
+  getSidebarViewOptions,
+  hasActiveSidebarViewFilter,
+  saveSidebarViewOptions,
+  sortSidebarSessions,
+  SIDEBAR_VIEW_OPTIONS_EVENT,
+  SIDEBAR_VIEW_OPTIONS_STORAGE_KEY,
+  type SidebarViewOptions,
+} from './sidebar-view-options'
 
 interface SidebarProps {
   isOpen?: boolean
@@ -269,20 +280,45 @@ export function Sidebar({
         setPinnedIds(getPinnedSessionIds())
       } else if (e.key === 'opencode_archived_sessions') {
         setArchivedIds(getArchivedSessionIds())
+      } else if (e.key === SIDEBAR_VIEW_OPTIONS_STORAGE_KEY) {
+        setViewOptions(getSidebarViewOptions())
       }
     }
     const handlePinnedUpdate = () => setPinnedIds(getPinnedSessionIds())
     const handleArchivedUpdate = () => setArchivedIds(getArchivedSessionIds())
+    const handleViewOptionsUpdate = () => setViewOptions(getSidebarViewOptions())
 
     window.addEventListener('storage', handleStorage)
     window.addEventListener('opencode_pinned_sessions_updated', handlePinnedUpdate)
     window.addEventListener('opencode_archived_sessions_updated', handleArchivedUpdate)
+    window.addEventListener(SIDEBAR_VIEW_OPTIONS_EVENT, handleViewOptionsUpdate)
     return () => {
       window.removeEventListener('storage', handleStorage)
       window.removeEventListener('opencode_pinned_sessions_updated', handlePinnedUpdate)
       window.removeEventListener('opencode_archived_sessions_updated', handleArchivedUpdate)
+      window.removeEventListener(SIDEBAR_VIEW_OPTIONS_EVENT, handleViewOptionsUpdate)
     }
   }, [])
+
+  const [viewOptions, setViewOptions] = useState<SidebarViewOptions>(() => getSidebarViewOptions())
+  const [isViewOptionsOpen, setIsViewOptionsOpen] = useState(false)
+  const viewOptionsBtnRef = useRef<HTMLButtonElement | null>(null)
+
+  const handleChangeViewOptions = (next: SidebarViewOptions) => {
+    setViewOptions(saveSidebarViewOptions(next))
+  }
+
+  const handleMarkAllRead = () => {
+    markAllSessionsRead()
+    window.dispatchEvent(
+      new CustomEvent('opencode:toast', {
+        detail: {
+          message: isZh ? '已将全部会话标为已读' : 'Marked all conversations as read',
+          duration: 1800,
+        },
+      })
+    )
+  }
 
   // Accordion expansion state for project folders (default all open)
   const [expandedProjects, setExpandedProjects] = useState<Record<string, boolean>>(() => {
@@ -338,9 +374,13 @@ export function Sidebar({
     return map
   }, [sessions])
 
-  // Pinned sessions list (strictly excluding archived; filtered by search query if any)
+  // Pinned sessions list (strictly excluding archived; respects onlyUnread and searchQuery)
   const pinnedSessions = useMemo(() => {
-    const list = getVisiblePinnedSessions(sessions, pinnedIds, archivedIds)
+    let list = getVisiblePinnedSessions(sessions, pinnedIds, archivedIds)
+    if (viewOptions.onlyUnread) {
+      const unreadSet = new Set(unreadSessionIds || [])
+      list = list.filter((s) => unreadSet.has(s.id))
+    }
     if (!searchQuery.trim()) return list
     const q = searchQuery.toLowerCase()
     return list.filter(
@@ -348,61 +388,62 @@ export function Sidebar({
         (s.title || '').toLowerCase().includes(q) ||
         s.id.toLowerCase().includes(q)
     )
-  }, [sessions, pinnedIds, archivedIds, searchQuery])
+  }, [sessions, pinnedIds, archivedIds, unreadSessionIds, viewOptions.onlyUnread, searchQuery])
 
-  // Archived sessions list
-  const archivedSessions = useMemo(() => {
-    return archivedIds
-      .map((id) => sessionMap.get(id))
-      .filter((s): s is Session => Boolean(s))
-  }, [archivedIds, sessionMap])
-
-  // Filter sessions by search query if any (strictly excluding archived and unpromoted side questions)
+  // Filter sessions by viewOptions (archivedOnly hides archived by default!) and search query
   const filteredSessions = useMemo(() => {
-    const activeNonArchived = sessions.filter(
-      (s) => !archivedIds.includes(s.id) && !isUnpromotedSideQuestionSession(s) && !isSwarmWorkerSession(s)
+    const base = sessions.filter(
+      (s) => !isUnpromotedSideQuestionSession(s) && !isSwarmWorkerSession(s)
     )
-    if (!searchQuery.trim()) return activeNonArchived
+    const scoped = filterSidebarSessions(
+      base,
+      viewOptions,
+      archivedIds,
+      unreadSessionIds || []
+    )
+    if (!searchQuery.trim()) return scoped
     const q = searchQuery.toLowerCase()
-    return activeNonArchived.filter(
+    return scoped.filter(
       (s) =>
         (s.title || '').toLowerCase().includes(q) ||
         s.id.toLowerCase().includes(q)
     )
-  }, [sessions, archivedIds, searchQuery])
+  }, [sessions, viewOptions, archivedIds, unreadSessionIds, searchQuery])
 
-  // Sessions for project folders in accordion: strictly exclude pinned sessions so pinned sessions are not duplicated
+  // Sessions for project folders in accordion: exclude pinned sessions so pinned sessions are not duplicated
   const unpinnedFilteredSessions = useMemo(() => {
     const pinnedSet = new Set(pinnedIds)
     return filteredSessions.filter((s) => !pinnedSet.has(s.id))
   }, [filteredSessions, pinnedIds])
 
-  // Map sessions into projects (strictly unpinned sessions, sorted by latest activity descending)
+  const flatSortedSessions = useMemo(() => {
+    return sortSidebarSessions(unpinnedFilteredSessions, viewOptions.sortBy)
+  }, [unpinnedFilteredSessions, viewOptions.sortBy])
+
+  // Map sessions into projects (sorted according to viewOptions.sortBy)
   const projectSessionsMap = useMemo(() => {
     const map = new Map<string, Session[]>()
     canonicalProjects.forEach((proj) => {
       const matched = unpinnedFilteredSessions.filter((sess) =>
         doesSessionBelongToProject(sess, proj)
       )
-      // Sort sessions within project by timestamp descending
-      matched.sort((a, b) => {
-        const timeA = a.time?.updated || a.time?.created || 0
-        const timeB = b.time?.updated || b.time?.created || 0
-        return timeB - timeA
-      })
-      map.set(proj.id, matched)
+      map.set(proj.id, sortSidebarSessions(matched, viewOptions.sortBy))
     })
     return map
-  }, [canonicalProjects, unpinnedFilteredSessions])
+  }, [canonicalProjects, unpinnedFilteredSessions, viewOptions.sortBy])
 
-  // Sort project folders by the timestamp of their latest visible unpinned session (descending)
+  // Sort project folders by latest activity; hide empty folders in Archived Only / Only Unread views
   const sortedCanonicalProjects = useMemo(() => {
-    return sortProjectsByLatestActivity<Project, Session>(
+    const sorted = sortProjectsByLatestActivity<Project, Session>(
       canonicalProjects,
       projectSessionsMap,
       (p) => matchCanonicalWorkspace(p.worktree, p.name)?.name || getProjectDisplayName(p)
     )
-  }, [canonicalProjects, projectSessionsMap])
+    if (viewOptions.archivedOnly || viewOptions.onlyUnread) {
+      return sorted.filter((proj) => (projectSessionsMap.get(proj.id) || []).length > 0)
+    }
+    return sorted
+  }, [canonicalProjects, projectSessionsMap, viewOptions.archivedOnly, viewOptions.onlyUnread])
 
   useEffect(() => {
     setEditingSessionId(null)
@@ -502,7 +543,7 @@ export function Sidebar({
             </button>
             <button type="button" onClick={onOpenSessionBoard}
               className="p-2 rounded-md text-[#8b949e] hover:text-sky-400 hover:bg-[#1f232b]"
-              title={isZh ? '会话整理看板 (Ctrl+Shift+A)' : 'Session board (Ctrl+Shift+A)'} aria-label={isZh ? '会话整理看板' : 'Session board'}>
+              title={isZh ? '会话整理看板 (Ctrl+Shift+S)' : 'Session board (Ctrl+Shift+S)'} aria-label={isZh ? '会话整理看板' : 'Session board'}>
               <Columns3 className="w-4 h-4" />
             </button>
 
@@ -737,7 +778,7 @@ export function Sidebar({
 
           <button type="button" onClick={onOpenSessionBoard}
             className="p-1.5 rounded-md text-[#8b949e] hover:text-sky-400 hover:bg-[#1f232b] transition-colors"
-            title={isZh ? '会话整理看板 (Ctrl+Shift+A)' : 'Session board (Ctrl+Shift+A)'} aria-label={isZh ? '会话整理看板' : 'Session board'}>
+            title={isZh ? '会话整理看板 (Ctrl+Shift+S)' : 'Session board (Ctrl+Shift+S)'} aria-label={isZh ? '会话整理看板' : 'Session board'}>
             <Columns3 className="w-4 h-4" />
           </button>
 
@@ -936,11 +977,15 @@ export function Sidebar({
                         ) : (
                           <>
                             <SessionTrailingIndicator
-                              isRunning={Boolean(busySessionIds?.includes(session.id))}
-                              isUnread={isSessionUnread(session.id, unreadSessionIds || [])}
+                              isRunning={viewOptions.showStatusDots && Boolean(busySessionIds?.includes(session.id))}
+                              isUnread={viewOptions.showStatusDots && isSessionUnread(session.id, unreadSessionIds || [])}
                               runningTitle={isZh ? '正在进行中…' : 'In progress…'}
                               unreadTitle={isZh ? '新消息未读' : 'Unread'}
-                              fallback={<span className="text-[10px] text-zinc-500 font-mono">{timeLabel}</span>}
+                              fallback={
+                                viewOptions.showTimestamps ? (
+                                  <span className="text-[10px] text-zinc-500 font-mono">{timeLabel}</span>
+                                ) : null
+                              }
                             />
                             <button
                               type="button"
@@ -974,352 +1019,164 @@ export function Sidebar({
           </div>
         )}
 
-        {/* Projects Tree Section (可展开和伸缩，图2 & 图3) */}
+        {/* Projects / Conversations Section */}
         <div className="space-y-2">
           <div className="flex items-center justify-between px-2 py-1 text-[11px] font-semibold text-[#8b949e] uppercase tracking-wider">
-            <span className="flex items-center gap-1.5">
-              <Folder className="w-3.5 h-3.5 text-zinc-400" />
-              {isZh ? '工程列表' : 'Projects'}
+            <span className="flex items-center gap-1.5 min-w-0">
+              <Folder className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+              <span className="truncate">
+                {viewOptions.groupBy === 'flat'
+                  ? viewOptions.archivedOnly
+                    ? isZh ? '会话列表 (已归档)' : 'Conversations (Archived)'
+                    : isZh ? '会话列表' : 'Conversations'
+                  : viewOptions.archivedOnly
+                    ? isZh ? '工程列表 (已归档)' : 'Projects (Archived)'
+                    : isZh ? '工程列表' : 'Projects'}
+              </span>
             </span>
-            <div className="flex items-center gap-1 text-zinc-500">
+            <div className="flex items-center gap-1 text-zinc-500 shrink-0">
               <button
+                ref={viewOptionsBtnRef}
                 type="button"
-                onClick={() => onSelectProject(null)}
-                className="p-1 hover:text-zinc-200 transition-colors"
-                title={isZh ? '全部项目' : 'All Projects'}
+                onClick={() => setIsViewOptionsOpen((prev) => !prev)}
+                className={`relative p-1 rounded transition-colors cursor-pointer ${
+                  isViewOptionsOpen || hasActiveSidebarViewFilter(viewOptions)
+                    ? 'text-zinc-100 bg-white/[0.08]'
+                    : 'hover:text-zinc-200 hover:bg-white/[0.04]'
+                }`}
+                title={isZh ? '分组、排序与归档筛选' : 'Group, sort & archive filters'}
               >
                 <SlidersHorizontal className="w-3 h-3" />
+                {hasActiveSidebarViewFilter(viewOptions) && (
+                  <span className="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-sky-400" />
+                )}
               </button>
+              <SidebarOptionsMenu
+                isOpen={isViewOptionsOpen}
+                anchorEl={viewOptionsBtnRef.current}
+                options={viewOptions}
+                isZh={isZh}
+                onChangeOptions={handleChangeViewOptions}
+                onMarkAllRead={handleMarkAllRead}
+                onClose={() => setIsViewOptionsOpen(false)}
+              />
             </div>
           </div>
 
-          {/* Project Folders Accordion (sorted dynamically by latest unpinned session) */}
-          <div className="space-y-1.5">
-            {sortedCanonicalProjects.map((proj) => {
-              const canonical = matchCanonicalWorkspace(proj.worktree, proj.name)
-              const projName = canonical?.name || getProjectDisplayName(proj)
-              const isExpanded = expandedProjects[proj.id] ?? true
-              const projSessions = projectSessionsMap.get(proj.id) || []
-              const isSelectedProject = isProjectSelected(proj, selectedProjectId)
+          {(() => {
+            const renderSidebarSessionRow = (session: Session, showProjectBadge = false) => {
+              const isActive = activeSessionId === session.id
+              const isPinned = isSessionPinned(session.id, pinnedIds)
+              const timeLabel = formatCompactTime(session.time?.updated || session.time?.created)
+              const isEditing = editingSessionId === session.id
+              const isArchivedRow = viewOptions.archivedOnly
+              const subtitleParts: string[] = []
+              if (showProjectBadge) {
+                subtitleParts.push(getSessionProjectName(session))
+              }
+              if (viewOptions.showWorktreeSubtitle && session.directory) {
+                const parts = session.directory.replace(/\\/g, '/').split('/').filter(Boolean)
+                const shortDir = parts.slice(-2).join('/')
+                if (shortDir) subtitleParts.push(shortDir)
+              }
+              const subtitleText = subtitleParts.join(' · ')
 
               return (
-                <div key={proj.id} className="rounded-lg overflow-hidden">
-                  {/* Folder Header Row */}
-                  <div
-                    onClick={() => {
-                      toggleProjectExpand(proj.id)
-                      onSelectProject(proj.id)
-                    }}
-                    className={`group flex items-center justify-between px-2 py-1.5 rounded-md text-xs font-medium cursor-pointer transition-colors ${
-                      isSelectedProject
-                        ? 'bg-[#1a1d24] text-white'
-                        : 'text-[#8b949e] hover:bg-[#14161b] hover:text-[#e6edf3]'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      {isExpanded ? (
-                        <ChevronDown className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
-                      ) : (
-                        <ChevronRight className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
-                      )}
-                      <Folder className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-                      <span className="truncate">{projName}</span>
-                      {projSessions.some((s) => busySessionIds?.includes(s.id)) ? (
-                        <AntigravityRunningIndicator title={isZh ? '该工程下有正在运行的会话' : 'Sessions running in project'} />
-                      ) : projSessions.some((s) => isSessionUnread(s.id, unreadSessionIds || [])) ? (
-                        <SessionUnreadDot
-                          className="w-1.5 h-1.5 shadow-[0_0_6px_#3b82f6]"
-                          title={isZh ? '包含未读会话' : 'Contains unread session'}
-                        />
-                      ) : null}
-                    </div>
-
-                    {/* Right Hover Actions on Project Header */}
-                    <div className="flex items-center gap-1 shrink-0">
-                      <span className="text-[10px] text-zinc-600 font-mono mr-1">
-                        {projSessions.length}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          onNewSession(proj.worktree)
-                        }}
-                        className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-zinc-700/60 text-zinc-400 hover:text-white transition-opacity"
-                        title={isZh ? `在 ${projName} 中新建对话` : `New session in ${projName}`}
-                      >
-                        <Plus className="w-3 h-3" />
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Expanded Nested Sessions (图3) */}
-                  {isExpanded && (
-                    <div className="pl-5 pr-1 py-1 space-y-1 border-l border-zinc-800/60 ml-3.5 mt-0.5">
-                      {projSessions.length === 0 ? (
-                        <div className="py-2 text-[11px] text-zinc-600 italic">
-                          {isZh ? '暂无会话' : 'No sessions'}
-                        </div>
-                      ) : (
-                        (() => {
-                          const currentLimit = folderLimits[proj.id] ?? DEFAULT_FOLDER_LIMIT
-                          const { visibleItems, hasMore, remaining, nextStep } = getVisibleSessions(
-                            projSessions,
-                            currentLimit
-                          )
-
-                          return (
-                            <>
-                              {visibleItems.map((session) => {
-                                const isActive = activeSessionId === session.id
-                          const isPinned = isSessionPinned(session.id, pinnedIds)
-                          const timeLabel = formatCompactTime(session.time?.updated || session.time?.created)
-                          const isEditing = editingSessionId === session.id
-
-                          return (
-                            <div
-                              key={session.id}
-                              onClick={(e) => {
-                                if (e.ctrlKey || e.metaKey) {
-                                  e.preventDefault()
-                                  e.stopPropagation()
-                                  setPreviewTarget({ session, mouseX: e.clientX, mouseY: e.clientY })
-                                  return
-                                }
-                                if (isActive) {
-                                  setEditingSessionId(session.id)
-                                  setEditingTitle(session.title || '')
-                                } else {
-                                  onSelectSession(session.id)
-                                }
-                              }}
-                              onContextMenu={(e) => {
-                                e.preventDefault()
-                                e.stopPropagation()
-                                setContextMenu({
-                                  sessionId: session.id,
-                                  title: (session.title && session.title.trim()) || (isZh ? '未命名会话' : 'Untitled session'),
-                                  x: e.clientX,
-                                  y: e.clientY,
-                                })
-                              }}
-                              className={`group relative flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md text-xs cursor-pointer transition-all ${
-                                isActive
-                                  ? 'bg-[#1f202b] text-white border border-transparent font-medium'
-                                  : 'text-[#8b949e] hover:bg-[#15181e] hover:text-[#c9d1d9] border border-transparent'
-                              }`}
-                            >
-                              {/* Title */}
-                              <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                                {isEditing ? (
-                                  <input
-                                    type="text"
-                                    value={editingTitle}
-                                    onChange={(e) => setEditingTitle(e.target.value)}
-                                    onKeyDown={(e) => {
-                                      if (e.nativeEvent.isComposing || e.keyCode === 229) return
-                                      if (e.key === 'Enter') {
-                                        e.preventDefault()
-                                        e.stopPropagation()
-                                        handleCommitTitle()
-                                      } else if (e.key === 'Escape') {
-                                        e.preventDefault()
-                                        e.stopPropagation()
-                                        setEditingSessionId(null)
-                                      }
-                                    }}
-                                    onBlur={handleCommitTitle}
-                                    onClick={(e) => e.stopPropagation()}
-                                    onMouseDown={(e) => e.stopPropagation()}
-                                    autoFocus
-                                    className="bg-[#14171d] text-[#f0f6fc] border border-zinc-600 focus:border-sky-400 rounded px-1.5 py-0.5 text-xs outline-none flex-1 min-w-0 focus:ring-1 focus:ring-sky-400/30"
-                                  />
-                                ) : (
-                                  <span
-                                    className="truncate text-left"
-                                    title={(session.title && session.title.trim()) || (isZh ? '未命名会话' : 'Untitled session')}
-                                  >
-                                    {(session.title && session.title.trim()) || (isZh ? '未命名会话' : 'Untitled session')}
-                                  </span>
-                                )}
-                              </div>
-
-                              {/* Right: Running indicator / Unread blue dot / Timestamp / Action buttons */}
-                              <div className="flex items-center gap-1 shrink-0">
-                                <SessionTrailingIndicator
-                                  isRunning={Boolean(busySessionIds?.includes(session.id))}
-                                  isUnread={isSessionUnread(session.id, unreadSessionIds || [])}
-                                  runningTitle={isZh ? '正在进行中…' : 'In progress…'}
-                                  unreadTitle={isZh ? '新消息未读' : 'Unread'}
-                                  fallback={
-                                    <span className={`text-[10px] text-zinc-500 font-mono ${isPinned ? 'hidden' : 'group-hover:hidden'}`}>
-                                      {timeLabel}
-                                    </span>
-                                  }
-                                />
-
-                                {/* Pin button on the right (📌) */}
-                                <button
-                                  type="button"
-                                  onClick={(e) => handleTogglePin(session.id, e)}
-                                  className={`p-0.5 rounded transition-all cursor-pointer ${
-                                    isPinned
-                                      ? 'text-zinc-300 opacity-100'
-                                      : 'opacity-0 group-hover:opacity-100 text-zinc-500 hover:text-zinc-200'
-                                  }`}
-                                  title={isPinned ? (isZh ? '取消置顶' : 'Unpin') : (isZh ? '置顶此会话' : 'Pin session')}
-                                >
-                                  <Pin className={`w-3 h-3 ${isPinned ? 'fill-zinc-300' : ''}`} />
-                                </button>
-
-                                {/* Archive button on hover */}
-                                <button
-                                  type="button"
-                                  onClick={(e) => handleArchive(session.id, e)}
-                                  className="opacity-0 group-hover:opacity-100 p-0.5 rounded text-zinc-500 hover:text-zinc-200 transition-opacity cursor-pointer"
-                                  title={isZh ? '归档会话' : 'Archive session'}
-                                >
-                                  <Archive className="w-3 h-3" />
-                                </button>
-
-                                {/* More options button (...) */}
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation()
-                                    setContextMenu({
-                                      sessionId: session.id,
-                                      title: session.title || (isZh ? '未命名会话' : 'Untitled session'),
-                                      x: e.clientX,
-                                      y: e.clientY,
-                                    })
-                                  }}
-                                  className="opacity-0 group-hover:opacity-100 p-0.5 rounded text-zinc-500 hover:text-white transition-opacity"
-                                  title={isZh ? '更多操作' : 'More options'}
-                                >
-                                  <MoreHorizontal className="w-3 h-3" />
-                                </button>
-                              </div>
-                            </div>
-                          )
-                        })}
-
-                        {/* See more button at the very bottom (default 7, +5 per click) */}
-                        {hasMore && (
-                          <button
-                            type="button"
-                            onClick={(e) => handleSeeMore(proj.id, e)}
-                            className="w-full flex items-center justify-between px-2.5 py-1.5 mt-1 rounded text-[11px] font-medium text-zinc-400 hover:text-zinc-200 bg-[#161922]/60 hover:bg-[#1f2430] border border-zinc-800/50 hover:border-zinc-700/80 transition-all cursor-pointer group"
-                            title={
-                              isZh
-                                ? `点击展开更多会话 (加载 +${nextStep} 个，还剩 ${remaining} 个)`
-                                : `Click to see more sessions (+${nextStep}, ${remaining} left)`
-                            }
-                          >
-                            <div className="flex items-center gap-1.5">
-                              <ChevronDown className="w-3 h-3 text-zinc-500 group-hover:text-zinc-300 transition-transform group-hover:translate-y-0.5" />
-                              <span>{isZh ? '查看更多 (See more)' : 'See more'}</span>
-                              <span className="text-[10px] text-zinc-500 font-mono">
-                                (+{nextStep})
-                              </span>
-                            </div>
-                            <span className="text-[10px] text-zinc-500 font-mono group-hover:text-zinc-400">
-                              {remaining} {isZh ? '个未显示' : 'left'}
-                            </span>
-                          </button>
-                        )}
-                      </>
-                    )
-                  })()
-                )}
-                    </div>
-                  )}
-                </div>
-              )
-            })}
-          </div>
-        </div>
-
-        {/* Archived Conversations Section */}
-        {archivedSessions.length > 0 && (
-          <div className="space-y-1.5 pt-2 border-t border-zinc-800/60 mt-2">
-            <div
-              onClick={() => toggleProjectExpand('_archived')}
-              className="group flex items-center justify-between px-2 py-1.5 rounded-md text-xs font-medium cursor-pointer text-[#8b949e] hover:bg-[#14161b] hover:text-[#e6edf3] transition-colors"
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                {expandedProjects._archived ? (
-                  <ChevronDown className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
-                ) : (
-                  <ChevronRight className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
-                )}
-                <Archive className="w-3.5 h-3.5 text-sky-400/80 shrink-0" />
-                <span className="truncate">{isZh ? '已归档会话' : 'Archived Conversations'}</span>
-              </div>
-              <span className="text-[10px] text-zinc-600 font-mono">
-                {archivedSessions.length}
-              </span>
-            </div>
-
-            {expandedProjects._archived && (
-              <div className="pl-5 pr-1 py-1 space-y-1 border-l border-sky-900/40 ml-3.5 mt-0.5">
-                {(() => {
-                  const currentLimit = folderLimits['_archived'] ?? DEFAULT_FOLDER_LIMIT
-                  const { visibleItems, hasMore, remaining, nextStep } = getVisibleSessions(
-                    archivedSessions,
-                    currentLimit
-                  )
-
-                  return (
-                    <>
-                      {visibleItems.map((session) => {
-                        const isActive = activeSessionId === session.id
-                  const timeLabel = formatCompactTime(session.time?.updated || session.time?.created)
-
-                  return (
-                    <div
-                      key={`archived-${session.id}`}
-                      onClick={(e) => {
-                      if (e.ctrlKey || e.metaKey) {
-                        e.preventDefault()
-                        e.stopPropagation()
-                        setPreviewTarget({ session, mouseX: e.clientX, mouseY: e.clientY })
-                        return
-                      }
+                <div
+                  key={`${isArchivedRow ? 'arch-' : ''}${session.id}`}
+                  onClick={(e) => {
+                    if (e.ctrlKey || e.metaKey) {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      setPreviewTarget({ session, mouseX: e.clientX, mouseY: e.clientY })
+                      return
+                    }
+                    if (isActive && !isArchivedRow) {
+                      setEditingSessionId(session.id)
+                      setEditingTitle(session.title || '')
+                    } else {
                       onSelectSession(session.id)
-                    }}
-                      onContextMenu={(e) => {
-                        e.preventDefault()
-                        e.stopPropagation()
-                        setContextMenu({
-                          sessionId: session.id,
-                          title: (session.title && session.title.trim()) || (isZh ? '未命名会话' : 'Untitled session'),
-                          x: e.clientX,
-                          y: e.clientY,
-                        })
-                      }}
-                      className={`group relative flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md text-xs cursor-pointer transition-all ${
-                        isActive
-                          ? 'bg-[#151922] text-sky-200 border border-sky-500/40 font-medium'
-                          : 'text-zinc-500 hover:bg-[#15181e] hover:text-zinc-300 border border-transparent'
-                      }`}
-                    >
-                      <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                        <Archive className="w-3 h-3 text-sky-500/60 shrink-0" />
+                    }
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    setContextMenu({
+                      sessionId: session.id,
+                      title: (session.title && session.title.trim()) || (isZh ? '未命名会话' : 'Untitled session'),
+                      x: e.clientX,
+                      y: e.clientY,
+                    })
+                  }}
+                  className={`group relative flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md text-xs cursor-pointer transition-all ${
+                    isActive
+                      ? 'bg-[#1f202b] text-white border border-transparent font-medium'
+                      : isArchivedRow
+                        ? 'text-zinc-400 hover:bg-[#15181e] hover:text-zinc-200 border border-transparent'
+                        : 'text-[#8b949e] hover:bg-[#15181e] hover:text-[#c9d1d9] border border-transparent'
+                  }`}
+                >
+                  <div className="min-w-0 flex-1 flex flex-col">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      {isArchivedRow && (
+                        <Archive className="w-3 h-3 text-sky-500/70 shrink-0" />
+                      )}
+                      {isEditing ? (
+                        <input
+                          type="text"
+                          value={editingTitle}
+                          onChange={(e) => setEditingTitle(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                            if (e.key === 'Enter') {
+                              e.preventDefault()
+                              e.stopPropagation()
+                              handleCommitTitle()
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault()
+                              e.stopPropagation()
+                              setEditingSessionId(null)
+                            }
+                          }}
+                          onBlur={handleCommitTitle}
+                          onClick={(e) => e.stopPropagation()}
+                          onMouseDown={(e) => e.stopPropagation()}
+                          autoFocus
+                          className="bg-[#14171d] text-[#f0f6fc] border border-zinc-600 focus:border-sky-400 rounded px-1.5 py-0.5 text-xs outline-none flex-1 min-w-0 focus:ring-1 focus:ring-sky-400/30"
+                        />
+                      ) : (
                         <span
                           className="truncate text-left"
                           title={(session.title && session.title.trim()) || (isZh ? '未命名会话' : 'Untitled session')}
                         >
                           {(session.title && session.title.trim()) || (isZh ? '未命名会话' : 'Untitled session')}
                         </span>
-                      </div>
+                      )}
+                    </div>
+                    {subtitleText && (
+                      <span className="text-[10px] text-zinc-500 font-mono truncate mt-0.5">
+                        {subtitleText}
+                      </span>
+                    )}
+                  </div>
 
-                      <div className="flex items-center gap-1 shrink-0">
-                        <span className="text-[10px] text-zinc-600 font-mono group-hover:hidden">
-                          {timeLabel}
-                        </span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <SessionTrailingIndicator
+                      isRunning={viewOptions.showStatusDots && Boolean(busySessionIds?.includes(session.id))}
+                      isUnread={viewOptions.showStatusDots && isSessionUnread(session.id, unreadSessionIds || [])}
+                      runningTitle={isZh ? '正在进行中…' : 'In progress…'}
+                      unreadTitle={isZh ? '新消息未读' : 'Unread'}
+                      fallback={
+                        viewOptions.showTimestamps ? (
+                          <span className={`text-[10px] text-zinc-500 font-mono ${!isArchivedRow && isPinned ? 'hidden' : 'group-hover:hidden'}`}>
+                            {timeLabel}
+                          </span>
+                        ) : null
+                      }
+                    />
 
-                        {/* Unarchive Button */}
+                    {isArchivedRow ? (
+                      <>
                         <button
                           type="button"
                           onClick={(e) => handleUnarchive(session.id, e)}
@@ -1328,8 +1185,6 @@ export function Sidebar({
                         >
                           <ArchiveRestore className="w-3 h-3" />
                         </button>
-
-                        {/* Delete Permanently Button */}
                         <button
                           type="button"
                           onClick={(e) => {
@@ -1343,42 +1198,213 @@ export function Sidebar({
                         >
                           <Trash2 className="w-3 h-3" />
                         </button>
-                      </div>
-                    </div>
-                  )
-                })}
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={(e) => handleTogglePin(session.id, e)}
+                          className={`p-0.5 rounded transition-all cursor-pointer ${
+                            isPinned
+                              ? 'text-zinc-300 opacity-100'
+                              : 'opacity-0 group-hover:opacity-100 text-zinc-500 hover:text-zinc-200'
+                          }`}
+                          title={isPinned ? (isZh ? '取消置顶' : 'Unpin') : (isZh ? '置顶此会话' : 'Pin session')}
+                        >
+                          <Pin className={`w-3 h-3 ${isPinned ? 'fill-zinc-300' : ''}`} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => handleArchive(session.id, e)}
+                          className="opacity-0 group-hover:opacity-100 p-0.5 rounded text-zinc-500 hover:text-zinc-200 transition-opacity cursor-pointer"
+                          title={isZh ? '归档会话' : 'Archive session'}
+                        >
+                          <Archive className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setContextMenu({
+                              sessionId: session.id,
+                              title: session.title || (isZh ? '未命名会话' : 'Untitled session'),
+                              x: e.clientX,
+                              y: e.clientY,
+                            })
+                          }}
+                          className="opacity-0 group-hover:opacity-100 p-0.5 rounded text-zinc-500 hover:text-white transition-opacity"
+                          title={isZh ? '更多操作' : 'More options'}
+                        >
+                          <MoreHorizontal className="w-3 h-3" />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              )
+            }
 
-                {/* See more button for archived sessions */}
-                {hasMore && (
-                  <button
-                    type="button"
-                    onClick={(e) => handleSeeMore('_archived', e)}
-                    className="w-full flex items-center justify-between px-2.5 py-1.5 mt-1 rounded text-[11px] font-medium text-sky-300/80 hover:text-sky-200 bg-sky-950/20 hover:bg-sky-950/40 border border-sky-900/30 hover:border-sky-800/50 transition-all cursor-pointer group"
-                    title={
-                      isZh
-                        ? `点击展开更多归档会话 (加载 +${nextStep} 个，还剩 ${remaining} 个)`
-                        : `Click to see more archived sessions (+${nextStep}, ${remaining} left)`
-                    }
-                  >
-                    <div className="flex items-center gap-1.5">
-                      <ChevronDown className="w-3 h-3 text-sky-500/70 group-hover:text-sky-400 transition-transform group-hover:translate-y-0.5" />
-                      <span>{isZh ? '查看更多 (See more)' : 'See more'}</span>
-                      <span className="text-[10px] text-sky-500/60 font-mono">
-                        (+{nextStep})
-                      </span>
+            if (viewOptions.groupBy === 'flat') {
+              const flatLimit = folderLimits['_flat'] ?? DEFAULT_FOLDER_LIMIT
+              const { visibleItems, hasMore, remaining, nextStep } = getVisibleSessions(
+                flatSortedSessions,
+                flatLimit
+              )
+              return (
+                <div className="space-y-1 px-1">
+                  {visibleItems.length === 0 ? (
+                    <div className="py-4 text-center text-[11px] text-zinc-600 italic">
+                      {viewOptions.archivedOnly
+                        ? isZh ? '暂无已归档会话' : 'No archived conversations'
+                        : isZh ? '暂无符合条件的会话' : 'No matching conversations'}
                     </div>
-                    <span className="text-[10px] text-sky-500/60 font-mono group-hover:text-sky-400">
-                      {remaining} {isZh ? '个未显示' : 'left'}
-                    </span>
-                  </button>
+                  ) : (
+                    <>
+                      {visibleItems.map((session) => renderSidebarSessionRow(session, true))}
+                      {hasMore && (
+                        <button
+                          type="button"
+                          onClick={(e) => handleSeeMore('_flat', e)}
+                          className="w-full flex items-center justify-between px-2.5 py-1.5 mt-1 rounded text-[11px] font-medium text-zinc-400 hover:text-zinc-200 bg-[#161922]/60 hover:bg-[#1f2430] border border-zinc-800/50 hover:border-zinc-700/80 transition-all cursor-pointer group"
+                        >
+                          <div className="flex items-center gap-1.5">
+                            <ChevronDown className="w-3 h-3 text-zinc-500 group-hover:text-zinc-300" />
+                            <span>{isZh ? '查看更多 (See more)' : 'See more'}</span>
+                            <span className="text-[10px] text-zinc-500 font-mono">(+{nextStep})</span>
+                          </div>
+                          <span className="text-[10px] text-zinc-500 font-mono">
+                            {remaining} {isZh ? '个未显示' : 'left'}
+                          </span>
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              )
+            }
+
+            return (
+              <div className="space-y-1.5">
+                {sortedCanonicalProjects.length === 0 ? (
+                  <div className="py-4 text-center text-[11px] text-zinc-600 italic">
+                    {viewOptions.archivedOnly
+                      ? isZh ? '暂无已归档会话' : 'No archived conversations'
+                      : isZh ? '暂无符合条件的会话' : 'No matching conversations'}
+                  </div>
+                ) : (
+                  sortedCanonicalProjects.map((proj) => {
+                    const canonical = matchCanonicalWorkspace(proj.worktree, proj.name)
+                    const projName = canonical?.name || getProjectDisplayName(proj)
+                    const isExpanded = expandedProjects[proj.id] ?? true
+                    const projSessions = projectSessionsMap.get(proj.id) || []
+                    const isSelectedProject = isProjectSelected(proj, selectedProjectId)
+
+                    return (
+                      <div key={proj.id} className="rounded-lg overflow-hidden">
+                        <div
+                          onClick={() => {
+                            toggleProjectExpand(proj.id)
+                            onSelectProject(proj.id)
+                          }}
+                          className={`group flex items-center justify-between px-2 py-1.5 rounded-md text-xs font-medium cursor-pointer transition-colors ${
+                            isSelectedProject
+                              ? 'bg-[#1a1d24] text-white'
+                              : 'text-[#8b949e] hover:bg-[#14161b] hover:text-[#e6edf3]'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            {isExpanded ? (
+                              <ChevronDown className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                            ) : (
+                              <ChevronRight className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                            )}
+                            <Folder className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                            <span className="truncate">{projName}</span>
+                            {viewOptions.showStatusDots &&
+                              (projSessions.some((s) => busySessionIds?.includes(s.id)) ? (
+                                <AntigravityRunningIndicator title={isZh ? '该工程下有正在运行的会话' : 'Sessions running in project'} />
+                              ) : projSessions.some((s) => isSessionUnread(s.id, unreadSessionIds || [])) ? (
+                                <SessionUnreadDot
+                                  className="w-1.5 h-1.5 shadow-[0_0_6px_#3b82f6]"
+                                  title={isZh ? '包含未读会话' : 'Contains unread session'}
+                                />
+                              ) : null)}
+                          </div>
+
+                          <div className="flex items-center gap-1 shrink-0">
+                            <span className="text-[10px] text-zinc-600 font-mono mr-1">
+                              {projSessions.length}
+                            </span>
+                            {!viewOptions.archivedOnly && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  onNewSession(proj.worktree)
+                                }}
+                                className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-zinc-700/60 text-zinc-400 hover:text-white transition-opacity"
+                                title={isZh ? `在 ${projName} 中新建对话` : `New session in ${projName}`}
+                              >
+                                <Plus className="w-3 h-3" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {isExpanded && (
+                          <div className="pl-5 pr-1 py-1 space-y-1 border-l border-zinc-800/60 ml-3.5 mt-0.5">
+                            {projSessions.length === 0 ? (
+                              <div className="py-2 text-[11px] text-zinc-600 italic">
+                                {isZh ? '暂无会话' : 'No sessions'}
+                              </div>
+                            ) : (
+                              (() => {
+                                const currentLimit = folderLimits[proj.id] ?? DEFAULT_FOLDER_LIMIT
+                                const { visibleItems, hasMore, remaining, nextStep } = getVisibleSessions(
+                                  projSessions,
+                                  currentLimit
+                                )
+
+                                return (
+                                  <>
+                                    {visibleItems.map((session) => renderSidebarSessionRow(session, false))}
+                                    {hasMore && (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => handleSeeMore(proj.id, e)}
+                                        className="w-full flex items-center justify-between px-2.5 py-1.5 mt-1 rounded text-[11px] font-medium text-zinc-400 hover:text-zinc-200 bg-[#161922]/60 hover:bg-[#1f2430] border border-zinc-800/50 hover:border-zinc-700/80 transition-all cursor-pointer group"
+                                        title={
+                                          isZh
+                                            ? `点击展开更多会话 (加载 +${nextStep} 个，还剩 ${remaining} 个)`
+                                            : `Click to see more sessions (+${nextStep}, ${remaining} left)`
+                                        }
+                                      >
+                                        <div className="flex items-center gap-1.5">
+                                          <ChevronDown className="w-3 h-3 text-zinc-500 group-hover:text-zinc-300 transition-transform group-hover:translate-y-0.5" />
+                                          <span>{isZh ? '查看更多 (See more)' : 'See more'}</span>
+                                          <span className="text-[10px] text-zinc-500 font-mono">
+                                            (+{nextStep})
+                                          </span>
+                                        </div>
+                                        <span className="text-[10px] text-zinc-500 font-mono group-hover:text-zinc-400">
+                                          {remaining} {isZh ? '个未显示' : 'left'}
+                                        </span>
+                                      </button>
+                                    )}
+                                  </>
+                                )
+                              })()
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })
                 )}
-              </>
+              </div>
             )
           })()}
         </div>
-            )}
-          </div>
-        )}
       </div>
 
       {/* 4. Bottom Action Bar with Ambient Status & Settings */}

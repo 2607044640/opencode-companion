@@ -46,6 +46,8 @@ export interface RevertStatus {
     state?: 'active' | 'standby' | 'offline'
     ageSec?: number | null
     version?: number | null
+    mode?: string | null
+    heartbeatMode?: string | null
   }
   store?: { bytes?: number; entries?: number }
   mounts?: string[]
