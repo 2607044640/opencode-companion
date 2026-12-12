@@ -113,6 +113,9 @@ div.group\/code-block code {
   --md-marker: #8299B2;
   --md-link: #5FA3EC;
   --md-blockquote-border: #616E7E;
+  --md-table-bg: #161920;
+  --md-table-header-bg: #1A1E27;
+  --md-table-border: #282E3A;
 }
 
 .prose :not(pre) > code {
@@ -126,8 +129,16 @@ div.group\/code-block code {
 }
 
 [data-md-styling="on"] .prose table :not(pre) > code {
-  background-color: color-mix(in srgb, var(--md-code-bg, #20232B) 72%, rgba(255, 255, 255, 0.14)) !important;
-  border-color: rgba(255, 255, 255, 0.08) !important;
+  background-color: color-mix(in srgb, var(--md-table-bg, #161920) 58%, #343B49) !important;
+  border-color: color-mix(in srgb, var(--md-table-border, #282E3A) 90%, rgba(255, 255, 255, 0.08)) !important;
+}
+
+.prose .md-table-body > tr + tr {
+  border-top: 1px solid color-mix(in srgb, var(--md-table-border, #282E3A) 72%, transparent);
+}
+
+.prose .md-table-body > tr.md-table-row:hover {
+  background-color: color-mix(in srgb, var(--md-table-bg, #161920) 88%, rgba(255, 255, 255, 0.08));
 }
 
 [data-md-styling="off"] .prose :not(pre) > code {

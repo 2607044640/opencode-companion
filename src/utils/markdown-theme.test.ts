@@ -30,6 +30,9 @@ describe('Markdown Color Theme Utilities (markdown-theme.ts)', () => {
     assert.equal(DEFAULT_MARKDOWN_THEME.colors.inlineCodeText, '#C9D2DD')
     assert.equal(DEFAULT_MARKDOWN_THEME.colors.inlineCodeBg, '#20232B')
     assert.equal(DEFAULT_MARKDOWN_THEME.colors.inlineCodeBorder, '#2A2F3A')
+    assert.equal(DEFAULT_MARKDOWN_THEME.colors.tableBg, '#161920')
+    assert.equal(DEFAULT_MARKDOWN_THEME.colors.tableHeaderBg, '#1A1E27')
+    assert.equal(DEFAULT_MARKDOWN_THEME.colors.tableBorder, '#282E3A')
   })
 
   it('normalizes 3-digit and 6-digit hex inputs and rejects invalid colors cleanly', () => {
@@ -119,5 +122,19 @@ describe('Markdown Color Theme Utilities (markdown-theme.ts)', () => {
     applyMarkdownThemeToDocument({ enabled: false }, mockDoc)
     assert.equal(mockDoc.documentElement.dataset.mdStyling, 'off')
     assert.equal(props['--md-code-bg'], 'transparent')
+    assert.equal(props['--md-table-bg'], '#15171C')
+  })
+
+  it('backfills missing table tokens for legacy saved configs cleanly', () => {
+    const legacy = normalizeMarkdownThemeConfig({
+      presetId: 'ice-blue',
+      colors: {
+        heading: '#96B4D4',
+      } as any,
+    })
+    assert.equal(legacy.colors.tableBg, '#161920')
+    assert.equal(legacy.colors.tableHeaderBg, '#1A1E27')
+    assert.equal(legacy.colors.tableBorder, '#282E3A')
+    assert.equal(countCustomMarkdownTokens(legacy), 0)
   })
 })

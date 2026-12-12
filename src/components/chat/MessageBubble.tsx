@@ -320,34 +320,34 @@ const MD_LINK_CLASS =
 export function createMarkdownComponents(isZenMode?: boolean, onOpenFile?: (target: string) => void) {
   return {
     table: ({ children, ...props }: any) => (
-      <div className="my-3 overflow-x-auto rounded-[10px] border border-white/[0.08] bg-white/[0.035]">
-        <table className="w-full border-collapse text-left text-xs sm:text-[13px] text-[var(--md-body,#D0D7E2)]" {...props}>
+      <div className="my-3 overflow-x-auto rounded-[10px] border border-[var(--md-table-border,#282E3A)] bg-[var(--md-table-bg,#161920)]">
+        <table className="w-full border-collapse text-left text-xs sm:text-[13px] text-[var(--md-body,#C5CCD6)]" {...props}>
           {children}
         </table>
       </div>
     ),
     thead: ({ children, ...props }: any) => (
-      <thead className="border-b border-white/[0.08] text-zinc-300/90 font-medium" {...props}>
+      <thead className="bg-[var(--md-table-header-bg,#1A1E27)] border-b border-[var(--md-table-border,#282E3A)] text-[var(--md-bold,#DFE5EE)] font-medium" {...props}>
         {children}
       </thead>
     ),
     tbody: ({ children, ...props }: any) => (
-      <tbody className="divide-y divide-white/[0.06]" {...props}>
+      <tbody className="md-table-body" {...props}>
         {children}
       </tbody>
     ),
     tr: ({ children, ...props }: any) => (
-      <tr className="hover:bg-white/[0.03] transition-colors" {...props}>
+      <tr className="md-table-row transition-colors" {...props}>
         {children}
       </tr>
     ),
     th: ({ children, ...props }: any) => (
-      <th className="px-4 py-3 text-left text-xs sm:text-[13px] font-medium text-zinc-300/90 whitespace-nowrap tracking-wide" {...props}>
+      <th className="px-4 py-3 text-left text-xs sm:text-[13px] font-medium text-[var(--md-bold,#DFE5EE)] opacity-90 whitespace-nowrap tracking-wide" {...props}>
         {children}
       </th>
     ),
     td: ({ children, ...props }: any) => (
-      <td className="px-4 py-2.5 text-xs sm:text-[13px] text-[var(--md-body,#D0D7E2)] leading-relaxed font-normal" {...props}>
+      <td className="px-4 py-2.5 text-xs sm:text-[13px] text-[var(--md-body,#C5CCD6)] leading-relaxed font-normal" {...props}>
         {children}
       </td>
     ),

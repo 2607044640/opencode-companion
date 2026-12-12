@@ -9,6 +9,9 @@ export type MarkdownThemeColorKey =
   | 'listMarker'
   | 'link'
   | 'blockquoteBorder'
+  | 'tableBg'
+  | 'tableHeaderBg'
+  | 'tableBorder'
 
 export type MarkdownThemeColors = Record<MarkdownThemeColorKey, string>
 
@@ -30,7 +33,7 @@ export interface MarkdownThemeConfig {
 
 export interface MarkdownThemeTokenMeta {
   key: MarkdownThemeColorKey
-  group: 'emphasis' | 'codeAndAccents'
+  group: 'emphasis' | 'codeAndAccents' | 'table'
   label: string
   labelZh: string
   description: string
@@ -48,6 +51,9 @@ export const ICE_BLUE_COLORS: MarkdownThemeColors = {
   listMarker: '#8299B2',
   link: '#5FA3EC',
   blockquoteBorder: '#616E7E',
+  tableBg: '#161920',
+  tableHeaderBg: '#1A1E27',
+  tableBorder: '#282E3A',
 }
 
 export const MARKDOWN_THEME_PRESETS: Record<string, MarkdownThemePreset> = {
@@ -74,6 +80,9 @@ export const MARKDOWN_THEME_PRESETS: Record<string, MarkdownThemePreset> = {
       listMarker: '#7E90A4',
       link: '#94AAC2',
       blockquoteBorder: '#5D6A79',
+      tableBg: '#15181E',
+      tableHeaderBg: '#191D25',
+      tableBorder: '#262B35',
     },
   },
   'mint-slate': {
@@ -92,6 +101,9 @@ export const MARKDOWN_THEME_PRESETS: Record<string, MarkdownThemePreset> = {
       listMarker: '#6B9E8E',
       link: '#86B8A7',
       blockquoteBorder: '#5A756C',
+      tableBg: '#141A18',
+      tableHeaderBg: '#18201E',
+      tableBorder: '#232E2B',
     },
   },
   'warm-amber': {
@@ -110,6 +122,9 @@ export const MARKDOWN_THEME_PRESETS: Record<string, MarkdownThemePreset> = {
       listMarker: '#AD8D62',
       link: '#C2A378',
       blockquoteBorder: '#7D6A52',
+      tableBg: '#191714',
+      tableHeaderBg: '#1F1B17',
+      tableBorder: '#2D2721',
     },
   },
   'classic-sky': {
@@ -128,6 +143,9 @@ export const MARKDOWN_THEME_PRESETS: Record<string, MarkdownThemePreset> = {
       listMarker: '#38BDF8',
       link: '#60A5FA',
       blockquoteBorder: '#52525B',
+      tableBg: '#151923',
+      tableHeaderBg: '#19202E',
+      tableBorder: '#263246',
     },
   },
 }
@@ -153,6 +171,9 @@ export const MARKDOWN_THEME_TOKEN_KEYS: MarkdownThemeColorKey[] = [
   'listMarker',
   'link',
   'blockquoteBorder',
+  'tableBg',
+  'tableHeaderBg',
+  'tableBorder',
 ]
 
 export const MARKDOWN_THEME_TOKEN_META: MarkdownThemeTokenMeta[] = [
@@ -235,6 +256,30 @@ export const MARKDOWN_THEME_TOKEN_META: MarkdownThemeTokenMeta[] = [
     labelZh: '引用块左边框颜色',
     description: 'Left accent bar color on rendered > blockquote callouts.',
     descriptionZh: '控制 > 引用块左侧竖条的强调颜色。',
+  },
+  {
+    key: 'tableBg',
+    group: 'table',
+    label: 'Table background',
+    labelZh: '表格底色',
+    description: 'Card surface background for Markdown tables (subtle lift above chat background).',
+    descriptionZh: '控制 Markdown 表格卡片的整体底色，建议比主聊天背景略亮一点即可。',
+  },
+  {
+    key: 'tableHeaderBg',
+    group: 'table',
+    label: 'Table header background',
+    labelZh: '表头底色',
+    description: 'Background fill for the table header row (keeps the borderless modern look).',
+    descriptionZh: '控制表格首行表头区域的底色，略深/亮半格区分表头即可。',
+  },
+  {
+    key: 'tableBorder',
+    group: 'table',
+    label: 'Table border & row dividers',
+    labelZh: '表格边框与横线',
+    description: 'Outer card border and horizontal row divider color for Markdown tables.',
+    descriptionZh: '控制表格外框与行间水平分隔线的柔和描边颜色。',
   },
 ]
 
@@ -338,6 +383,9 @@ const PLAIN_MARKDOWN_CSS_VARS: Record<string, string> = {
   '--md-marker': '#A1A1AA',
   '--md-link': '#C4C4CA',
   '--md-blockquote-border': '#3F3F46',
+  '--md-table-bg': '#15171C',
+  '--md-table-header-bg': '#191C22',
+  '--md-table-border': '#252932',
 }
 
 export function isMarkdownStylingEffectivelyEnabled(
@@ -371,6 +419,9 @@ export function getEffectiveMarkdownCssVars(
     '--md-marker': normalized.colors.listMarker,
     '--md-link': normalized.colors.link,
     '--md-blockquote-border': normalized.colors.blockquoteBorder,
+    '--md-table-bg': normalized.colors.tableBg,
+    '--md-table-header-bg': normalized.colors.tableHeaderBg,
+    '--md-table-border': normalized.colors.tableBorder,
   }
 }
 

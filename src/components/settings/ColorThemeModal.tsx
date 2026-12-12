@@ -176,6 +176,7 @@ export const ColorThemeModal: React.FC<ColorThemeModalProps> = ({ isOpen, onClos
   const codeAndAccentTokens = MARKDOWN_THEME_TOKEN_META.filter(
     (t) => t.group === 'codeAndAccents'
   )
+  const tableTokens = MARKDOWN_THEME_TOKEN_META.filter((t) => t.group === 'table')
 
   const renderTokenRow = (token: (typeof MARKDOWN_THEME_TOKEN_META)[number]) => {
     const currentValue = themeConfig.colors[token.key]
@@ -472,6 +473,75 @@ export const ColorThemeModal: React.FC<ColorThemeModalProps> = ({ isOpen, onClos
                     >
                       Live preview updates main chat, Side Question cards, and Swarm worker panes at 0ms latency.
                     </div>
+
+                    <div
+                      className="overflow-hidden rounded-[10px] border text-[11.5px]"
+                      style={{
+                        backgroundColor: 'var(--md-table-bg)',
+                        borderColor: 'var(--md-table-border)',
+                        color: 'var(--md-body)',
+                      }}
+                    >
+                      <table className="w-full border-collapse text-left">
+                        <thead
+                          style={{
+                            backgroundColor: 'var(--md-table-header-bg)',
+                            borderBottom: '1px solid var(--md-table-border)',
+                            color: 'var(--md-bold)',
+                          }}
+                        >
+                          <tr>
+                            <th className="px-3 py-2 font-medium opacity-90">
+                              {isZh ? '检查项' : 'Check'}
+                            </th>
+                            <th className="px-3 py-2 font-medium opacity-90">
+                              {isZh ? '操作 / 链接' : 'Action'}
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr>
+                            <td className="px-3 py-2">
+                              {isZh ? '按键提示' : 'Shortcut'}
+                            </td>
+                            <td className="px-3 py-2">
+                              <code
+                                className="inline-block rounded px-1.5 py-0.5 font-mono text-[10.5px]"
+                                style={{
+                                  color: 'var(--md-code-text)',
+                                  backgroundColor:
+                                    'color-mix(in srgb, var(--md-table-bg) 58%, #343B49)',
+                                  border:
+                                    '1px solid color-mix(in srgb, var(--md-table-border) 90%, rgba(255,255,255,0.08))',
+                                }}
+                              >
+                                Ctrl + K
+                              </code>
+                            </td>
+                          </tr>
+                          <tr
+                            style={{
+                              borderTop:
+                                '1px solid color-mix(in srgb, var(--md-table-border) 72%, transparent)',
+                            }}
+                          >
+                            <td className="px-3 py-2">
+                              {isZh ? '快捷启动' : 'Launch'}
+                            </td>
+                            <td className="px-3 py-2">
+                              <a
+                                href="#preview-table-link"
+                                onClick={(e) => e.preventDefault()}
+                                className="no-underline hover:underline underline-offset-4 font-medium"
+                                style={{ color: 'var(--md-link)' }}
+                              >
+                                ▶ {isZh ? 'F6 运行预览' : 'Run F6 Scene'}
+                              </a>
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 </>
               ) : (
@@ -685,11 +755,19 @@ export const ColorThemeModal: React.FC<ColorThemeModalProps> = ({ isOpen, onClos
             </section>
 
             {/* Section 3: Code, Lists & Accents */}
-            <section className="space-y-2.5 pb-2">
+            <section className="space-y-2.5">
               <h3 className="text-xs font-semibold text-[#d3dce8] tracking-wide">
                 {isZh ? '代码、列表与点缀色' : 'Code, Lists & Accents'}
               </h3>
               <div className="space-y-2.5">{codeAndAccentTokens.map(renderTokenRow)}</div>
+            </section>
+
+            {/* Section 4: Table Surface & Dividers */}
+            <section className="space-y-2.5 pb-2">
+              <h3 className="text-xs font-semibold text-[#d3dce8] tracking-wide">
+                {isZh ? '表格外观与分割线' : 'Table Surface & Dividers'}
+              </h3>
+              <div className="space-y-2.5">{tableTokens.map(renderTokenRow)}</div>
             </section>
           </div>
         </div>
