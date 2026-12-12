@@ -46,7 +46,7 @@ export const ICE_BLUE_COLORS: MarkdownThemeColors = {
   inlineCodeBg: '#20232B',
   inlineCodeBorder: '#2A2F3A',
   listMarker: '#8299B2',
-  link: '#9AB3CE',
+  link: '#5FA3EC',
   blockquoteBorder: '#616E7E',
 }
 

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
-import { createMarkdownComponents } from './MessageBubble'
+import { createMarkdownComponents, markdownUrlTransform } from './MessageBubble'
 import {
   Globe,
   Search,
@@ -252,6 +252,7 @@ export function WebSearchModal({
                 <ReactMarkdown
                   remarkPlugins={[remarkGfm]}
                   rehypePlugins={[rehypeHighlight]}
+                  urlTransform={markdownUrlTransform}
                   components={createMarkdownComponents()}
                 >
                   {cleanOutput}

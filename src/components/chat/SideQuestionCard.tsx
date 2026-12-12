@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import ReactMarkdown from 'react-markdown'
-import { createMarkdownComponents } from './MessageBubble'
+import { createMarkdownComponents, markdownUrlTransform } from './MessageBubble'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
 import {
@@ -386,6 +386,7 @@ export function SideQuestionCard({
               <ReactMarkdown
                 remarkPlugins={[remarkGfm]}
                 rehypePlugins={[rehypeHighlight]}
+                urlTransform={markdownUrlTransform}
                 components={createMarkdownComponents()}
               >
                 {data.answer}

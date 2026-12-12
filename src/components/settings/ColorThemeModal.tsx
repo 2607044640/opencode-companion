@@ -455,7 +455,7 @@ export const ColorThemeModal: React.FC<ColorThemeModalProps> = ({ isOpen, onClos
                         <a
                           href="#preview-link"
                           onClick={(e) => e.preventDefault()}
-                          className="underline underline-offset-2"
+                          className="no-underline hover:underline underline-offset-4"
                           style={{ color: 'var(--md-link)' }}
                         >
                           MessageBubble.tsx
@@ -525,7 +525,7 @@ export const ColorThemeModal: React.FC<ColorThemeModalProps> = ({ isOpen, onClos
                         <a
                           href="#guide"
                           onClick={(e) => e.preventDefault()}
-                          className="underline underline-offset-2"
+                          className="no-underline hover:underline underline-offset-4"
                           style={{ color: 'var(--md-link)' }}
                         >
                           theme styling guide

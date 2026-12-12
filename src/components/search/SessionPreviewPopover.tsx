@@ -23,6 +23,7 @@ import { api } from '../../services/api'
 import { useI18n } from '../../utils/i18n'
 import { resolveSessionProject } from '../../utils/session-workspace'
 import { formatCompactTime } from '../../utils/sidebar-helpers'
+import { createMarkdownComponents, markdownUrlTransform } from '../chat/MessageBubble'
 import { calculatePreviewPosition } from './session-preview-position'
 
 export interface SessionPreviewPopoverProps {
@@ -350,7 +351,12 @@ export function SessionPreviewPopover({
                 {/* Text Content with Markdown */}
                 {textContent ? (
                   <div className="prose prose-invert prose-xs max-w-none leading-relaxed break-words">
-                    <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>
+                    <ReactMarkdown
+                      remarkPlugins={[remarkGfm]}
+                      rehypePlugins={[rehypeHighlight]}
+                      urlTransform={markdownUrlTransform}
+                      components={createMarkdownComponents()}
+                    >
                       {textContent}
                     </ReactMarkdown>
                   </div>

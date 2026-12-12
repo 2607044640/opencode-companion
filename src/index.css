@@ -111,7 +111,7 @@ div.group\/code-block code {
   --md-code-bg: #20232B;
   --md-code-border: transparent;
   --md-marker: #8299B2;
-  --md-link: #9AB3CE;
+  --md-link: #5FA3EC;
   --md-blockquote-border: #616E7E;
 }
 
@@ -123,6 +123,11 @@ div.group\/code-block code {
   color: var(--md-code-text, #C9D2DD) !important;
   font-weight: 500 !important;
   box-shadow: none !important;
+}
+
+[data-md-styling="on"] .prose table :not(pre) > code {
+  background-color: color-mix(in srgb, var(--md-code-bg, #20232B) 72%, rgba(255, 255, 255, 0.14)) !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
 }
 
 [data-md-styling="off"] .prose :not(pre) > code {

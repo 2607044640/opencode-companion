@@ -22,7 +22,7 @@ import {
 } from 'lucide-react'
 import type { Message, TextPart, ReasoningPart, ToolPart } from '../../types/opencode'
 import { api } from '../../services/api'
-import { createMarkdownComponents } from './MessageBubble'
+import { createMarkdownComponents, markdownUrlTransform } from './MessageBubble'
 
 export interface SubagentStep {
   id: string
@@ -672,6 +672,7 @@ export function SubagentSessionModal({
                         <ReactMarkdown
                           remarkPlugins={[remarkGfm]}
                           rehypePlugins={[rehypeHighlight]}
+                          urlTransform={markdownUrlTransform}
                           components={markdownComponents}
                         >
                           {step.content || ''}

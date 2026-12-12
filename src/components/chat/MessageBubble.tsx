@@ -1,5 +1,6 @@
 import { useState, useMemo, useCallback, useEffect, useRef } from 'react'
-import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
+import ReactMarkdown from 'react-markdown'
+import { extractFileTarget, isExternalHttpUrl, markdownUrlTransform } from './markdown-links'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
 import {
@@ -195,34 +196,6 @@ function parseThinkingFromText(rawText: string): ContentSegment[] {
   return segments.length > 0 ? segments : [{ type: 'text', content: rawText }]
 }
 
-function extractFileTarget(href?: string, text?: string): string | null {
-  const candidate = (href || '').trim()
-  if (candidate && !candidate.startsWith('http://') && !candidate.startsWith('https://')) {
-    const clean = candidate.replace(/^file:\/\/\/?/, '')
-    const cleanNoAnchor = clean
-      .replace(/#L\d+(?:-\d+)?$/i, '')
-      .replace(/:\d+(?::\d+)?$/, '')
-      .replace(/\(\d+(?:,\s*\d+)?\)$/, '')
-    if (/\.(md|ts|tsx|js|jsx|json|cs|gd|py|rs|go|txt|yaml|yml|toml|css|html|sh|c|h|cpp|hpp|sql|env)$/i.test(cleanNoAnchor)) {
-      return clean
-    }
-    if (/[/\\][a-zA-Z0-9_\-.]+\.[a-zA-Z0-9]+$/i.test(cleanNoAnchor)) {
-      return clean
-    }
-  }
-  if (text && (!candidate || !candidate.startsWith('http'))) {
-    const cleanText = text.trim().replace(/^[`'"]+|[`'"]+$/g, '')
-    const cleanTextNoAnchor = cleanText
-      .replace(/#L\d+(?:-\d+)?$/i, '')
-      .replace(/:\d+(?::\d+)?$/, '')
-      .replace(/\(\d+(?:,\s*\d+)?\)$/, '')
-    if (/\.(md|ts|tsx|js|jsx|json|cs|gd|py|rs|go|txt|yaml|yml|toml|css|html|sh|c|h|cpp|hpp|sql|env)$/i.test(cleanTextNoAnchor)) {
-      return cleanText
-    }
-  }
-  return null
-}
-
 function extractTextFromChildren(children: any): string {
   if (typeof children === 'string') return children
   if (typeof children === 'number') return String(children)
@@ -339,45 +312,42 @@ function MarkdownCodeBlock({ children, isZenMode, node, ...props }: MarkdownCode
   )
 }
 
-export function markdownUrlTransform(url: string): string {
-  const trimmed = String(url || '').trim()
-  if (trimmed.startsWith('sidecar://') || trimmed.startsWith('opencode://')) {
-    return trimmed
-  }
-  return defaultUrlTransform(url)
-}
+export { markdownUrlTransform, extractFileTarget }
+
+const MD_LINK_CLASS =
+  'text-[var(--md-link,#5FA3EC)] no-underline hover:underline underline-offset-4 hover:brightness-115 font-medium transition-all cursor-pointer'
 
 export function createMarkdownComponents(isZenMode?: boolean, onOpenFile?: (target: string) => void) {
   return {
     table: ({ children, ...props }: any) => (
-      <div className="my-3.5 overflow-x-auto rounded-lg border border-[#272b33] bg-[#111317] shadow-sm">
-        <table className="w-full border-collapse text-left text-xs sm:text-sm text-zinc-200" {...props}>
+      <div className="my-3 overflow-x-auto rounded-[10px] border border-white/[0.08] bg-white/[0.035]">
+        <table className="w-full border-collapse text-left text-xs sm:text-[13px] text-[var(--md-body,#D0D7E2)]" {...props}>
           {children}
         </table>
       </div>
     ),
     thead: ({ children, ...props }: any) => (
-      <thead className="bg-[#171a21] border-b border-[#272b33] text-zinc-200 font-semibold tracking-wide" {...props}>
+      <thead className="border-b border-white/[0.08] text-zinc-300/90 font-medium" {...props}>
         {children}
       </thead>
     ),
     tbody: ({ children, ...props }: any) => (
-      <tbody className="divide-y divide-[#1f232b]" {...props}>
+      <tbody className="divide-y divide-white/[0.06]" {...props}>
         {children}
       </tbody>
     ),
     tr: ({ children, ...props }: any) => (
-      <tr className="hover:bg-[#161922] transition-colors odd:bg-transparent even:bg-[#13161c]/60" {...props}>
+      <tr className="hover:bg-white/[0.03] transition-colors" {...props}>
         {children}
       </tr>
     ),
     th: ({ children, ...props }: any) => (
-      <th className="px-3.5 py-2.5 text-xs font-semibold text-zinc-200 border-r border-[#272b33] last:border-r-0 whitespace-nowrap tracking-wide" {...props}>
+      <th className="px-4 py-3 text-left text-xs sm:text-[13px] font-medium text-zinc-300/90 whitespace-nowrap tracking-wide" {...props}>
         {children}
       </th>
     ),
     td: ({ children, ...props }: any) => (
-      <td className="px-3.5 py-2 text-xs text-zinc-300 border-r border-[#1f232b] last:border-r-0 leading-relaxed font-normal" {...props}>
+      <td className="px-4 py-2.5 text-xs sm:text-[13px] text-[var(--md-body,#D0D7E2)] leading-relaxed font-normal" {...props}>
         {children}
       </td>
     ),
@@ -562,7 +532,7 @@ export function createMarkdownComponents(isZenMode?: boolean, onOpenFile?: (targ
                   window.focus()
                 } catch {}
               }}
-              className="text-[var(--md-link,#8AA9CC)] hover:brightness-125 underline underline-offset-2 cursor-pointer font-medium transition-all"
+              className={MD_LINK_CLASS}
               title={tr('点击立即切换至该会话', 'Click to switch to this session', 'Klicken, um zu dieser Sitzung zu wechseln')}
             >
               {children}
@@ -573,7 +543,8 @@ export function createMarkdownComponents(isZenMode?: boolean, onOpenFile?: (targ
 
       // Check if it's a file link (opens FileViewModal floating UI)
       if (onOpenFile) {
-        const fileTarget = extractFileTarget(href, typeof children === 'string' ? children : '')
+        const childText = extractTextFromChildren(children)
+        const fileTarget = extractFileTarget(href, childText)
         if (fileTarget) {
           return (
             <a
@@ -583,7 +554,7 @@ export function createMarkdownComponents(isZenMode?: boolean, onOpenFile?: (targ
                 e.stopPropagation()
                 onOpenFile(fileTarget)
               }}
-              className="text-[var(--md-link,#8AA9CC)] hover:brightness-125 underline underline-offset-2 cursor-pointer font-medium transition-all"
+              className={MD_LINK_CLASS}
               title={tr('点击在浮窗中查看文件', 'Click to view file in floating window', 'Klicken, um Datei im Fenster anzuzeigen')}
             >
               {children}
@@ -592,12 +563,14 @@ export function createMarkdownComponents(isZenMode?: boolean, onOpenFile?: (targ
         }
       }
 
+      const externalHttp = isExternalHttpUrl(normalizedHref)
       return (
         <a
-          href={href}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-[var(--md-link,#8AA9CC)] hover:brightness-125 underline underline-offset-2 transition-all"
+          href={normalizedHref || href}
+          target={externalHttp ? '_blank' : undefined}
+          rel={externalHttp ? 'noopener noreferrer' : undefined}
+          onClick={(e) => e.stopPropagation()}
+          className={MD_LINK_CLASS}
         >
           {children}
         </a>
