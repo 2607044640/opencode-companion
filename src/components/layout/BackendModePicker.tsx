@@ -166,7 +166,7 @@ export function BackendModePicker({
               </li>
               <li className="flex items-center gap-1.5">
                 <AlertTriangle className="h-3.5 w-3.5 text-amber-400 shrink-0" />
-                <span>{isZh ? '无内核防火墙，靠三档权限弹窗与目录禁区保护' : 'No kernel sandbox; 3-tier approval'}</span>
+                <span>{isZh ? '会暂时关闭 :5001 沙箱（普通 OpenCode 将无法连接），切回即恢复' : 'Stops :5001 Linux sandbox (ordinary OpenCode pauses until switched back)'}</span>
               </li>
             </ul>
 
@@ -195,8 +195,8 @@ export function BackendModePicker({
 
         <div className="mt-4 rounded-lg bg-[#0d1016] border border-[#202632] px-3 py-2 text-[11px] text-zinc-400 leading-relaxed">
           {isZh
-            ? '提示：平时不需要手动关掉后端——切回 Linux 版会自动关闭 Windows 后端；电脑重启后 Windows 后端也不会自启。若中途有任务在跑，建议等任务完成或点击“先暂停任务再切换”。'
-            : 'Tip: You never need to stop daemons manually — switching back to Linux stops the Windows daemon, and Windows mode never auto-starts on reboot.'}
+            ? '提示：两套后端共用同一个历史库所以互斥运行——切到 Windows 版会暂停 Linux :5001（普通 OpenCode 会暂连不上，切回 Linux 版立刻恢复）；电脑重启后 Windows 后端不会自启。'
+            : 'Tip: Backends share one history DB and run mutually exclusively — Windows mode pauses :5001 (ordinary OpenCode stays offline until you switch back to Linux), and Windows mode never auto-starts on reboot.'}
         </div>
       </div>
     </div>

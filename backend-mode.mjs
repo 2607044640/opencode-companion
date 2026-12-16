@@ -69,15 +69,28 @@ async function probeDaemonPort(port, deps = {}) {
   const fetchImpl = deps.fetchImpl || globalThis.fetch
   const authHeader = (deps.readAuth || readDaemonAuthHeader)()
   try {
+    const headers = {
+      Accept: 'application/json',
+      ...(authHeader ? { Authorization: authHeader } : {}),
+    }
     const res = await fetchImpl(`http://127.0.0.1:${port}/api/info`, {
       method: 'GET',
-      headers: {
-        Accept: 'application/json',
-        ...(authHeader ? { Authorization: authHeader } : {}),
-      },
+      headers,
       signal: AbortSignal.timeout(1500),
     })
-    return Boolean(res && res.ok)
+    if (!res || !res.ok) return false
+    if (deps.requireProviders && typeof res.json === 'function') {
+      const provRes = await fetchImpl(`http://127.0.0.1:${port}/api/provider`, {
+        method: 'GET',
+        headers,
+        signal: AbortSignal.timeout(1500),
+      }).catch(() => null)
+      if (!provRes || !provRes.ok) return false
+      const provJson = await provRes.json().catch(() => null)
+      const list = Array.isArray(provJson?.data) ? provJson.data : Array.isArray(provJson) ? provJson : []
+      return list.length > 0
+    }
+    return true
   } catch {
     return false
   }
@@ -87,8 +100,9 @@ async function waitForDaemonPort(port, timeoutMs, deps = {}) {
   const sleep = deps.sleep || defaultSleep
   const now = deps.now || Date.now
   const deadline = now() + timeoutMs
+  const probeDeps = deps.fetchImpl ? deps : { ...deps, requireProviders: true }
   while (now() < deadline) {
-    if (await probeDaemonPort(port, deps)) return true
+    if (await probeDaemonPort(port, probeDeps)) return true
     await sleep(400)
   }
   return probeDaemonPort(port, deps)

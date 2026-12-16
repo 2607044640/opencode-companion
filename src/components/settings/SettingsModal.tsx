@@ -370,6 +370,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
             {activeTab === 'models' && (
               <ManageModelsContent
                 providers={providers}
+                onRefreshProviders={async () => {
+                  const list = await api.getProviders()
+                  setProviders(list)
+                }}
                 onClose={() => {}}
               />
             )}

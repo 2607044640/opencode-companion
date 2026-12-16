@@ -12,6 +12,7 @@ import {
 } from '../utils/backend-mode'
 
 const CHOSEN_MODE_SESSION_KEY = 'oc_backend_mode_chosen'
+export const BACKEND_MODE_CHANGED_EVENT = 'opencode:backend-mode-changed'
 
 function readChosenModeFlag(): BackendMode | null {
   try {
@@ -66,6 +67,11 @@ export function useBackendMode(onAfterSwitch?: () => Promise<void> | void) {
     if (reloadData) {
       await detectDaemonApiMode(true).catch(() => {})
       sseManager.reconnect()
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent(BACKEND_MODE_CHANGED_EVENT, { detail: { mode: nextMode } })
+        )
+      }
       await onAfterSwitchRef.current?.()
     }
   }, [])

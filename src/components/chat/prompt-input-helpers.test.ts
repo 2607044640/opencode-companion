@@ -86,4 +86,50 @@ describe('PromptInput model reconciliation (prompt-input-helpers.ts)', () => {
     assert.equal(groups.length, 1)
     assert.equal(groups[0].models[0].id, 'gpt-6.3-sol')
   })
+
+  it('evicts stale hidden opencode/big-pickle draft and prioritizes non-opencode providers', () => {
+    const mixedProviders: ProviderInfo[] = [
+      {
+        id: 'opencode',
+        name: 'OpenCode',
+        models: {
+          'big-pickle': { id: 'big-pickle', name: 'Big Pickle' },
+        },
+      } as ProviderInfo,
+      {
+        id: 'obsidian',
+        name: 'obsidian',
+        models: {
+          'gpt-6.2-astra': { id: 'gpt-6.2-astra', name: 'gpt-6.2-astra' },
+          'gpt-6.2-sol': { id: 'gpt-6.2-sol', name: 'gpt-6.2-sol' },
+        },
+      } as ProviderInfo,
+    ]
+
+    const res = resolveEffectivePromptModel({
+      providers: mixedProviders,
+      activeSessionModel: null,
+      storedDraftModel: { providerID: 'opencode', modelID: 'big-pickle', name: 'Big Pickle' },
+      currentSelectedModel: { providerID: 'opencode', modelID: 'big-pickle', name: 'Big Pickle' },
+      seniorModel: { providerID: 'obsidian', modelID: 'gpt-6.2-sol', name: 'GPT-6.2 Sol' },
+      modelVisibility: { 'opencode/big-pickle': false },
+    })
+
+    assert.equal(res.shouldScrubDraftModel, true)
+    assert.deepEqual(res.model, {
+      providerID: 'obsidian',
+      modelID: 'gpt-6.2-sol',
+      name: 'gpt-6.2-sol',
+    })
+
+    const groups = buildGroupedModelsForDropdown(
+      mixedProviders,
+      '',
+      { 'opencode/big-pickle': true, 'obsidian/gpt-6.2-sol': true, 'obsidian/gpt-6.2-astra': true },
+      {},
+      new Set(['obsidian/gpt-6.2-sol', 'obsidian/gpt-6.2-astra'])
+    )
+    assert.equal(groups[0].providerID, 'obsidian')
+    assert.equal(groups[1].providerID, 'opencode')
+  })
 })

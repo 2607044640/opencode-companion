@@ -115,16 +115,16 @@ export async function detectDaemonApiMode(force = false): Promise<DaemonApiMode>
       const ct = res?.headers?.get?.('content-type') || ''
       if (res?.ok && ct.toLowerCase().includes('json')) {
         const info = await res.json().catch(() => null)
-        if (info && typeof info.version === 'string' && !info.version.startsWith('1.')) {
-          detectedDaemonMode = 'v2'
+        if (info && typeof info.version === 'string') {
+          detectedDaemonMode = info.version.startsWith('1.') ? 'v1' : 'v2'
           daemonDetectCheckedAt = Date.now()
-          return 'v2'
+          return detectedDaemonMode
         }
       }
     } catch {
-      // ignore detection error and keep current fallback mode
+      // ignore detection error; do not lock failed probes into cache
     }
-    daemonDetectCheckedAt = Date.now()
+    daemonDetectCheckedAt = 0
     return detectedDaemonMode
   })().finally(() => {
     daemonDetectPromise = null
@@ -1308,9 +1308,7 @@ export const api = {
    * Fetch available agents
    */
   async getAgents(): Promise<AgentInfo[]> {
-    try {
-      const mode = await detectDaemonApiMode()
-      const rawPayload = await request<any>(mode === 'v2' ? '/api/agent' : '/agent')
+    const normalizeAgents = (rawPayload: any): AgentInfo[] => {
       const raw = unwrapDataEnvelope<any[]>(rawPayload)
       if (!Array.isArray(raw)) return []
       const list = raw.map((a) => ({
@@ -1326,7 +1324,20 @@ export const api = {
       }))
       cachedAgents = list
       return list
-    } catch {
+    }
+
+    try {
+      const mode = await detectDaemonApiMode()
+      const rawPayload = await request<any>(mode === 'v2' ? '/api/agent' : '/agent')
+      return normalizeAgents(rawPayload)
+    } catch (err) {
+      if (err instanceof ApiError && err.message === 'HTML_SPA_FALLBACK') {
+        try {
+          return normalizeAgents(await request<any>('/api/agent'))
+        } catch {
+          return []
+        }
+      }
       return []
     }
   },
@@ -1335,26 +1346,39 @@ export const api = {
    * Fetch configured providers & models
    */
   async getProviders(): Promise<ProviderInfo[]> {
+    const fetchV2Providers = async (): Promise<ProviderInfo[]> => {
+      const [provPayload, modelPayload] = await Promise.all([
+        request<any>('/api/provider'),
+        request<any>('/api/model'),
+      ])
+      const providersRaw = unwrapDataEnvelope<any[]>(provPayload)
+      const modelsRaw = unwrapDataEnvelope<any[]>(modelPayload)
+      return joinV2ProvidersAndModels(
+        Array.isArray(providersRaw) ? providersRaw : [],
+        Array.isArray(modelsRaw) ? modelsRaw : []
+      )
+    }
+
     try {
       const mode = await detectDaemonApiMode()
       if (mode === 'v2') {
-        const [provPayload, modelPayload] = await Promise.all([
-          request<any>('/api/provider'),
-          request<any>('/api/model'),
-        ])
-        const providersRaw = unwrapDataEnvelope<any[]>(provPayload)
-        const modelsRaw = unwrapDataEnvelope<any[]>(modelPayload)
-        return joinV2ProvidersAndModels(
-          Array.isArray(providersRaw) ? providersRaw : [],
-          Array.isArray(modelsRaw) ? modelsRaw : []
-        )
+        return await fetchV2Providers()
       }
       const data = await request<Record<string, any>>('/config/providers')
       if (data && data.providers && Array.isArray(data.providers)) {
         return data.providers
       }
       return []
-    } catch {
+    } catch (err) {
+      if (err instanceof ApiError && err.message === 'HTML_SPA_FALLBACK') {
+        try {
+          return await fetchV2Providers()
+        } catch (v2Err) {
+          console.warn('[API] V2 provider fallback failed:', v2Err)
+          return []
+        }
+      }
+      console.warn('[API] Failed to load providers:', err)
       return []
     }
   },
@@ -1419,16 +1443,25 @@ export const api = {
   },
 
   async getCommands(): Promise<CommandItem[]> {
-    try {
-      const mode = await detectDaemonApiMode()
-      const payload = await request<any>(mode === 'v2' ? '/api/command' : '/command')
+    const mapCommands = (payload: any): CommandItem[] => {
       const data = unwrapDataEnvelope<any[]>(payload)
       if (!Array.isArray(data)) return []
       return data.map((cmd) => ({
         name: String(cmd.name || cmd.id || ''),
         description: cmd.description ? String(cmd.description) : undefined,
       }))
+    }
+    try {
+      const mode = await detectDaemonApiMode()
+      return mapCommands(await request<any>(mode === 'v2' ? '/api/command' : '/command'))
     } catch (err) {
+      if (err instanceof ApiError && err.message === 'HTML_SPA_FALLBACK') {
+        try {
+          return mapCommands(await request<any>('/api/command'))
+        } catch {
+          return []
+        }
+      }
       console.warn('Failed to fetch commands:', err)
       return []
     }

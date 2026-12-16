@@ -42,7 +42,7 @@ export function BackendModeToggle({
         type="button"
         disabled={switching || mode === 'windows'}
         onClick={() => onSelectMode('windows')}
-        title={isZh ? 'Windows 原生 (:5002) — 无沙箱，深蓝标识' : 'Windows Native (:5002) — No sandbox'}
+        title={isZh ? 'Windows 原生 (:5002) — 会暂停 :5001（普通 OpenCode 暂不可用），切回即恢复' : 'Windows Native (:5002) — Pauses :5001 until switched back'}
         className={`flex-1 inline-flex items-center justify-center gap-1 rounded-md px-2 py-1 font-medium transition-colors cursor-pointer disabled:cursor-default ${
           mode === 'windows'
             ? 'bg-blue-700 text-white border border-blue-400/60 shadow-sm'

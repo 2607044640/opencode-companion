@@ -20,6 +20,8 @@ import {
 import type { AgentInfo, ProviderInfo, Session, CommandItem, SkillItem, Project, TodoItem, Message } from '../../types/opencode'
 import type { PromptAttachment } from '../../hooks/useChatStream'
 import { api, resolveAgentName } from '../../services/api'
+import { sseManager } from '../../services/sse'
+import { BACKEND_MODE_CHANGED_EVENT } from '../../hooks/useBackendMode'
 import { PromptPopover, type PopoverItem } from './PromptPopover'
 import { getShortcuts, matchesShortcut, isIMEActive, type ShortcutsMap } from '../../utils/shortcuts'
 import { buildActiveRoutingModelSet, isModelVisible, resolveSeniorModel } from '../../utils/model-filter'
@@ -551,115 +553,174 @@ export function PromptInput({
         }
       }
       const storedDraft = getStoredPromptDraft(activeSession.id)
-      const resolved = resolveEffectivePromptModel({
-        providers,
-        activeSessionModel: activeSession.model,
-        storedDraftModel: storedDraft?.model,
-        currentSelectedModel: selectedModelRef.current,
-        seniorModel: seniorDefaultModelRef.current,
-        activeRoutingModelIds,
-      })
-      if (resolved.shouldScrubDraftModel && storedDraft) {
-        saveStoredPromptDraft(activeSession.id, {
-          text: storedDraft.text,
-          attachments: storedDraft.attachments || [],
-          agent: storedDraft.agent,
-        })
-      }
-      if (resolved.model) {
-        selectedModelRef.current = resolved.model
-        setSelectedModel(resolved.model)
-      }
-    }
-  }, [activeSession, agents, providers, activeRoutingModelIds])
-
-  // Load agents, providers, commands and daemon configuration (M1 & M6)
-  useEffect(() => {
-    async function loadMeta() {
-      try {
-        const [agentList, providerList, commandList, daemonConfig, routingConfig] = await Promise.all([
-          api.getAgents(),
-          api.getProviders(),
-          api.getCommands(),
-          api.getConfig(),
-          api.getRoutingConfig(),
-        ])
-
-        const routingSet = buildActiveRoutingModelSet(routingConfig)
-        providersRef.current = providerList
-        activeRoutingModelIdsRef.current = routingSet
-
-        const { finalAgents, defaultAgentName } = filterAndSortSelectableAgents(
-          agentList,
-          daemonConfig.default_agent
-        )
-        setAgents(finalAgents)
-        setProviders(providerList)
-        setActiveRoutingModelIds(routingSet)
-        setCommands(mergeBuiltinCommands(commandList))
-
-        const currentAgent = activeSessionRef.current?.agent
-        if (!currentAgent || currentAgent === 'Default Agent' || currentAgent === 'Atlas' || currentAgent === 'Atlas - Plan Executor') {
-          setSelectedAgent(defaultAgentName)
-        }
-
-        // Curated & SSOT-active model list with display names
-        const curated = providerList.flatMap((p) =>
-          Object.entries(p.models || {})
-            .filter(([mKey, modelObj]) =>
-              isModelVisible(
-                p.id,
-                mKey,
-                (modelObj as any)?.name,
-                undefined,
-                undefined,
-                routingSet
-              )
-            )
-            .map(([mKey, modelObj]) => ({
-              providerID: p.id,
-              modelID: mKey,
-              name: (modelObj as any)?.name || (modelObj as any)?.displayName || mKey,
-            }))
-        )
-
-        // Dynamically resolve Senior Model from SSOT JSON table (with daemon & priority fallbacks)
-        const seniorResolved = resolveSeniorModel({
-          routingConfig,
-          daemonConfig,
-          curatedModels: curated,
-        })
-        if (seniorResolved) {
-          seniorDefaultModelRef.current = seniorResolved
-        }
-
-        const activeSid = currentSessionIdRef.current
-        const storedDraft = getStoredPromptDraft(activeSid)
-        const reconciled = resolveEffectivePromptModel({
-          providers: providerList,
-          activeSessionModel: activeSessionRef.current?.model,
+        const resolved = resolveEffectivePromptModel({
+          providers,
+          activeSessionModel: activeSession.model,
           storedDraftModel: storedDraft?.model,
           currentSelectedModel: selectedModelRef.current,
-          seniorModel: seniorResolved,
-          activeRoutingModelIds: routingSet,
+          seniorModel: seniorDefaultModelRef.current,
+          activeRoutingModelIds,
+          modelVisibility: prefs.modelVisibility,
+          providerVisibility: prefs.providerVisibility,
         })
-        if (reconciled.shouldScrubDraftModel && storedDraft) {
-          saveStoredPromptDraft(activeSid, {
+        if (resolved.shouldScrubDraftModel && storedDraft) {
+          saveStoredPromptDraft(activeSession.id, {
             text: storedDraft.text,
             attachments: storedDraft.attachments || [],
             agent: storedDraft.agent,
           })
         }
-        if (reconciled.model) {
-          selectedModelRef.current = reconciled.model
-          setSelectedModel(reconciled.model)
+        if (resolved.model) {
+          selectedModelRef.current = resolved.model
+          setSelectedModel(resolved.model)
         }
-      } catch (err) {
-        console.warn('Could not load agents/providers/config:', err)
       }
+    }, [activeSession, agents, providers, activeRoutingModelIds, prefs.modelVisibility, prefs.providerVisibility])
+
+  const loadMetaSeqRef = useRef(0)
+
+  // Load agents, providers, commands and daemon configuration (M1 & M6),
+  // and refresh automatically whenever backend mode switches or SSE signals provider/model changes.
+  const loadMeta = useCallback(async () => {
+    const seq = ++loadMetaSeqRef.current
+    try {
+      const [agentList, providerList, commandList, daemonConfig, routingConfig] = await Promise.all([
+        api.getAgents(),
+        api.getProviders(),
+        api.getCommands(),
+        api.getConfig(),
+        api.getRoutingConfig(),
+      ])
+      if (seq !== loadMetaSeqRef.current) return false
+
+      const routingSet = buildActiveRoutingModelSet(routingConfig)
+      providersRef.current = providerList
+      activeRoutingModelIdsRef.current = routingSet
+
+      const { finalAgents, defaultAgentName } = filterAndSortSelectableAgents(
+        agentList,
+        daemonConfig.default_agent
+      )
+      setAgents(finalAgents)
+      setProviders(providerList)
+      setActiveRoutingModelIds(routingSet)
+      setCommands(mergeBuiltinCommands(commandList))
+
+      const currentAgent = activeSessionRef.current?.agent
+      if (!currentAgent || currentAgent === 'Default Agent' || currentAgent === 'Atlas' || currentAgent === 'Atlas - Plan Executor') {
+        setSelectedAgent(defaultAgentName)
+      }
+
+      // Curated & SSOT-active model list with display names
+      const curated = providerList.flatMap((p) =>
+        Object.entries(p.models || {})
+          .filter(([mKey, modelObj]) =>
+            isModelVisible(
+              p.id,
+              mKey,
+              (modelObj as any)?.name,
+              undefined,
+              undefined,
+              routingSet
+            )
+          )
+          .map(([mKey, modelObj]) => ({
+            providerID: p.id,
+            modelID: mKey,
+            name: (modelObj as any)?.name || (modelObj as any)?.displayName || mKey,
+          }))
+      )
+
+      // Dynamically resolve Senior Model from SSOT JSON table (with daemon & priority fallbacks)
+      const seniorResolved = resolveSeniorModel({
+        routingConfig,
+        daemonConfig,
+        curatedModels: curated,
+      })
+      if (seniorResolved) {
+        seniorDefaultModelRef.current = seniorResolved
+      }
+
+      const activeSid = currentSessionIdRef.current
+      const storedDraft = getStoredPromptDraft(activeSid)
+      const reconciled = resolveEffectivePromptModel({
+        providers: providerList,
+        activeSessionModel: activeSessionRef.current?.model,
+        storedDraftModel: storedDraft?.model,
+        currentSelectedModel: selectedModelRef.current,
+        seniorModel: seniorResolved,
+        activeRoutingModelIds: routingSet,
+        modelVisibility: prefs.modelVisibility,
+        providerVisibility: prefs.providerVisibility,
+      })
+      if (reconciled.shouldScrubDraftModel && storedDraft) {
+        saveStoredPromptDraft(activeSid, {
+          text: storedDraft.text,
+          attachments: storedDraft.attachments || [],
+          agent: storedDraft.agent,
+        })
+      }
+      if (reconciled.model) {
+        selectedModelRef.current = reconciled.model
+        setSelectedModel(reconciled.model)
+      }
+
+      const hasConfiguredNonBuiltinProvider = providerList.some(
+        (p) => p.id !== 'opencode' && Object.keys(p.models || {}).length > 0
+      )
+      return providerList.length > 0 && hasConfiguredNonBuiltinProvider
+    } catch (err) {
+      console.warn('Could not load agents/providers/config:', err)
+      return false
     }
-    loadMeta()
-  }, [])
+  }, [prefs.modelVisibility, prefs.providerVisibility])
+
+  useEffect(() => {
+    let cancelled = false
+    let retryTimer: number | null = null
+    let debounceTimer: number | null = null
+    const retryDelays = [1200, 2500, 4000]
+
+    const runWithRetry = async (attempt = 0) => {
+      const ok = await loadMeta()
+      if (cancelled || ok || attempt >= retryDelays.length) return
+      if (retryTimer) window.clearTimeout(retryTimer)
+      retryTimer = window.setTimeout(() => {
+        if (!cancelled) void runWithRetry(attempt + 1)
+      }, retryDelays[attempt])
+    }
+
+    const scheduleReload = () => {
+      if (cancelled) return
+      if (debounceTimer) window.clearTimeout(debounceTimer)
+      debounceTimer = window.setTimeout(() => {
+        if (!cancelled) void runWithRetry(0)
+      }, 250)
+    }
+
+    void runWithRetry(0)
+
+    const onBackendChanged = () => {
+      if (retryTimer) window.clearTimeout(retryTimer)
+      void runWithRetry(0)
+    }
+    window.addEventListener(BACKEND_MODE_CHANGED_EVENT, onBackendChanged)
+    const unsubProvider = sseManager.on('provider.updated', scheduleReload)
+    const unsubModel = sseManager.on('model.updated', scheduleReload)
+    const unsubConn = sseManager.on<{ connected?: boolean }>('connection.change', (st) => {
+      if (st?.connected) scheduleReload()
+    })
+
+    return () => {
+      cancelled = true
+      if (retryTimer) window.clearTimeout(retryTimer)
+      if (debounceTimer) window.clearTimeout(debounceTimer)
+      window.removeEventListener(BACKEND_MODE_CHANGED_EVENT, onBackendChanged)
+      unsubProvider()
+      unsubModel()
+      unsubConn()
+    }
+  }, [loadMeta])
 
   // Skills are scanned from SKILL.md on the companion server. Reload when the session workspace changes.
   useEffect(() => {
@@ -1792,6 +1853,8 @@ export function PromptInput({
         isOpen={isManageModelsOpen}
         onClose={() => setIsManageModelsOpen(false)}
         providers={providers}
+        activeRoutingModelIds={activeRoutingModelIds}
+        onRefreshProviders={() => void loadMeta()}
       />
 
       {/* Floating Image Lightbox Modal */}

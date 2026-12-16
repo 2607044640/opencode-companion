@@ -1,6 +1,7 @@
 import { useState, useRef, useCallback, useEffect } from 'react'
 import { api } from '../services/api'
 import { sseManager } from '../services/sse'
+import { BACKEND_MODE_CHANGED_EVENT } from './useBackendMode'
 import type { Message, Session, ProviderInfo } from '../types/opencode'
 import {
   SIDE_QUESTION_PERMISSION_RULES,
@@ -115,67 +116,112 @@ export function useSideQuestion(activeSessionId?: string | null) {
 
   useEffect(() => {
     let mounted = true
-    Promise.all([
-      api.getProviders(),
-      api.getRoutingConfig().catch(() => null),
-    ]).then(([res, routing]) => {
-      if (mounted && Array.isArray(res) && res.length > 0) {
-        setProviders(res)
-        // Self-heal: ensure selectedModel exists in active providers and is not retired
-        setSideQuestionModel((curr) => {
-          const mId = (curr?.modelID || '').toLowerCase()
-          const isObsolete =
-            mId === 'claude-opus-5-5' ||
-            mId.includes('5-5') ||
-            mId.includes('opus-5.5') ||
-            mId.includes('gpt-6.1') ||
-            mId.includes('gpt-6-1') ||
-            mId === 'gpt-6-astra'
-          const provider = res.find((p) => p.id === curr?.providerID)
-          const modelExists = provider && provider.models && Boolean(provider.models[curr.modelID])
+    let retryTimer: number | null = null
+    let debounceTimer: number | null = null
 
-          if (!modelExists || isObsolete) {
-            const seniorProvId = routing?.seniorModel?.providerID
-            const seniorModId = routing?.seniorModel?.modelID
-            if (seniorProvId && seniorModId) {
-              const seniorProv = res.find((p) => p.id === seniorProvId)
-              if (seniorProv?.models?.[seniorModId]) {
+    const loadProviders = async (attempt = 0) => {
+      try {
+        const [res, routing] = await Promise.all([
+          api.getProviders(),
+          api.getRoutingConfig().catch(() => null),
+        ])
+        if (!mounted) return
+        if (Array.isArray(res) && res.length > 0) {
+          setProviders(res)
+          // Self-heal: ensure selectedModel exists in active providers and is not retired
+          setSideQuestionModel((curr) => {
+            const mId = (curr?.modelID || '').toLowerCase()
+            const isObsolete =
+              mId === 'claude-opus-5-5' ||
+              mId.includes('5-5') ||
+              mId.includes('opus-5.5') ||
+              mId.includes('gpt-6.1') ||
+              mId.includes('gpt-6-1') ||
+              mId === 'gpt-6-astra'
+            const provider = res.find((p) => p.id === curr?.providerID)
+            const modelExists = provider && provider.models && Boolean(provider.models[curr.modelID])
+
+            if (!modelExists || isObsolete) {
+              const seniorProvId = routing?.seniorModel?.providerID
+              const seniorModId = routing?.seniorModel?.modelID
+              if (seniorProvId && seniorModId) {
+                const seniorProv = res.find((p) => p.id === seniorProvId)
+                if (seniorProv?.models?.[seniorModId]) {
+                  return {
+                    providerID: seniorProvId,
+                    modelID: seniorModId,
+                    name: (seniorProv.models[seniorModId] as any)?.name || routing?.seniorModel?.name || seniorModId,
+                  }
+                }
+              }
+              const obsidian = res.find((p) => p.id === 'obsidian')
+              if (obsidian?.models && obsidian.models['gpt-6.2-sol']) {
                 return {
-                  providerID: seniorProvId,
-                  modelID: seniorModId,
-                  name: (seniorProv.models[seniorModId] as any)?.name || routing?.seniorModel?.name || seniorModId,
+                  providerID: 'obsidian',
+                  modelID: 'gpt-6.2-sol',
+                  name: (obsidian.models['gpt-6.2-sol'] as any)?.name || 'gpt-6.2-sol',
+                }
+              }
+              if (obsidian?.models && obsidian.models['gpt-6.2-astra']) {
+                return {
+                  providerID: 'obsidian',
+                  modelID: 'gpt-6.2-astra',
+                  name: (obsidian.models['gpt-6.2-astra'] as any)?.name || 'gpt-6.2-astra',
+                }
+              }
+              const prioritized = [
+                ...res.filter((p) => p.id !== 'opencode'),
+                ...res.filter((p) => p.id === 'opencode'),
+              ]
+              for (const p of prioritized) {
+                const keys = Object.keys(p.models || {})
+                if (keys.length > 0) {
+                  const k = keys[0]
+                  return { providerID: p.id, modelID: k, name: (p.models[k] as any)?.name || k }
                 }
               }
             }
-            const obsidian = res.find((p) => p.id === 'obsidian')
-            if (obsidian?.models && obsidian.models['gpt-6.2-sol']) {
-              return {
-                providerID: 'obsidian',
-                modelID: 'gpt-6.2-sol',
-                name: (obsidian.models['gpt-6.2-sol'] as any)?.name || 'gpt-6.2-sol',
-              }
-            }
-            if (obsidian?.models && obsidian.models['gpt-6.2-astra']) {
-              return {
-                providerID: 'obsidian',
-                modelID: 'gpt-6.2-astra',
-                name: (obsidian.models['gpt-6.2-astra'] as any)?.name || 'gpt-6.2-astra',
-              }
-            }
-            for (const p of res) {
-              const keys = Object.keys(p.models || {})
-              if (keys.length > 0) {
-                const k = keys[0]
-                return { providerID: p.id, modelID: k, name: (p.models[k] as any)?.name || k }
-              }
-            }
-          }
-          return curr
-        })
+            return curr
+          })
+          const hasNonBuiltin = res.some((p) => p.id !== 'opencode' && Object.keys(p.models || {}).length > 0)
+          if (hasNonBuiltin) return
+        }
+      } catch {
+        // retry below
       }
-    }).catch(() => {})
+      if (mounted && attempt < 3) {
+        if (retryTimer) window.clearTimeout(retryTimer)
+        retryTimer = window.setTimeout(() => {
+          if (mounted) void loadProviders(attempt + 1)
+        }, [1200, 2500, 4000][attempt])
+      }
+    }
+
+    const scheduleReload = () => {
+      if (!mounted) return
+      if (debounceTimer) window.clearTimeout(debounceTimer)
+      debounceTimer = window.setTimeout(() => {
+        if (mounted) void loadProviders(0)
+      }, 250)
+    }
+
+    void loadProviders(0)
+
+    const onBackendChanged = () => {
+      if (retryTimer) window.clearTimeout(retryTimer)
+      void loadProviders(0)
+    }
+    window.addEventListener(BACKEND_MODE_CHANGED_EVENT, onBackendChanged)
+    const unsubProvider = sseManager.on('provider.updated', scheduleReload)
+    const unsubModel = sseManager.on('model.updated', scheduleReload)
+
     return () => {
       mounted = false
+      if (retryTimer) window.clearTimeout(retryTimer)
+      if (debounceTimer) window.clearTimeout(debounceTimer)
+      window.removeEventListener(BACKEND_MODE_CHANGED_EVENT, onBackendChanged)
+      unsubProvider()
+      unsubModel()
     }
   }, [])
 

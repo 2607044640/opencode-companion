@@ -39,6 +39,8 @@ export function resolveEffectivePromptModel(options: {
   currentSelectedModel?: PromptModelRef | null
   seniorModel?: PromptModelRef | null
   activeRoutingModelIds?: Set<string>
+  modelVisibility?: Record<string, boolean>
+  providerVisibility?: Record<string, boolean>
 }): { model: PromptModelRef | null; shouldScrubDraftModel: boolean } {
   const {
     providers,
@@ -47,6 +49,8 @@ export function resolveEffectivePromptModel(options: {
     currentSelectedModel,
     seniorModel,
     activeRoutingModelIds,
+    modelVisibility,
+    providerVisibility,
   } = options
 
   const sessionModelRef: PromptModelRef | null =
@@ -83,7 +87,20 @@ export function resolveEffectivePromptModel(options: {
   const isAlive = (cand?: PromptModelRef | null): cand is PromptModelRef =>
     Boolean(cand?.providerID && cand?.modelID && isProviderServingModel(providers, cand.providerID, cand.modelID))
 
-  const draftAlive = isAlive(storedDraftModel)
+  const isDraftOrCurrentAllowed = (cand?: PromptModelRef | null): cand is PromptModelRef => {
+    if (!isAlive(cand)) return false
+    if (cand.providerID !== 'opencode') return true
+    return isModelVisible(
+      cand.providerID,
+      cand.modelID,
+      cand.name,
+      modelVisibility,
+      providerVisibility,
+      activeRoutingModelIds
+    )
+  }
+
+  const draftAlive = isDraftOrCurrentAllowed(storedDraftModel)
   const shouldScrubDraftModel = Boolean(storedDraftModel?.modelID && !draftAlive)
 
   if (isAlive(sessionModelRef)) {
@@ -100,7 +117,7 @@ export function resolveEffectivePromptModel(options: {
     }
   }
 
-  if (isAlive(currentSelectedModel)) {
+  if (isDraftOrCurrentAllowed(currentSelectedModel)) {
     return {
       model: enrichPromptModel(providers, currentSelectedModel),
       shouldScrubDraftModel,
@@ -117,8 +134,8 @@ export function resolveEffectivePromptModel(options: {
   const fallbackGroups = buildGroupedModelsForDropdown(
     providers,
     '',
-    undefined,
-    undefined,
+    modelVisibility,
+    providerVisibility,
     activeRoutingModelIds
   )
   for (const g of fallbackGroups) {
@@ -134,7 +151,11 @@ export function resolveEffectivePromptModel(options: {
     }
   }
 
-  for (const p of providers) {
+  const prioritizedProviders = [
+    ...providers.filter((p) => p.id !== 'opencode'),
+    ...providers.filter((p) => p.id === 'opencode'),
+  ]
+  for (const p of prioritizedProviders) {
     const keys = Object.keys(p.models || {})
     if (keys.length > 0) {
       return {
@@ -222,7 +243,12 @@ export function buildGroupedModelsForDropdown(
     models: { id: string; name: string }[]
   }[] = []
 
-  for (const p of providers) {
+  const prioritizedProviders = [
+    ...providers.filter((p) => p.id !== 'opencode'),
+    ...providers.filter((p) => p.id === 'opencode'),
+  ]
+
+  for (const p of prioritizedProviders) {
     const visibleModels: { id: string; name: string }[] = []
 
     for (const [mId, mObj] of Object.entries(p.models || {})) {
