@@ -458,7 +458,7 @@ export default function App() {
     },
     [
       isAntigravitySidePanelMode,
-      rightSidePanel.askSideQuestionInPanel,
+      rightSidePanel,
       askSideQuestion,
       messages,
       activeSession?.directory,
@@ -502,7 +502,7 @@ export default function App() {
     createNewSession,
     onToast: showToast,
   })
-
+  const migrateDraftQueueRef = useRef<(newSessionId: string) => void>(() => {})
   const handleSendPrompt = useCallback(
     async (
       text: string,
@@ -535,7 +535,7 @@ export default function App() {
             pinSessionId(newSession.id)
           }
           migrateDraftSideQuestions(newSession.id)
-          migrateDraftQueue(newSession.id)
+          migrateDraftQueueRef.current(newSession.id)
           return await sendPrompt(text, options, newSession.id)
         } catch (err) {
           console.error('[App] Failed to create session or send prompt on first send:', err)
@@ -553,9 +553,8 @@ export default function App() {
       }
       return await sendPrompt(text, options)
     },
-    [activeSessionId, projects, selectedProjectId, createNewSession, sendPrompt, isArchived, unarchiveSession]
+    [activeSessionId, projects, selectedProjectId, createNewSession, sendPrompt, isArchived, unarchiveSession, migrateDraftSideQuestions]
   )
-
   const {
     queuedMessages,
     isQueuePaused,
@@ -575,6 +574,7 @@ export default function App() {
     onSendPrompt: handleSendPrompt,
     onAbort: abort,
   })
+  migrateDraftQueueRef.current = migrateDraftQueue
 
   const [targetMessageId, setTargetMessageId] = useState<string | null>(null)
 

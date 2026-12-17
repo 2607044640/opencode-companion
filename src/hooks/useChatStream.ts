@@ -488,7 +488,7 @@ export function useChatStream(
       setError(null)
       return false
     },
-    [noteTurnEnd, commitTerminalError]
+    [noteTurnEnd, commitTerminalError, isUserStopped]
   )
 
   const finalizeCleanIdleTurn = useCallback(

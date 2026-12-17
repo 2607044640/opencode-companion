@@ -1,4 +1,5 @@
 import type { PromptAttachment } from '../types/opencode'
+import { normalizePromptAttachments } from './prompt-attachments'
 
 export interface QueuedPromptOptions {
   agent?: string
@@ -186,9 +187,11 @@ function persistableAttachment(att: PromptAttachment): PromptAttachment | null {
   if (!att || typeof att.mime !== 'string' || typeof att.url !== 'string' || att.url.length === 0) return null
   if (att.url.length > MAX_STORED_ATTACHMENT_CHARS) return null
   return {
+    ...(typeof att.id === 'string' && att.id.trim() ? { id: att.id } : {}),
     mime: att.mime,
     url: att.url,
     name: typeof att.name === 'string' ? att.name : undefined,
+    ...(att.kind ? { kind: att.kind } : {}),
   }
 }
 
@@ -202,7 +205,9 @@ export function persistableQueue(queue: Record<string, QueuedMessage[]>): Record
       if (!item || typeof item.id !== 'string' || typeof item.text !== 'string') continue
       const options = item.options
       const attachments = Array.isArray(options?.attachments)
-        ? options.attachments.map(persistableAttachment).filter((att): att is PromptAttachment => att !== null)
+        ? normalizePromptAttachments(
+            options.attachments.map(persistableAttachment).filter((att): att is PromptAttachment => att !== null)
+          )
         : []
       kept.push({
         id: item.id,

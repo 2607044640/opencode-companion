@@ -43,6 +43,7 @@ import {
   type SearchStatusFilter,
 } from './session-status-filter'
 import {
+  dedupeSessionsById,
   formatProjectPill,
   resolveSessionProject,
   selectSearchCorpus,
@@ -289,7 +290,7 @@ function FloatingSearchContent({
   }, [projects])
 
   const projectFilteredSessions = useMemo(() => {
-    const baseSessions = sessions.filter((s) => !isUnpromotedSideQuestionSession(s) && !isSwarmWorkerSession(s))
+    const baseSessions = dedupeSessionsById(sessions).filter((s) => !isUnpromotedSideQuestionSession(s) && !isSwarmWorkerSession(s))
     let corpus = baseSessions
     if (includeSwarmWorkers && searchableSwarmWorkers.length > 0) {
       const seen = new Set(baseSessions.map((s) => s.id))
@@ -409,17 +410,17 @@ function FloatingSearchContent({
     return filterSessionsById(projectFilteredSessions, query)
   }, [projectFilteredSessions, query])
 
+  const projectFilteredSessionsRef = useRef(projectFilteredSessions)
+  projectFilteredSessionsRef.current = projectFilteredSessions
   const messageCorpusKey = projectFilteredSessions
     .map((session) => `${session.id}:${session.time?.updated ?? 0}`)
     .join('\0')
-
   // Index walk is independent of the query. Typing used to abort the
   // in-flight fetches, so a session stayed invisible until it was opened.
   useEffect(() => {
     if (searchMode !== 'messages') return
-
     let cancelled = false
-    const corpus = projectFilteredSessions
+    const corpus = projectFilteredSessionsRef.current
 
     const run = async () => {
       const cachedTargets: SessionSearchTarget[] = []

@@ -235,7 +235,7 @@ export function FileViewModal({ item, directory, onClose }: FileViewModalProps) 
     return () => {
       cancelled = true
     }
-  }, [item])
+  }, [item, directory])
 
   useEffect(() => {
     if (!item) return

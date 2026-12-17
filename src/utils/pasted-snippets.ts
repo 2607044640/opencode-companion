@@ -27,6 +27,7 @@ export interface ParsedPastedSnippet {
  */
 export function isPastedAttachment(att?: PromptAttachment | null): boolean {
   if (!att) return false
+  if (att.kind === 'quote' || att.mime === 'text/x-quote') return false
   return (
     att.kind === 'pasted' ||
     att.mime === PASTED_SNIPPET_MIME ||

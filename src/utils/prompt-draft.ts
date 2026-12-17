@@ -6,6 +6,7 @@
  */
 
 import type { PromptAttachment } from '../types/opencode'
+import { normalizePromptAttachments } from './prompt-attachments'
 
 export const PROMPT_DRAFT_PREFIX = 'opencode_prompt_draft_'
 
@@ -61,7 +62,9 @@ export function getStoredPromptDraft(
 
     return {
       text: typeof parsed.text === 'string' ? parsed.text : '',
-      attachments: Array.isArray(parsed.attachments) ? parsed.attachments : [],
+      attachments: Array.isArray(parsed.attachments)
+        ? normalizePromptAttachments(parsed.attachments)
+        : [],
       model: hasModel ? parsed.model : undefined,
       agent: hasAgent ? parsed.agent : undefined,
       updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),

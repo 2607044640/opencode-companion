@@ -50,22 +50,34 @@ export function buildPromptParts(
     return parts
   }
 
-  // Input is already MessagePartInput[]
+  // Input is already MessagePartInput[] — count-aware matching preserves multiple identical
+  // attachments while staying idempotent when parts were already assembled once.
   const combined = [...input]
   if (attachments && attachments.length > 0) {
+    const existingFileUrlCounts = new Map<string, number>()
+    for (const part of combined) {
+      if (part.type === 'file' && typeof (part as any).url === 'string') {
+        const url = (part as any).url as string
+        existingFileUrlCounts.set(url, (existingFileUrlCounts.get(url) || 0) + 1)
+      }
+    }
+    const toPrepend: MessagePartInput[] = []
     for (const att of attachments) {
       if (isPastedAttachment(att) || isQuoteAttachment(att) || !att.url) continue
-      const exists = combined.some(
-        (p) => p.type === 'file' && (p as any).url === att.url
-      )
-      if (!exists) {
-        combined.unshift({
+      const remainingExisting = existingFileUrlCounts.get(att.url) || 0
+      if (remainingExisting > 0) {
+        existingFileUrlCounts.set(att.url, remainingExisting - 1)
+      } else {
+        toPrepend.push({
           type: 'file',
           mime: att.mime || 'image/png',
           filename: att.name || 'image.png',
           url: att.url,
         })
       }
+    }
+    if (toPrepend.length > 0) {
+      combined.unshift(...toPrepend)
     }
   }
   return combined

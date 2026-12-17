@@ -217,7 +217,7 @@ export const RelayHubDropdown: React.FC<RelayHubDropdownProps> = ({
     return () => {
       mounted = false
     }
-  }, [reloadProviders])
+  }, [reloadProviders, autoRefreshRelayQuota])
 
   useEffect(() => {
     const handleStorage = (e: StorageEvent) => {

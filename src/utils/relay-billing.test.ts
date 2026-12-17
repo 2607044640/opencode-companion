@@ -1,8 +1,7 @@
-import test, { describe, it } from 'node:test'
+import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   getRelayProviders,
-  saveRelayProviders,
   addRelayProvider,
   updateRelayProvider,
   deleteRelayProvider,
@@ -249,7 +248,7 @@ describe('Relay Billing Utilities (relay-billing.ts)', () => {
     })
 
     it('fetches quota successfully with mock fetch', async () => {
-      const mockFetch = (async (url: string | URL | Request) => {
+      const mockFetch = (async (_url: string | URL | Request) => {
         return {
           ok: true,
           status: 200,

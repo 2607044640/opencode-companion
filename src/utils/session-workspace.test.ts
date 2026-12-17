@@ -2,9 +2,12 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Project, Session } from '../types/opencode'
 import {
+  applySessionUpdate,
+  dedupeSessionsById,
   formatProjectPill,
   getProjectAbbreviation,
   isPendingSession,
+  patchSessionInList,
   pendingSessionPlaceholder,
   planSessionActivation,
   shouldAcceptSessionActivation,
@@ -12,6 +15,7 @@ import {
   resolveSessionProject,
   selectSearchCorpus,
   sessionBelongsToProjectFilter,
+  upsertSessionFront,
 } from './session-workspace'
 
 function makeProject(partial: Partial<Project> & Pick<Project, 'id' | 'worktree'>): Project {
@@ -318,5 +322,77 @@ describe('session-workspace: deep-link pin', () => {
     assert.equal(shouldAcceptSessionActivation('ses_target', 'ses_target'), true)
     assert.equal(shouldAcceptSessionActivation('ses_target', ''), false)
     assert.equal(shouldAcceptSessionActivation(null, 'ses_history'), true)
+  })
+})
+
+describe('session-workspace: session list deduplication', () => {
+  it('dedupeSessionsById removes duplicate IDs while preserving order', () => {
+    const first = makeSession({ id: 'ses_1', title: 'first' })
+    const dup = makeSession({ id: 'ses_1', title: 'dup' })
+    const second = makeSession({ id: 'ses_2', title: 'second' })
+    const res = dedupeSessionsById([first, dup, second])
+    assert.deepEqual(res.map((s) => s.id), ['ses_1', 'ses_2'])
+    assert.equal(res[0].title, 'first')
+  })
+
+  it('upsertSessionFront prevents createNewSession + SSE session.created duplicates', () => {
+    const sseCreated = makeSession({ id: 'ses_new', title: 'New session' })
+    const existing = makeSession({ id: 'ses_old', title: 'Old' })
+    const apiResult = makeSession({ id: 'ses_new', title: 'New session', directory: 'C:/APISpace' })
+    const next = upsertSessionFront([sseCreated, existing], apiResult)
+    assert.deepEqual(next.map((s) => s.id), ['ses_new', 'ses_old'])
+    assert.equal(next[0].directory, 'C:/APISpace')
+  })
+
+  it('applySessionUpdate merges partial SSE updates, promotes side questions, and keeps IDs unique', () => {
+    const existing = makeSession({
+      id: 'ses_1',
+      title: 'Original',
+      directory: 'C:/APISpace',
+      agent: 'build',
+      model: { id: 'gpt-6.1-sol', providerID: 'obsidian' },
+      time: { created: 100, updated: 100 },
+    })
+    const dup = makeSession({ id: 'ses_1', title: 'Stale dup' })
+    const normalizedPatch = makeSession({
+      id: 'ses_1',
+      title: 'Renamed',
+      directory: '',
+      agent: 'Default Agent',
+      model: { id: '', providerID: '' },
+      time: { created: 0, updated: 200 },
+    })
+    const updated = applySessionUpdate([existing, dup], normalizedPatch, {
+      id: 'ses_1',
+      title: 'Renamed',
+      time: { updated: 200 },
+    })
+    assert.equal(updated.length, 1)
+    assert.equal(updated[0].title, 'Renamed')
+    assert.equal(updated[0].directory, 'C:/APISpace')
+    assert.equal(updated[0].agent, 'build')
+    assert.equal(updated[0].model.id, 'gpt-6.1-sol')
+    assert.equal(updated[0].time.created, 100)
+    assert.equal(updated[0].time.updated, 200)
+
+    const promoted = makeSession({
+      id: 'ses_promoted',
+      title: 'Promoted',
+      metadata: { sideQuestion: false },
+    })
+    const withPromoted = applySessionUpdate(updated, promoted, {
+      id: 'ses_promoted',
+      metadata: { sideQuestion: false },
+    })
+    assert.deepEqual(withPromoted.map((s) => s.id), ['ses_promoted', 'ses_1'])
+  })
+
+  it('patchSessionInList updates target row and collapses any duplicate IDs', () => {
+    const a = makeSession({ id: 'ses_a', title: 'Old' })
+    const dup = makeSession({ id: 'ses_a', title: 'Dup' })
+    const b = makeSession({ id: 'ses_b', title: 'Other' })
+    const res = patchSessionInList([a, dup, b], 'ses_a', { title: 'New' })
+    assert.deepEqual(res.map((s) => s.id), ['ses_a', 'ses_b'])
+    assert.equal(res[0].title, 'New')
   })
 })

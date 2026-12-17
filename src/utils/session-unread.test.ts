@@ -1,8 +1,7 @@
-import test, { describe, it } from 'node:test'
+import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   getUnreadSessionIds,
-  saveUnreadSessionIds,
   markSessionUnread,
   markSessionRead,
   toggleSessionUnread,
@@ -12,9 +11,7 @@ import {
   clearHumanInitiated,
   handleSessionCompletion,
   isUserActivelyViewingSession,
-  isWindowFocused,
   UNREAD_SESSIONS_STORAGE_KEY,
-  HUMAN_PENDING_STORAGE_KEY,
 } from './session-unread'
 
 function createMockStorage(initialData: Record<string, string> = {}): Storage {

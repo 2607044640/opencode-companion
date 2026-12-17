@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import {
   buildCompositeChain,
@@ -49,24 +49,27 @@ export function FloatingModelRouter({ isOpen, onClose, initialTab = 'workflow' }
   const [notice, setNotice] = useState<string | null>(null)
   const [jsonText, setJsonText] = useState('')
   const [jsonDirty, setJsonDirty] = useState(false)
+  const jsonDirtyRef = useRef(false)
+  jsonDirtyRef.current = jsonDirty
   const saveLock = useRef(false)
   const revisionRef = useRef(0)
 
   const chain = useMemo(() => buildCompositeChain(settings, now), [settings, now])
   const cooling = chain.some((model) => isModelCooling(model, now))
 
-  const applyLoaded = (loaded: RoutingSettings, nextRevision: number, path = '') => {
+  const applyLoaded = useCallback((loaded: RoutingSettings, nextRevision: number, path = '') => {
     setSettings(loaded)
     setRevision(nextRevision)
     revisionRef.current = nextRevision
     if (path) setSourcePath(path)
-    if (!jsonDirty) setJsonText(JSON.stringify(loaded, null, 2))
-  }
+    if (!jsonDirtyRef.current) setJsonText(JSON.stringify(loaded, null, 2))
+  }, [])
 
   useEffect(() => {
     if (!isOpen) return
     setTab(initialTab)
     setJsonDirty(false)
+    jsonDirtyRef.current = false
     let stop = false
     void fetchRouterDocument().then((remote) => {
       if (stop) return
@@ -74,17 +77,14 @@ export function FloatingModelRouter({ isOpen, onClose, initialTab = 'workflow' }
       else applyLoaded(loadRouterSettings(), 0)
     })
     const timer = window.setInterval(() => {
-      if (saveLock.current || jsonDirty) return
+      if (saveLock.current || jsonDirtyRef.current) return
       void fetchRouterDocument().then((remote) => {
         if (!remote || remote.revision === revisionRef.current) return
         applyLoaded(remote.settings, remote.revision, remote.path)
       })
     }, 4000)
-    return () => {
-      stop = true
-      window.clearInterval(timer)
-    }
-  }, [isOpen, initialTab])
+    return () => { stop = true; window.clearInterval(timer) }
+  }, [isOpen, initialTab, applyLoaded])
 
   useEffect(() => {
     if (!isOpen || !cooling) return

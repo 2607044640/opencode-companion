@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react'
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import {
   LineChart,
   X,
@@ -214,17 +214,16 @@ export const RelayCostAnalyticsModal: React.FC<RelayCostAnalyticsModalProps> = (
   }, [filteredHistory, curveMode, disabledProviders])
 
   // Coordinate mapping helper
-  const getX = (index: number, total: number) => {
+  const getX = useCallback((index: number, total: number) => {
     if (total <= 1) return padLeft + chartW / 2
     return padLeft + (index / (total - 1)) * chartW
-  }
-
-  const getY = (val: number) => {
+  }, [padLeft, chartW])
+  const getY = useCallback((val: number) => {
     const { minVal, maxVal } = chartMetrics
     if (maxVal === minVal) return padTop + chartH / 2
     const ratio = (val - minVal) / (maxVal - minVal)
     return padTop + chartH - ratio * chartH
-  }
+  }, [chartMetrics, padTop, chartH])
 
   // Generate SVG Points for Single Total Line
   const singleLinePoints = useMemo(() => {
@@ -234,7 +233,7 @@ export const RelayCostAnalyticsModal: React.FC<RelayCostAnalyticsModalProps> = (
       y: getY(s.totalNormalizedUsd),
       snapshot: s,
     }))
-  }, [filteredHistory, chartMetrics])
+  }, [filteredHistory, getX, getY])
 
   // Generate SVG Points for Multi Lines (by provider)
   const multiLineSeries = useMemo(() => {
@@ -260,7 +259,7 @@ export const RelayCostAnalyticsModal: React.FC<RelayCostAnalyticsModalProps> = (
           points,
         }
       })
-  }, [filteredHistory, allProviderMetas, disabledProviders, chartMetrics])
+  }, [filteredHistory, allProviderMetas, disabledProviders, getX, getY])
 
   // Single line paths (stroke + fill)
   const singlePath = useMemo(() => generateSmoothSvgPath(singleLinePoints), [singleLinePoints])

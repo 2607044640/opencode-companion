@@ -8,7 +8,6 @@ import {
   formatTokenLimit,
   getTokenColorClasses,
   calculateOpenCodeContextUsage,
-  DEFAULT_MODEL_PROFILES,
 } from './token-limit'
 
 describe('Token Limit & Model Profile Resolution', () => {

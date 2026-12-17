@@ -71,6 +71,21 @@ describe('Prompt Parts & Optimistic Message Resolvers', () => {
     // Calling again with same attachment should deduplicate by URL
     const partsDedupe = buildPromptParts(parts, attachments)
     assert.equal(partsDedupe.length, 2)
+
+    // Preserves multiple identical image attachments while staying idempotent
+    const dupAttachments: PromptAttachment[] = [
+      { id: 'a1', name: 'same.png', mime: 'image/png', url: 'data:image/png;base64,dup' },
+      { id: 'a2', name: 'same.png', mime: 'image/png', url: 'data:image/png;base64,dup' },
+    ]
+    const twoParts = buildPromptParts('two identical images', dupAttachments)
+    assert.equal(twoParts.filter((p) => p.type === 'file').length, 2)
+    const idempotentTwo = buildPromptParts(twoParts, dupAttachments)
+    assert.equal(idempotentTwo.filter((p) => p.type === 'file').length, 2)
+    const toppedUp = buildPromptParts(
+      [{ type: 'file', mime: 'image/png', filename: 'same.png', url: 'data:image/png;base64,dup' }],
+      dupAttachments
+    )
+    assert.equal(toppedUp.filter((p) => p.type === 'file').length, 2)
   })
 
   test('buildOptimisticMessage: constructs valid user message with optimistic flag', () => {

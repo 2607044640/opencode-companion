@@ -216,7 +216,7 @@ interface MarkdownCodeBlockProps {
   [key: string]: any
 }
 
-function MarkdownCodeBlock({ children, isZenMode, node, ...props }: MarkdownCodeBlockProps) {
+function MarkdownCodeBlock({ children, isZenMode, node: _node, ...props }: MarkdownCodeBlockProps) {
   const [copied, setCopied] = useState(false)
   const preRef = useRef<HTMLPreElement>(null)
 

@@ -2,7 +2,6 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   extractSubagentTopology,
-  resolveSubagentRole,
   formatTopologyDuration,
 } from '../../utils/subagent-topology'
 import type { Message, Session } from '../../types/opencode'

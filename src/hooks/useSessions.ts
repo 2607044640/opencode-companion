@@ -28,12 +28,17 @@ import {
   isSessionArchived,
 } from "../utils/archiving";
 import {
+  applySessionUpdate,
+  dedupeSessionsById,
   isPendingSession,
+  patchSessionInList,
   pendingSessionPlaceholder,
   planSessionActivation,
   resolveCanonicalProjectId,
   shouldAcceptSessionActivation,
+  upsertSessionFront,
 } from "../utils/session-workspace";
+import { isSameOrSubdirectory } from "../utils/sidebar-helpers";
 import {
   isUnpromotedSideQuestionSession,
   isWithinInFlightSideQuestionFork,
@@ -47,29 +52,63 @@ export interface SessionGroup {
   sessions: Session[];
 }
 
-function normalizePath(p?: string): string {
-  if (!p) return "";
-  return p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+function buildCachedSessionFallback(
+  id: string,
+  info: {
+    title: string;
+    directory?: string;
+    projectID?: string;
+    model?: Session["model"];
+    agent?: string;
+    time?: Partial<Session["time"]>;
+  },
+): Session {
+  return {
+    id,
+    slug: id,
+    projectID: info.projectID || "global",
+    directory: info.directory || "",
+    title: info.title,
+    agent: info.agent || "Default Agent",
+    model: info.model || { id: "", providerID: "" },
+    tokens: {
+      input: 0,
+      output: 0,
+      reasoning: 0,
+      cache: { read: 0, write: 0 },
+    },
+    cost: 0,
+    time: {
+      created: info.time?.created || 0,
+      updated: info.time?.updated || 0,
+    },
+  };
 }
 
-function isSameOrSubdirectory(parentPath: string, targetPath: string): boolean {
-  const parent = normalizePath(parentPath);
-  const target = normalizePath(targetPath);
-  if (!parent || !target) return false;
-  if (parent === target) return true;
-  if (target.startsWith(parent + "/")) return true;
-
-  // Support cross-OS path equivalence (e.g. C:/projects/APISpace vs /workspace/projects/APISpace)
-  const parentSegments = parent.split("/").filter(Boolean);
-  const parentBase = parentSegments.pop();
-  if (!parentBase) return false;
-
-  const targetSegments = target.split("/").filter(Boolean);
-  if (targetSegments.includes(parentBase)) {
-    return true;
-  }
-
-  return false;
+function persistSessionTabMetadata(
+  sessionId: string,
+  incoming: Partial<Pick<Session, "title" | "directory" | "projectID" | "model" | "agent" | "time">>,
+  options?: { onlyIfPresentOrTitled?: boolean; fallback?: Session },
+): void {
+  if (!sessionId || sessionId === DRAFT_SESSION_ID) return;
+  try {
+    const stored = getStoredTabTitles();
+    const prev = stored[sessionId];
+    const fb = options?.fallback;
+    if (options?.onlyIfPresentOrTitled && !prev && !incoming.title) return;
+    stored[sessionId] = {
+      title: incoming.title || fb?.title || prev?.title || "",
+      directory: incoming.directory || fb?.directory || prev?.directory,
+      projectID: incoming.projectID || fb?.projectID || prev?.projectID,
+      model: incoming.model?.id ? incoming.model : fb?.model || prev?.model,
+      agent:
+        incoming.agent && incoming.agent !== "Default Agent"
+          ? incoming.agent
+          : fb?.agent || prev?.agent,
+      time: incoming.time || fb?.time || prev?.time,
+    };
+    saveStoredTabTitles(stored);
+  } catch {}
 }
 
 export function useSessions() {
@@ -85,29 +124,10 @@ export function useSessions() {
         if (id === DRAFT_SESSION_ID) continue;
         const info = stored[id];
         if (info && info.title) {
-          cachedSessions.push({
-            id,
-            slug: id,
-            projectID: info.projectID || "global",
-            directory: info.directory || "",
-            title: info.title,
-            agent: info.agent || "Default Agent",
-            model: info.model || { id: "", providerID: "" },
-            tokens: {
-              input: 0,
-              output: 0,
-              reasoning: 0,
-              cache: { read: 0, write: 0 },
-            },
-            cost: 0,
-            time: {
-              created: info.time?.created || 0,
-              updated: info.time?.updated || 0,
-            },
-          });
+          cachedSessions.push(buildCachedSessionFallback(id, info));
         }
       }
-      return cachedSessions;
+      return dedupeSessionsById(cachedSessions);
     } catch {
       return [];
     }
@@ -208,31 +228,11 @@ export function useSessions() {
       if (pinnedDeepLinkRef.current === session.id)
         pinnedDeepLinkRef.current = null;
       if (plan.shouldInsert) {
-        setSessions((prev) =>
-          prev.some((s) => s.id === session.id) ? prev : [session, ...prev],
-        );
+        setSessions((prev) => upsertSessionFront(prev, session));
       } else {
-        setSessions((prev) =>
-          prev.map((s) => (s.id === session.id ? { ...s, ...session } : s)),
-        );
+        setSessions((prev) => patchSessionInList(prev, session.id, session));
       }
-      try {
-        const stored = getStoredTabTitles();
-        if (stored[session.id] || session.title) {
-          stored[session.id] = {
-            title: session.title || stored[session.id]?.title || "",
-            directory: session.directory || stored[session.id]?.directory,
-            projectID: session.projectID || stored[session.id]?.projectID,
-            model: session.model?.id ? session.model : stored[session.id]?.model,
-            agent:
-              session.agent && session.agent !== "Default Agent"
-                ? session.agent
-                : stored[session.id]?.agent,
-            time: session.time || stored[session.id]?.time,
-          };
-          saveStoredTabTitles(stored);
-        }
-      } catch {}
+      persistSessionTabMetadata(session.id, session, { onlyIfPresentOrTitled: true });
       setActiveSessionId(session.id);
       setOpenTabIds((prev) =>
         prev.includes(session.id) ? prev : [...prev, session.id],
@@ -348,26 +348,7 @@ export function useSessions() {
           if (prev) {
             fallbacks.push(prev);
           } else if (storedCache[id]) {
-            fallbacks.push({
-              id,
-              slug: id,
-              projectID: storedCache[id].projectID || "global",
-              directory: storedCache[id].directory || "",
-              title: storedCache[id].title,
-              agent: "Default Agent",
-              model: { id: "", providerID: "" },
-              tokens: {
-                input: 0,
-                output: 0,
-                reasoning: 0,
-                cache: { read: 0, write: 0 },
-              },
-              cost: 0,
-              time: {
-                created: storedCache[id].time?.created || 0,
-                updated: storedCache[id].time?.updated || 0,
-              },
-            });
+            fallbacks.push(buildCachedSessionFallback(id, storedCache[id]));
           }
         }
         if (fallbacks.length > 0) {
@@ -401,7 +382,7 @@ export function useSessions() {
         saveStoredTabTitles(updatedTitlesToStore);
       }
 
-      setSessions(nextSessions);
+      setSessions(dedupeSessionsById(nextSessions));
 
       if (targetSessionId) {
         const plan = planSessionActivation({
@@ -478,18 +459,12 @@ export function useSessions() {
         const timer = setTimeout(() => {
           pendingForkTimers.delete(session.id);
           if (isUnpromotedSideQuestionSession(session) || isSwarmWorkerSession(session)) return;
-          setSessions((prev) => [
-            session,
-            ...prev.filter((s) => s.id !== session.id),
-          ]);
+          setSessions((prev) => upsertSessionFront(prev, session));
         }, 1500);
         pendingForkTimers.set(session.id, timer);
         return;
       }
-      setSessions((prev) => [
-        session,
-        ...prev.filter((s) => s.id !== session.id),
-      ]);
+      setSessions((prev) => upsertSessionFront(prev, session));
     });
 
     const unsubDeleted = sseManager.on(
@@ -535,58 +510,9 @@ export function useSessions() {
         return;
       }
 
-      setSessions((prev) => {
-        const exists = prev.some((s) => s.id === session.id);
-        if (exists) {
-          return prev.map((s) => {
-            if (s.id !== session.id) return s;
-            const mergedModel = rawSession.model
-              ? session.model
-              : s.model;
-            const mergedTokens = rawSession.tokens
-              ? session.tokens
-              : s.tokens;
-            const mergedRevert = "revert" in rawSession ? session.revert : s.revert;
-            return {
-              ...s,
-              ...(rawSession.projectID || rawSession.project_id ? { projectID: session.projectID } : {}),
-              ...("parentID" in rawSession ? { parentID: session.parentID } : {}),
-              ...(rawSession.directory || rawSession.location?.directory ? { directory: session.directory } : {}),
-              ...(rawSession.title ? { title: session.title } : {}),
-              ...("agent" in rawSession ? { agent: session.agent } : {}),
-              ...(mergedModel ? { model: mergedModel } : {}),
-              ...(mergedTokens ? { tokens: mergedTokens } : {}),
-              ...("cost" in rawSession ? { cost: session.cost } : {}),
-              ...("metadata" in rawSession ? { metadata: session.metadata } : {}),
-              revert: mergedRevert,
-              time: {
-                created: rawSession.time?.created ? session.time.created : s.time.created,
-                updated: rawSession.time?.updated ? session.time.updated : s.time.updated,
-              },
-            };
-          });
-        }
-        if (!session.parentID && session.metadata?.sideQuestion === false) {
-          return [session, ...prev];
-        }
-        return prev;
-      });
+      setSessions((prev) => applySessionUpdate(prev, session, rawSession));
       if (session.id) {
-        try {
-          const stored = getStoredTabTitles();
-          stored[session.id] = {
-            title: session.title || stored[session.id]?.title || "",
-            directory: session.directory || stored[session.id]?.directory,
-            projectID: session.projectID || stored[session.id]?.projectID,
-            model: session.model?.id ? session.model : stored[session.id]?.model,
-            agent:
-              session.agent && session.agent !== "Default Agent"
-                ? session.agent
-                : stored[session.id]?.agent,
-            time: session.time || stored[session.id]?.time,
-          };
-          saveStoredTabTitles(stored);
-        } catch {}
+        persistSessionTabMetadata(session.id, session);
       }
     });
 
@@ -874,7 +800,7 @@ export function useSessions() {
     }) => {
       try {
         const newSession = await api.createSession(params);
-        setSessions((prev) => [newSession, ...prev]);
+        setSessions((prev) => upsertSessionFront(prev, newSession));
         // Swap draft tab in-place if open, or select new session
         setOpenTabIds((prev) => {
           if (prev.includes(DRAFT_SESSION_ID)) {
@@ -974,7 +900,7 @@ export function useSessions() {
 
       return matchProject && matchQuery;
     });
-  }, [sessions, projects, selectedProjectId, searchQuery]);
+  }, [sessions, archivedIds, projects, selectedProjectId, searchQuery]);
 
   // Group sessions by date category (Today, Yesterday, Older)
   const groupedSessions = useMemo((): SessionGroup[] => {
@@ -1054,26 +980,10 @@ export function useSessions() {
         sanitizedPatch.title = sanitizeSessionTitle(patch.title);
       }
       // 1. Optimistic update in local state and persistent title cache
-      try {
-        const stored = getStoredTabTitles();
-        const current = sessionsRef.current.find((s) => s.id === sessionId);
-        stored[sessionId] = {
-          title: sanitizedPatch.title || current?.title || "",
-          directory: sanitizedPatch.directory || current?.directory,
-          projectID: sanitizedPatch.projectID || current?.projectID,
-          model: sanitizedPatch.model || current?.model,
-          agent:
-            sanitizedPatch.agent && sanitizedPatch.agent !== "Default Agent"
-              ? sanitizedPatch.agent
-              : current?.agent,
-          time: current?.time,
-        };
-        saveStoredTabTitles(stored);
-      } catch {}
+      const currentSession = sessionsRef.current.find((s) => s.id === sessionId);
+      persistSessionTabMetadata(sessionId, sanitizedPatch, { fallback: currentSession });
 
-      setSessions((prev) =>
-        prev.map((s) => (s.id === sessionId ? { ...s, ...sanitizedPatch } : s)),
-      );
+      setSessions((prev) => patchSessionInList(prev, sessionId, sanitizedPatch));
 
       // 2. Persist to backend if title or model is being updated
       if (patch.title !== undefined || patch.model !== undefined) {
@@ -1194,10 +1104,7 @@ export function useSessions() {
 
   const promoteSessionToMain = useCallback(
     (promoted: Session) => {
-      setSessions((prev) => [
-        promoted,
-        ...prev.filter((s) => s.id !== promoted.id),
-      ]);
+      setSessions((prev) => upsertSessionFront(prev, promoted));
       selectSession(promoted.id);
     },
     [selectSession],

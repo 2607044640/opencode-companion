@@ -199,8 +199,40 @@ describe('message queue', () => {
     const loaded = loadPersistedQueue(storage)
     assert.equal(loaded.ses_1[0].text, 'with image')
     assert.equal(loaded.ses_1[0].options?.attachments?.[0].url, 'data:image/png;base64,aaa')
+    assert.ok(loaded.ses_1[0].options?.attachments?.[0].id)
     savePersistedQueue(storage, {})
     assert.equal(loadPersistedQueue(storage).ses_1, undefined)
+  })
+
+  it('preserves distinct attachment ids across persistence round-trip for duplicate images', () => {
+    const memory = new Map<string, string>()
+    const storage = {
+      getItem: (key: string) => memory.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        memory.set(key, value)
+      },
+      removeItem: (key: string) => {
+        memory.delete(key)
+      },
+    }
+    const item = createQueuedMessage(
+      'two identical',
+      {
+        attachments: [
+          { id: 'img_1', kind: 'image', mime: 'image/png', url: 'data:image/png;base64,same', name: 'image.png' },
+          { id: 'img_2', kind: 'image', mime: 'image/png', url: 'data:image/png;base64,same', name: 'image.png' },
+        ],
+      },
+      1
+    )
+    savePersistedQueue(storage, { ses_1: [item] })
+    const loaded = loadPersistedQueue(storage)
+    const atts = loaded.ses_1[0].options?.attachments ?? []
+    assert.equal(atts.length, 2)
+    assert.equal(atts[0].id, 'img_1')
+    assert.equal(atts[1].id, 'img_2')
+    assert.equal(atts[0].kind, 'image')
+    assert.equal(atts[1].kind, 'image')
   })
 
   it('ignores corrupt queue storage', () => {

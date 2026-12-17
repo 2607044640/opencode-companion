@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   X,
   CornerDownLeft,
@@ -97,7 +97,7 @@ export function ConfirmUndoModal({
   const wasReverting = useRef(false)
   const busy = isReverting || isPending
 
-  const modes: ModeOption[] = [
+  const modes = useMemo<ModeOption[]>(() => [
     {
       id: 'both',
       title: t.chat.revertModeBothTitle,
@@ -126,7 +126,7 @@ export function ConfirmUndoModal({
       icon: Sparkles,
       affectsFiles: false,
     },
-  ]
+  ], [t])
 
   const currentMode = modes[selectedModeIndex] || modes[0]
 
@@ -167,7 +167,10 @@ export function ConfirmUndoModal({
 
   const files = plan?.files || []
   const hasConflicts = files.some((item) => item.status === 'conflict' || item.status === 'unrestorable')
-  const modeIsAvailable = (mode: ModeOption) => !mode.affectsFiles || (!previewFailed && !loading && Boolean(plan))
+  const modeIsAvailable = useCallback(
+    (mode: ModeOption) => !mode.affectsFiles || (!previewFailed && !loading && Boolean(plan)),
+    [previewFailed, loading, plan]
+  )
 
   // Keyboard navigation: ArrowUp/Down cycle modes, Enter confirms, Escape closes
   useEffect(() => {
@@ -214,7 +217,7 @@ export function ConfirmUndoModal({
 
     window.addEventListener('keydown', handleKeyDown, true)
     return () => window.removeEventListener('keydown', handleKeyDown, true)
-  }, [isOpen, busy, currentMode.id, modes.length, submit, onClose, previewFailed, loading, plan])
+  }, [isOpen, busy, currentMode.id, modes, modeIsAvailable, submit, onClose])
 
   if (!isOpen) return null
 

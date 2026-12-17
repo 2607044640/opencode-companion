@@ -64,7 +64,10 @@ export function Header({
 }: HeaderProps) {
   const { lang, t } = useI18n()
   const isZh = lang.startsWith('zh')
-  const cachedTitles = useMemo(() => getStoredTabTitles(), [openTabIds, sessions])
+  const cachedTitles = useMemo(
+    () => (openTabIds.length >= 0 && sessions.length >= 0 ? getStoredTabTitles() : {}),
+    [openTabIds, sessions]
+  )
 
   const [contextMenu, setContextMenu] = useState<{
     tabId: string

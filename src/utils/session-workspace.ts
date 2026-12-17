@@ -311,3 +311,78 @@ export function shouldAcceptSessionActivation(
   if (!pinnedSessionId) return true
   return nextSessionId === pinnedSessionId
 }
+
+/** Keeps the first occurrence of each non-empty session ID so lists never duplicate rows. */
+export function dedupeSessionsById(sessions: readonly Session[]): Session[] {
+  const seen = new Set<string>()
+  const out: Session[] = []
+  for (const s of sessions) {
+    if (!s?.id || seen.has(s.id)) continue
+    seen.add(s.id)
+    out.push(s)
+  }
+  return out
+}
+
+/** Inserts or promotes a session to the front while preserving any richer existing fields and deduplicating by ID. */
+export function upsertSessionFront(prev: readonly Session[], incoming: Session): Session[] {
+  if (!incoming?.id) return dedupeSessionsById(prev)
+  const existing = prev.find((s) => s.id === incoming.id)
+  const merged = existing ? { ...existing, ...incoming } : incoming
+  return [merged, ...dedupeSessionsById(prev.filter((s) => s.id !== incoming.id))]
+}
+
+/**
+ * Applies a partial SSE `session.updated` payload to the session list while preserving
+ * unmentioned fields, promoting newly unflagged side-question sessions, and guaranteeing unique IDs.
+ */
+export function applySessionUpdate(
+  prev: readonly Session[],
+  normalized: Session,
+  rawSession: Record<string, any>
+): Session[] {
+  if (!normalized?.id) return dedupeSessionsById(prev)
+  const exists = prev.some((s) => s.id === normalized.id)
+  if (exists) {
+    return dedupeSessionsById(
+      prev.map((s) => {
+        if (s.id !== normalized.id) return s
+        const mergedModel = rawSession.model ? normalized.model : s.model
+        const mergedTokens = rawSession.tokens ? normalized.tokens : s.tokens
+        const mergedRevert = 'revert' in rawSession ? normalized.revert : s.revert
+        return {
+          ...s,
+          ...(rawSession.projectID || rawSession.project_id ? { projectID: normalized.projectID } : {}),
+          ...('parentID' in rawSession ? { parentID: normalized.parentID } : {}),
+          ...(rawSession.directory || rawSession.location?.directory ? { directory: normalized.directory } : {}),
+          ...(rawSession.title ? { title: normalized.title } : {}),
+          ...('agent' in rawSession ? { agent: normalized.agent } : {}),
+          ...(mergedModel ? { model: mergedModel } : {}),
+          ...(mergedTokens ? { tokens: mergedTokens } : {}),
+          ...('cost' in rawSession ? { cost: normalized.cost } : {}),
+          ...('metadata' in rawSession ? { metadata: normalized.metadata } : {}),
+          revert: mergedRevert,
+          time: {
+            created: rawSession.time?.created ? normalized.time.created : s.time.created,
+            updated: rawSession.time?.updated ? normalized.time.updated : s.time.updated,
+          },
+        }
+      })
+    )
+  }
+  if (!normalized.parentID && normalized.metadata?.sideQuestion === false) {
+    return upsertSessionFront(prev, normalized)
+  }
+  return dedupeSessionsById(prev)
+}
+
+/** Applies a shallow local patch to a session by ID while maintaining unique session rows. */
+export function patchSessionInList(
+  prev: readonly Session[],
+  sessionId: string,
+  patch: Partial<Session>
+): Session[] {
+  return dedupeSessionsById(
+    prev.map((s) => (s.id === sessionId ? { ...s, ...patch } : s))
+  )
+}

@@ -3,7 +3,6 @@ import assert from 'node:assert'
 import {
   ANTIGRAVITY_SLASH_COMMANDS,
   findSlashCommand,
-  parseSlashCommandInput,
   formatSlashCommandPrompt,
 } from '../../utils/slash-commands'
 import { mergeBuiltinCommands } from './prompt-input-helpers'

@@ -11,7 +11,7 @@ import {
   mergePastedUserInputAttachments,
   registerSentMessageAttachments,
 } from './copied-user-input'
-import { PASTED_SNIPPET_MIME, createPastedAttachment } from './pasted-snippets'
+import { createPastedAttachment } from './pasted-snippets'
 
 describe('copied-user-input utility tests', () => {
   beforeEach(() => {
@@ -152,7 +152,7 @@ describe('copied-user-input utility tests', () => {
     assert.equal(merged.text, 'Pasted: [Here, user inserted p2 text]')
   })
 
-  it('avoids duplicating identical images when merged', () => {
+  it('avoids duplicating identical images when merged against already-present attachment', () => {
     const img: PromptAttachment = {
       id: 'img_a',
       name: 'test.png',
@@ -163,6 +163,63 @@ describe('copied-user-input utility tests', () => {
 
     const merged = mergePastedUserInputAttachments([img], [img], 'Some prompt')
     assert.equal(merged.attachments.length, 1)
+  })
+
+  it('preserves multiple identical images when pasting a copied multi-image message', () => {
+    const imgA: PromptAttachment = {
+      id: 'img_a',
+      name: 'image.png',
+      mime: 'image/png',
+      url: 'data:image/png;base64,same_image_data',
+      kind: 'image',
+    }
+    const imgB: PromptAttachment = {
+      id: 'img_b',
+      name: 'image.png',
+      mime: 'image/png',
+      url: 'data:image/png;base64,same_image_data',
+      kind: 'image',
+    }
+
+    const intoEmpty = mergePastedUserInputAttachments([imgA, imgB], [], 'Copy two identical images')
+    assert.equal(intoEmpty.attachments.length, 2)
+    assert.notEqual(intoEmpty.attachments[0].id, intoEmpty.attachments[1].id)
+
+    const intoExisting = mergePastedUserInputAttachments(
+      [imgA, imgB],
+      [{ ...imgA, id: 'existing_1' }],
+      'Copy two identical images'
+    )
+    assert.equal(intoExisting.attachments.length, 2)
+  })
+
+  it('omits synthetic image-count preview text when matching image-only copied message', () => {
+    const img: PromptAttachment = {
+      id: 'img_only_1',
+      name: 'image.png',
+      mime: 'image/png',
+      url: 'data:image/png;base64,img_only',
+      kind: 'image',
+    }
+    const msg: Message = {
+      info: { id: 'msg_img_only', sessionID: 's1', role: 'user' },
+      parts: [
+        { type: 'file', id: 'f1', mime: 'image/png', filename: 'image.png', url: img.url } as FilePart,
+        { type: 'file', id: 'f2', mime: 'image/png', filename: 'image.png', url: img.url } as FilePart,
+      ],
+    }
+
+    recordCopiedUserInput({
+      message: msg,
+      displayText: '',
+      fullText: '',
+      copiedText: '[2 个附件/图片]',
+    })
+
+    const matched = matchCopiedUserInput('[2 个附件/图片]', [msg])
+    assert.ok(matched)
+    assert.equal(matched.text, '')
+    assert.equal(matched.attachments.length, 2)
   })
 
   it('preserves exact sent attachment order via registerSentMessageAttachments', () => {

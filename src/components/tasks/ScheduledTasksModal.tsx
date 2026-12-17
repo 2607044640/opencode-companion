@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useMemo } from 'react'
 import {
   Clock,
   Plus,
@@ -54,9 +54,11 @@ export function ScheduledTasksModal({
   const [formDirectory, setFormDirectory] = useState<string>('')
   const [formAgent, setFormAgent] = useState<string>('build')
 
-  const canonicalProjects = projects.filter(
-    (p) => p.id !== 'global' && Boolean(matchCanonicalWorkspace(p.worktree, p.name))
+  const canonicalProjects = useMemo(
+    () => projects.filter((p) => p.id !== 'global' && Boolean(matchCanonicalWorkspace(p.worktree, p.name))),
+    [projects]
   )
+  const defaultCanonicalWorktree = canonicalProjects[0]?.worktree ?? ''
 
   const reloadTasks = useCallback(() => {
     setTasks(getScheduledTasks())
@@ -66,11 +68,11 @@ export function ScheduledTasksModal({
     if (isOpen) {
       reloadTasks()
       setIsCreating(false)
-      if (canonicalProjects.length > 0 && !formDirectory) {
-        setFormDirectory(canonicalProjects[0].worktree)
+      if (defaultCanonicalWorktree) {
+        setFormDirectory((prev) => prev || defaultCanonicalWorktree)
       }
     }
-  }, [isOpen, reloadTasks])
+  }, [isOpen, reloadTasks, defaultCanonicalWorktree])
 
   // Live timer tick for countdowns
   const [nowTimestamp, setNowTimestamp] = useState(() => Date.now())

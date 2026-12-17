@@ -1,4 +1,4 @@
-import test, { describe, it } from 'node:test'
+import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   calculateNextRun,
@@ -6,12 +6,10 @@ import {
   shouldRunTask,
   advanceTaskAfterRun,
   getScheduledTasks,
-  saveScheduledTasks,
   addScheduledTask,
   updateScheduledTask,
   deleteScheduledTask,
   ScheduledTask,
-  SCHEDULED_TASKS_STORAGE_KEY,
 } from './scheduler'
 
 function createMockStorage(initialData: Record<string, string> = {}): Storage {

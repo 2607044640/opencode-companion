@@ -1,10 +1,9 @@
-import test, { describe, it } from 'node:test'
+import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   DEFAULT_PREFERENCES,
   THEME_PRESETS,
   DEFAULT_THEME_COLORS,
-  UserPreferences,
   getPreferences,
 } from './preferences'
 

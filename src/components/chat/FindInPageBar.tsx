@@ -138,6 +138,9 @@ export function FindInPageBar({
     }
   }, [])
 
+  const currentIndexRef = useRef(currentIndex)
+  currentIndexRef.current = currentIndex
+
   useEffect(() => {
     if (!isOpen) {
       clearCSSHighlights()
@@ -146,7 +149,7 @@ export function FindInPageBar({
     }
 
     if (matches.length > 0) {
-      const nextIdx = currentIndex >= matches.length ? 0 : currentIndex
+      const nextIdx = currentIndexRef.current >= matches.length ? 0 : currentIndexRef.current
       setCurrentIndex(nextIdx)
       jumpToMatch(matches[nextIdx])
     } else {
@@ -154,7 +157,7 @@ export function FindInPageBar({
       clearCSSHighlights()
       setOverlayRect(null)
     }
-  }, [matches, isOpen])
+  }, [matches, isOpen, jumpToMatch])
 
   // Clear highlights if query is emptied
   useEffect(() => {

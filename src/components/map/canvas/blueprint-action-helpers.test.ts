@@ -282,7 +282,7 @@ test("executeConnectAction handles unowned session instantiation and wiring", ()
 
   // Test selecting existing session without fromNode (locates card, does NOT enter session)
   let locatedCardId = ""
-  let locatedPos: any = null
+  let _locatedPos: any = null
   let sessionSelected = false
   let locateToast = ""
 
@@ -309,7 +309,7 @@ test("executeConnectAction handles unowned session instantiation and wiring", ()
     },
     onLocateCard: (cardId, pos) => {
       locatedCardId = cardId
-      locatedPos = pos
+      _locatedPos = pos
     },
     isZh: true,
   })

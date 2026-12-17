@@ -317,8 +317,6 @@ describe('useChatStream Transition and SSE Lifecycle Contracts', () => {
   })
 
   it('applySnapshot accepts idle status after send grace period has elapsed', () => {
-    const statusEpoch = 1
-    const statusEpochRef = { current: 1 }
     const sessionBusyRef = { current: true }
     let committedStatus: SessionStatusPayload | null = null
 

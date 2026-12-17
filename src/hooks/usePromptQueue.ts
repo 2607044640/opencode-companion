@@ -28,6 +28,8 @@ export interface UsePromptQueueParams {
   onAbort: (opts?: { preempt?: boolean }) => Promise<void>
 }
 
+const EMPTY_QUEUED_MESSAGES: QueuedMessage[] = []
+
 export function usePromptQueue({
   activeSessionId,
   isBusy,
@@ -56,7 +58,7 @@ export function usePromptQueue({
   }, [queueBySession])
 
   const queueSessionKey = activeSessionId || DRAFT_SESSION_ID
-  const queuedMessages = queueBySession[queueSessionKey] || []
+  const queuedMessages = queueBySession[queueSessionKey] ?? EMPTY_QUEUED_MESSAGES
   const isPaused = Boolean(pausedBySession[queueSessionKey])
 
   const queuedMessagesRef = useRef(queuedMessages)

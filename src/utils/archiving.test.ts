@@ -1,4 +1,4 @@
-import test, { describe, it } from 'node:test'
+import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   getArchivedSessionIds,
@@ -11,7 +11,6 @@ import {
   ARCHIVED_SESSIONS_STORAGE_KEY,
 } from './archiving'
 import {
-  PINNED_SESSIONS_STORAGE_KEY,
   savePinnedSessionIds,
   getPinnedSessionIds,
 } from './pinning'

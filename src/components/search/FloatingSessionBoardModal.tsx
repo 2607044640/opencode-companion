@@ -109,6 +109,8 @@ export function FloatingSessionBoardModal({ sessions, projects, initialSelectedP
   }
 
   const finishDrag = () => { dragged.current = null; setDragging(null); setDropTarget('') }
+  const keyActionsRef = useRef({ recycle, archive, zh })
+  keyActionsRef.current = { recycle, archive, zh }
 
   useEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -136,13 +138,13 @@ export function FloatingSessionBoardModal({ sessions, projects, initialSelectedP
           setEditor({ kind: 'session', sessionId: target.session.id, value: target.session.title || target.session.id })
         } else if (k === 'd') {
           event.preventDefault()
-          archive(target.session.id)
+          keyActionsRef.current.archive(target.session.id)
         } else if (k === 'r') {
           event.preventDefault()
           if (target.groupId) {
-            recycle(target.session.id)
+            keyActionsRef.current.recycle(target.session.id)
           } else {
-            showToast(zh ? '该会话已在待整理底栏中' : 'Conversation is already in tray')
+            showToast(keyActionsRef.current.zh ? '该会话已在待整理底栏中' : 'Conversation is already in tray')
           }
         }
       } else if (target.kind === 'group') {

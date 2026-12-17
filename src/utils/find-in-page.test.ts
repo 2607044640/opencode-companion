@@ -1,4 +1,4 @@
-import test, { describe, it } from 'node:test'
+import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Message } from '../types/opencode'
 import {
@@ -9,10 +9,8 @@ import {
 import {
   computeMatchScrollTop,
   computeOverlayRect,
-  collectAllMatchRanges,
   updateCSSHighlights,
   clearCSSHighlights,
-  scrollContainerToMatch,
 } from './find-in-page-dom'
 
 function createMockMessage(id: string, text: string, thinking?: string): Message {

@@ -53,7 +53,8 @@ At most three. System-wide. Modules reference these; they do not restate them.
 - `src/hooks/usePromptQueue.ts` / `src/utils/message-queue.ts` — session prompt queue state machine, level-triggered auto-drain, paragraph-boundary smooth preemption, pause latch.
 - `src/hooks/useGlobalShortcuts.ts` / `useScheduledTasksRunner.ts` — decoupled global shortcuts and background scheduled task runner.
 - `src/utils/prompt-parts.ts` — `buildPromptParts`, `buildOptimisticMessage`, `reconcileHistoryWithOptimistic`. Single part builder for UI and `prompt_async`.
-- `src/utils/session-workspace.ts` — project resolve, `formatProjectPill` (`[APISpace]`), `getProjectAbbreviation` (`AS`/`ON`/`OD`/`AI`/`NS`).
+- `src/utils/prompt-attachments.ts` — `createImageAttachment`, `normalizePromptAttachments`, `extractUserMessageDraft`. Single SSOT for attachment IDs and `Message → { text, attachments }` restoration (shared by `draft.ts` and `copied-user-input.ts`).
+- `src/utils/session-workspace.ts` — project resolve, `formatProjectPill` (`[APISpace]`), `getProjectAbbreviation` (`AS`/`ON`/`OD`/`AI`/`NS`), and deduped session list mutations (`dedupeSessionsById`, `upsertSessionFront`, `applySessionUpdate`, `patchSessionInList`).
 - `src/components/{chat,layout,map,search,settings,diff}/` — UI stores named in the table above. `map/canvas/session-search.ts`, `HighlightedText.tsx`, `blueprint-action-helpers.ts` belong to DialogueBlueprint. Diff drawer chrome is StreamingChat.
 - `serve.mjs` — host static + `/api/map`, `/api/export-session`, `/api/proxy/relay-quota`, `/api/materialize-attachment`. Bind `127.0.0.1`. Materialize writes sanitized basenames under `/home/workdir/attachments` and `APISpace/attachments` (also `image.png`). Non-blocking; not the daemon prompt contract. `focusInstalledApp` debounce is 200ms and prefers `launch_pwa.pyw` (focus an existing OpenCode5173 window, then spawn). `index.html` publishes `/api/active-session` onto `switch-session` only.
 

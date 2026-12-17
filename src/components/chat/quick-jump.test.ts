@@ -202,7 +202,7 @@ describe('Scrollbar Drag & Track Calculation Logic', () => {
     const scrollHeight = 3000
     const clientHeight = 600
     const trackHeight = 400
-    const maxScroll = scrollHeight - clientHeight // 2400
+    assert.equal(scrollHeight - clientHeight, 2400)
 
     // Top: clickY = 0 -> 0
     assert.equal(calculateDragScrollTop(0, trackHeight, scrollHeight, clientHeight), 0)
@@ -218,7 +218,7 @@ describe('Scrollbar Drag & Track Calculation Logic', () => {
     const scrollHeight = 2000
     const clientHeight = 500
     const trackHeight = 300
-    const maxScroll = scrollHeight - clientHeight // 1500
+    assert.equal(scrollHeight - clientHeight, 1500)
 
     // Above track (negative Y)
     assert.equal(calculateDragScrollTop(-50, trackHeight, scrollHeight, clientHeight), 0)

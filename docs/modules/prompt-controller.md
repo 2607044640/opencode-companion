@@ -6,7 +6,13 @@ Composer: autogrow textarea, Enter send / Shift+Enter newline, `/` and `@` popov
 
 | Component | Responsible For | MUST NOT Contain |
 | :--- | :--- | :--- |
-| `src/components/chat/PromptInput.tsx` | Text, attachments, agent/model menus, send/abort, draft injection, popover state | Timeline history, SSE merge, `MessagePartInput` assembly |
+| `src/components/chat/PromptInput.tsx` | Textarea, IME shield, `/` & `@` popover wiring, slash-command dispatch, send/abort bar | Timeline history, SSE merge, `MessagePartInput` assembly, modal portals |
+| `src/components/chat/usePromptAttachments.ts` | Composer attachment state, `processingImageCount`, clipboard paste/copy-restore, file picker, drag-drop, quote listener | Wire serialization (`buildPromptParts`) |
+| `src/components/chat/usePromptDraftPersistence.ts` | Session-switch draft flush/restore, 5s/1s autosave, unload flush | Model/provider HTTP loading |
+| `src/components/chat/usePromptMetadata.ts` | Agent/provider/command/skill loading, SSE/backend-switch reload, effective model reconciliation | Textarea editing, attachment preview |
+| `src/components/chat/PromptAttachmentBar.tsx` | Attachment strip (`QuoteCard`, `PastedSnippetCard`, image thumbnails) + Lightbox/Pasted modals | FileReader, clipboard events |
+| `src/components/chat/PromptSelectors.tsx` | Agent & searchable Model dropdowns + body-portaled `ManageModelsModal` | Draft persistence timers |
+| `src/utils/prompt-attachments.ts` | Canonical `PromptAttachment` ID/kind normalization (`createImageAttachment`, `normalizePromptAttachments`) and `Message → { text, attachments }` extraction (`extractUserMessageDraft`, shared by `draft.ts` and `copied-user-input.ts`) | React state, DOM events |
 | `src/hooks/usePromptQueue.ts` | Session-isolated queue state, level-triggered auto-drain, paragraph-boundary smooth preemption, pause latch | Direct DOM rendering, textarea focus |
 | `src/utils/message-queue.ts` | Pure queue state machine (`shouldEnqueueSubmission`, `canAutoDrainQueue`, `isParagraphBoundaryEvent`, persistence) | React state, fetch calls |
 | `src/components/chat/QueuedMessagesList.tsx` | Queued items UI, `waiting_boundary` status badge, edit/delete actions, confirmation modal | Wire protocol assembly, direct HTTP |
@@ -57,7 +63,9 @@ Composer: autogrow textarea, Enter send / Shift+Enter newline, `/` and `@` popov
 | `api.switchSessionAgent` | `(sessionID, agentName) => Promise<void>` | `POST /api/session/{id}/agent` |
 | `categorizeDroppedFiles` | `(files) => { imageFiles, otherFiles }` | Pure |
 | `formatFileMentions` | `(files, currentText, cursor?) => { newText, newCursorPosition }` | Pure |
-| `extractDraftFromMessage` | `(Message) => { text, attachments }` | Pure |
+| `extractUserMessageDraft` | `(Message?, options?) => ExtractedUserMessageDraft` | Pure SSOT parser for images, `p1..pN` snippets, and `@[Quote]` blocks (backing `extractDraftFromMessage` and `copied-user-input.ts`) |
+| `normalizePromptAttachments` | `(PromptAttachment[]?, options?) => PromptAttachment[]` | Pure; guarantees distinct non-empty IDs so React keys and `×` removal never collide |
+| `extractDraftFromMessage` | `(Message) => { text, attachments }` | Pure (delegates to `extractUserMessageDraft`) |
 | `buildPromptParts` | `(input: string \| MessagePartInput[], attachments?) => MessagePartInput[]` | Pure. Files first, then trimmed text. Empty text + no files still emits one text part. Existing part arrays dedupe file URLs. |
 | `getTodoStats` | `(todos) => TodoStats` | Pure; button remains closed |
 | `extractSideQuestionAnchor` | `(messages?) => SideQuestionAnchor` | Pure; extracts origin user prompt snippet + branch tail ID |

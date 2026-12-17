@@ -140,6 +140,24 @@ interface ChatTimelineProps {
   onInjectToMainContext?: (text: string) => void
 }
 
+const FILE_EDIT_REVERT_TOOLS = new Set([
+  'edit', 'write', 'patch', 'apply_patch', 'create_file', 'edit_file', 'write_file',
+  'modify_file', 'file_editor', 'str_replace_editor', 'apply_diff', 'save_file',
+])
+
+function hasFileEditToolCallsSince(messages: Message[], targetMessageId: string): boolean {
+  const startIndex = messages.findIndex((m) => m.info.id === targetMessageId)
+  if (startIndex < 0) return false
+  for (let i = startIndex; i < messages.length; i++) {
+    for (const part of messages[i].parts || []) {
+      if (part.type !== 'tool') continue
+      const toolName = String((part as { tool?: unknown }).tool || '').toLowerCase().split(/[./:]/).pop() || ''
+      if (toolName && FILE_EDIT_REVERT_TOOLS.has(toolName)) return true
+    }
+  }
+  return false
+}
+
 export function ChatTimeline({
   messages,
   sessionStatus,
@@ -280,24 +298,6 @@ export function ChatTimeline({
       window.removeEventListener('opencode-toggle-center-dialogue', handleShortcutToggle)
     }
   }, [isZh, isActivePane])
-
-const FILE_EDIT_REVERT_TOOLS = new Set([
-  'edit', 'write', 'patch', 'apply_patch', 'create_file', 'edit_file', 'write_file',
-  'modify_file', 'file_editor', 'str_replace_editor', 'apply_diff', 'save_file',
-])
-
-function hasFileEditToolCallsSince(messages: Message[], targetMessageId: string): boolean {
-  const startIndex = messages.findIndex((m) => m.info.id === targetMessageId)
-  if (startIndex < 0) return false
-  for (let i = startIndex; i < messages.length; i++) {
-    for (const part of messages[i].parts || []) {
-      if (part.type !== 'tool') continue
-      const toolName = String((part as { tool?: unknown }).tool || '').toLowerCase().split(/[./:]/).pop() || ''
-      if (toolName && FILE_EDIT_REVERT_TOOLS.has(toolName)) return true
-    }
-  }
-  return false
-}
 
   const [isConfirmUndoOpen, setIsConfirmUndoOpen] = useState(false)
   const [confirmTargetMessageId, setConfirmTargetMessageId] = useState<string | null>(null)

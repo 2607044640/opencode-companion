@@ -1,13 +1,15 @@
-import type { Message, FilePart, TextPart, PromptAttachment } from '../types/opencode'
+import type { Message, TextPart, PromptAttachment } from '../types/opencode'
 import {
   isPastedAttachment,
   isImageAttachment,
-  createPastedAttachment,
-  parsePastedSnippetsFromText,
   getNextPastedId,
   formatPastedSnippetCursorPlaceholder,
 } from './pasted-snippets'
-import { parseQuotesFromText } from './quote'
+import {
+  createAttachmentId,
+  extractUserMessageDraft,
+  normalizePromptAttachments,
+} from './prompt-attachments'
 
 export interface CopiedUserInputSnapshot {
   messageId?: string
@@ -72,10 +74,8 @@ export function extractAttachmentsFromUserMessage(
     return sentAttachmentsByMessageId.get(msgId)!.map((a) => ({ ...a }))
   }
 
-  // Extract text and file parts from message
+  // Extract text parts for sent-attachments text lookup
   const textParts = message ? (message.parts.filter((p) => p.type === 'text') as TextPart[]) : []
-  const fileParts = message ? (message.parts.filter((p) => p.type === 'file') as FilePart[]) : []
-
   const joinedText =
     textParts.length > 0
       ? textParts.map((p) => p.text).join('\n\n')
@@ -86,38 +86,14 @@ export function extractAttachmentsFromUserMessage(
     return sentAttachmentsByText.get(norm)!.map((a) => ({ ...a }))
   }
 
-  // Fallback reconstruction from raw parts
-  const { snippets, cleanText } = parsePastedSnippetsFromText(joinedText)
-  const { quotes } = parseQuotesFromText(cleanText)
-
-  const pastedAttachments: PromptAttachment[] = []
-  for (const s of snippets) {
-    pastedAttachments.push(
-      createPastedAttachment(s.content, pastedAttachments, s.pastedId)
-    )
-  }
-
-  const imageAttachments: PromptAttachment[] = fileParts.map((f, idx) => ({
-    id: f.id || `img_${Date.now()}_${idx}`,
-    name: f.filename || `image_${idx + 1}.png`,
-    mime: f.mime || 'image/png',
-    url: f.url,
-    kind: 'image',
-  }))
-
-  const quoteAttachments: PromptAttachment[] = quotes.map((q) => ({
-    id: q.id,
-    pastedId: q.quoteId,
-    name: q.quoteId,
-    mime: 'text/x-quote-snippet',
-    url: '',
-    content: q.content,
-    kind: 'quote',
-  }))
-
-  // Determine order: if pasted snippet placeholder appears before images, keep p1 then images;
-  // otherwise keep p1 then images as requested (连带 p1（如有），图片（如有）也都一连并都粘贴上去（顺序也要一样哈）)
-  return [...pastedAttachments, ...imageAttachments, ...quoteAttachments]
+  // Fallback reconstruction via canonical user-message draft extractor
+  // Keeps pasted snippets first, then images, then quotes (preserving pasted-first order).
+  return extractUserMessageDraft(message, {
+    textJoiner: '\n\n',
+    fallbackFullText,
+    attachmentOrder: 'pasted-first',
+    defaultFilename: (idx) => `image_${idx + 1}.png`,
+  }).attachments
 }
 
 /**
@@ -218,7 +194,9 @@ export function matchCopiedUserInput(
     if (normPasted === normCopied || normPasted === normDisplay || normPasted === normFull) {
       return {
         matched: true,
-        text: currentCopiedUserInput.displayText || currentCopiedUserInput.copiedText || pastedText,
+        text:
+          currentCopiedUserInput.displayText ||
+          (currentCopiedUserInput.fullText ? currentCopiedUserInput.copiedText : ''),
         attachments: currentCopiedUserInput.attachments.map((a) => ({ ...a })),
         messageId: currentCopiedUserInput.messageId,
       }
@@ -235,7 +213,7 @@ export function matchCopiedUserInput(
     if (normPasted === normCopied || normPasted === normDisplay || normPasted === normFull) {
       return {
         matched: true,
-        text: item.displayText || item.copiedText || pastedText,
+        text: item.displayText || (item.fullText ? item.copiedText : ''),
         attachments: item.attachments.map((a) => ({ ...a })),
         messageId: item.messageId,
       }
@@ -264,7 +242,11 @@ export function matchCopiedUserInput(
         .filter((p) => p.type === 'text')
         .map((p) => (p as TextPart).text)
       const fullText = rawTextParts.join('\n\n')
-      const { cleanText } = parsePastedSnippetsFromText(fullText)
+      const { text: cleanText } = extractUserMessageDraft(msg, {
+        textJoiner: '\n\n',
+        fallbackFullText: fullText,
+        attachmentOrder: 'pasted-first',
+      })
 
       const normClean = normalizeCopyText(cleanText)
       const normFull = normalizeCopyText(fullText)
@@ -306,6 +288,14 @@ export function mergePastedUserInputAttachments(
   }
 
   const resultAttachments: PromptAttachment[] = [...existingAttachments]
+  // Track pre-existing image counts separately so multiple identical images inside a
+  // single copied message are preserved rather than deduplicating against each other.
+  const existingImageSkipCounts = new Map<string, number>()
+  for (const existing of existingAttachments) {
+    if (isImageAttachment(existing) && existing.url) {
+      existingImageSkipCounts.set(existing.url, (existingImageSkipCounts.get(existing.url) || 0) + 1)
+    }
+  }
   let updatedText = text
 
   for (const inc of incomingAttachments) {
@@ -333,7 +323,7 @@ export function mergePastedUserInputAttachments(
 
         const newAttachment: PromptAttachment = {
           ...inc,
-          id: `paste_${Date.now()}_${newPastedId}_${Math.random().toString(36).slice(2, 6)}`,
+          id: createAttachmentId(`paste_${newPastedId}`),
           pastedId: newPastedId,
           name: newPastedId,
         }
@@ -343,34 +333,33 @@ export function mergePastedUserInputAttachments(
         const targetId = (inc.pastedId || getNextPastedId(resultAttachments)).toLowerCase()
         const newAttachment: PromptAttachment = {
           ...inc,
-          id: `paste_${Date.now()}_${targetId}_${Math.random().toString(36).slice(2, 6)}`,
+          id: createAttachmentId(`paste_${targetId}`),
           pastedId: targetId,
           name: targetId,
         }
         resultAttachments.push(newAttachment)
       }
     } else if (isImageAttachment(inc)) {
-      // Avoid duplicate identical image URLs
-      const exists = resultAttachments.some(
-        (a) => isImageAttachment(a) && a.url && a.url === inc.url
-      )
-      if (!exists) {
+      const remainingToSkip = inc.url ? existingImageSkipCounts.get(inc.url) || 0 : 0
+      if (remainingToSkip > 0 && inc.url) {
+        existingImageSkipCounts.set(inc.url, remainingToSkip - 1)
+      } else {
         resultAttachments.push({
           ...inc,
-          id: `img_${Date.now()}_${resultAttachments.length}_${Math.random().toString(36).slice(2, 6)}`,
+          id: createAttachmentId('img'),
         })
       }
     } else {
       // Other attachment kinds (quotes, etc.)
       resultAttachments.push({
         ...inc,
-        id: `att_${Date.now()}_${resultAttachments.length}_${Math.random().toString(36).slice(2, 6)}`,
+        id: createAttachmentId('att'),
       })
     }
   }
 
   return {
-    attachments: resultAttachments,
+    attachments: normalizePromptAttachments(resultAttachments),
     text: updatedText,
   }
 }
