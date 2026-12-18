@@ -18,7 +18,6 @@ interface UsePromptDraftPersistenceParams {
   attachmentsRef: React.MutableRefObject<PromptAttachment[]>
   selectedModelRef: React.MutableRefObject<PromptModelRef>
   selectedAgentRef: React.MutableRefObject<string>
-  textareaRef: React.RefObject<HTMLTextAreaElement | null>
   setText: (next: string) => void
   replaceAttachments: (next: PromptAttachment[]) => void
   onRestoreDraftMeta: (sessionId: string, stored: SavedPromptDraft) => void
@@ -37,7 +36,6 @@ export function usePromptDraftPersistence({
   attachmentsRef,
   selectedModelRef,
   selectedAgentRef,
-  textareaRef,
   setText,
   replaceAttachments,
   onRestoreDraftMeta,
@@ -112,19 +110,10 @@ export function usePromptDraftPersistence({
       replaceAttachments(normalizedAtts)
       setIsDraftSaved(Boolean(stored.text.trim() || normalizedAtts.length > 0))
       onRestoreDraftMetaRef.current(currentSessionId, stored)
-      requestAnimationFrame(() => {
-        if (textareaRef.current) {
-          textareaRef.current.style.height = 'auto'
-          textareaRef.current.style.height = `${Math.min(textareaRef.current.scrollHeight, 180)}px`
-        }
-      })
     } else if (isInitialDraftLoadedRef.current) {
       setText('')
       replaceAttachments([])
       setIsDraftSaved(false)
-      if (textareaRef.current) {
-        textareaRef.current.style.height = 'auto'
-      }
     }
 
     prevSessionIdRef.current = currentSessionId
@@ -137,7 +126,6 @@ export function usePromptDraftPersistence({
     selectedModelRef,
     setText,
     textRef,
-    textareaRef,
   ])
 
   // Periodic autosave loop: saves every 5 seconds continuously while editing

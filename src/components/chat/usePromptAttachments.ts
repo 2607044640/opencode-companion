@@ -8,13 +8,21 @@ import {
   type DragEvent,
 } from 'react'
 import type { Message, PromptAttachment } from '../../types/opencode'
+import type { ComposerEditorHandle } from './ComposerEditor'
 import { categorizeDroppedFiles, formatFileMentions, hasFilePayload } from './drag-drop'
 import {
   allocateNextQuoteId,
   createQuoteAttachment,
   formatQuoteTag,
   insertQuoteMentionIntoText,
+  isQuoteAttachment,
 } from '../../utils/quote'
+import {
+  inlineQuoteAttachmentInText,
+  pruneRemovedQuoteAttachments,
+  removeQuoteTagFromText,
+  resolveQuoteAttachmentId,
+} from '../../utils/quote-composer'
 import {
   createPastedAttachment,
   insertPastedSnippetPlaceholder,
@@ -32,7 +40,7 @@ import {
 interface UsePromptAttachmentsParams {
   textRef: React.MutableRefObject<string>
   setText: React.Dispatch<React.SetStateAction<string>>
-  textareaRef: React.RefObject<HTMLTextAreaElement | null>
+  editorRef: React.RefObject<ComposerEditorHandle | null>
   messages?: Message[]
   paneScope: 'main' | 'side'
 }
@@ -45,7 +53,7 @@ interface UsePromptAttachmentsParams {
 export function usePromptAttachments({
   textRef,
   setText,
-  textareaRef,
+  editorRef,
   messages,
   paneScope,
 }: UsePromptAttachmentsParams) {
@@ -78,23 +86,48 @@ export function usePromptAttachments({
 
   const inlineAttachmentToText = useCallback(
     (key: string, content: string) => {
-      setText((prev) => (prev.trim() ? `${prev}\n${content}` : content))
+      const target = attachmentsRef.current.find((a) => (a.id || a.pastedId) === key)
+      if (target && isQuoteAttachment(target)) {
+        const quoteTag = formatQuoteTag(resolveQuoteAttachmentId(target))
+        setText((prev) => inlineQuoteAttachmentInText(prev, quoteTag, content))
+      } else {
+        setText((prev) => (prev.trim() ? `${prev}\n${content}` : content))
+      }
       setAttachmentsState((prev) => prev.filter((a) => (a.id || a.pastedId) !== key))
     },
     [setText]
   )
 
   const focusCursorSoon = useCallback(
-    (position: number, delayMs: number = 10) => {
-      setTimeout(() => {
-        if (textareaRef.current) {
-          textareaRef.current.focus()
-          textareaRef.current.selectionStart = textareaRef.current.selectionEnd = position
-        }
-      }, delayMs)
+    (position: number) => {
+      editorRef.current?.focusAtOffset(position)
     },
-    [textareaRef]
+    [editorRef]
   )
+
+  const removeQuoteChipByKey = useCallback(
+    (key: string, quoteTag: string) => {
+      const currentText = textRef.current || ''
+      const { newText, newCursor } = removeQuoteTagFromText(currentText, quoteTag)
+      setText(newText)
+      setAttachmentsState((prev) => prev.filter((a) => (a.id || a.pastedId) !== key))
+      focusCursorSoon(newCursor)
+    },
+    [focusCursorSoon, setText, textRef]
+  )
+
+  const removeQuoteAtomicByKey = useCallback(
+    (key: string, nextText: string, nextCursor: number) => {
+      setText(nextText)
+      setAttachmentsState((prev) => prev.filter((a) => (a.id || a.pastedId) !== key))
+      focusCursorSoon(nextCursor)
+    },
+    [focusCursorSoon, setText]
+  )
+
+  const syncPrunedQuotes = useCallback((prevText: string, nextText: string) => {
+    setAttachmentsState((prev) => pruneRemovedQuoteAttachments(prevText, nextText, prev))
+  }, [])
 
   // Handle incoming quote selection (@[Quote])
   const handleQuoteText = useCallback(
@@ -111,13 +144,13 @@ export function usePromptAttachments({
 
       setAttachmentsState((prev) => [...prev, quoteAtt])
 
-      const cursorPos = textareaRef.current?.selectionStart ?? currentText.length
+      const cursorPos = editorRef.current?.getSelectionRange().start ?? currentText.length
       const { newText, newCursor } = insertQuoteMentionIntoText(currentText, quoteTag, cursorPos)
 
       setText(newText)
-      focusCursorSoon(newCursor, 15)
+      focusCursorSoon(newCursor)
     },
-    [focusCursorSoon, setText, textRef, textareaRef]
+    [editorRef, focusCursorSoon, setText, textRef]
   )
 
   useEffect(() => {
@@ -161,7 +194,7 @@ export function usePromptAttachments({
   }, [])
 
   const handlePaste = useCallback(
-    (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    (e: ClipboardEvent<HTMLElement>) => {
       const items = e.clipboardData?.items
       if (items) {
         let hasImage = false
@@ -193,9 +226,9 @@ export function usePromptAttachments({
       if (copiedMatch && copiedMatch.attachments.length > 0) {
         e.preventDefault()
 
-        const textarea = textareaRef.current
-        const selStart = textarea?.selectionStart ?? currentText.length
-        const selEnd = textarea?.selectionEnd ?? currentText.length
+        const sel = editorRef.current?.getSelectionRange()
+        const selStart = sel?.start ?? currentText.length
+        const selEnd = sel?.end ?? currentText.length
 
         const { attachments: mergedAttachments, text: textToInsert } =
           mergePastedUserInputAttachments(
@@ -221,9 +254,9 @@ export function usePromptAttachments({
         const newAttachment = createPastedAttachment(pastedText, currentAttachments)
         setAttachmentsState((prev) => [...prev, newAttachment])
 
-        const textarea = textareaRef.current
-        const selStart = textarea?.selectionStart ?? currentText.length
-        const selEnd = textarea?.selectionEnd ?? currentText.length
+        const sel = editorRef.current?.getSelectionRange()
+        const selStart = sel?.start ?? currentText.length
+        const selEnd = sel?.end ?? currentText.length
 
         const { newText, newCursorPosition } = insertPastedSnippetPlaceholder(
           currentText,
@@ -236,7 +269,7 @@ export function usePromptAttachments({
         focusCursorSoon(newCursorPosition)
       }
     },
-    [focusCursorSoon, messages, processImageFile, replaceAttachments, setText, textRef, textareaRef]
+    [editorRef, focusCursorSoon, messages, processImageFile, replaceAttachments, setText, textRef]
   )
 
   const handleFileSelect = useCallback(
@@ -301,13 +334,13 @@ export function usePromptAttachments({
       // 2. Process other files (logs, code, docs) into @file mentions
       if (otherFiles.length > 0) {
         const currentText = textRef.current
-        const cursor = textareaRef.current?.selectionStart ?? currentText.length
+        const cursor = editorRef.current?.getSelectionRange().start ?? currentText.length
         const { newText, newCursorPosition } = formatFileMentions(otherFiles, currentText, cursor)
         setText(newText)
         focusCursorSoon(newCursorPosition)
       }
     },
-    [focusCursorSoon, processImageFile, setText, textRef, textareaRef]
+    [editorRef, focusCursorSoon, processImageFile, setText, textRef]
   )
 
   return {
@@ -315,6 +348,9 @@ export function usePromptAttachments({
     attachmentsRef,
     replaceAttachments,
     removeAttachmentByKey,
+    removeQuoteChipByKey,
+    removeQuoteAtomicByKey,
+    syncPrunedQuotes,
     updateAttachmentContentByKey,
     inlineAttachmentToText,
     isProcessingImage: processingImageCount > 0,

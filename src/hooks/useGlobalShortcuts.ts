@@ -205,12 +205,10 @@ export function useGlobalShortcuts({
             })
           )
         } else {
-          const textarea =
-            (document.querySelector(`[data-pane-role="${activePane}"] textarea`) as HTMLTextAreaElement | null) ||
-            (document.querySelector('textarea') as HTMLTextAreaElement | null)
-          if (textarea) {
-            textarea.focus()
-          }
+          const composer = document.querySelector(
+            `[data-pane-role="${activePane}"] [data-composer-input="true"], [data-pane-role="${activePane}"] textarea, [data-composer-input="true"], textarea`
+          ) as HTMLElement | null
+          composer?.focus()
         }
         return
       }

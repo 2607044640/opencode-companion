@@ -1,16 +1,20 @@
 # PromptController
 
-Composer: autogrow textarea, Enter send / Shift+Enter newline, `/` and `@` popover, image paste/upload, drag-drop, project dropdown, Todo button, next-send agent/model.
+Composer: rich inline editor (`ComposerEditor` with Antigravity-style inline `@[Quote]` chips), Enter send / Shift+Enter newline, `/` and `@` popover, image paste/upload, drag-drop, project dropdown, Todo button, next-send agent/model.
 
 ## Scope Boundaries
 
 | Component | Responsible For | MUST NOT Contain |
 | :--- | :--- | :--- |
-| `src/components/chat/PromptInput.tsx` | Textarea, IME shield, `/` & `@` popover wiring, slash-command dispatch, send/abort bar | Timeline history, SSE merge, `MessagePartInput` assembly, modal portals |
-| `src/components/chat/usePromptAttachments.ts` | Composer attachment state, `processingImageCount`, clipboard paste/copy-restore, file picker, drag-drop, quote listener | Wire serialization (`buildPromptParts`) |
+| `src/components/chat/PromptInput.tsx` | Composer wiring, IME shield, `/` & `@` popover, slash-command dispatch, send/abort bar | Timeline history, SSE merge, `MessagePartInput` assembly, modal portals |
+| `src/components/chat/ComposerEditor.tsx` | `contentEditable` inline editor, Antigravity-style inline `@[Quote]` chips (`❝`), atomic Backspace/Delete, canonical Copy/Cut, plain-text paste guard, saved caret selection, canonical offset sync | Wire serialization, provider/model fetch |
+| `src/components/chat/UserPromptText.tsx` | Sent user-bubble inline clickable `@[Quote]` chips (`❝`), canonical Copy preservation, and `[Here, user inserted pN text]` buttons | Draft persistence, composer DOM sync |
+| `src/utils/quote-composer.ts` | Pure inline quote segmenting, Markdown-cleaned chip preview, orphan quote detection, tag pruning, and unified `contentEditable` DOM serialization + offset math | React state, DOM mutation |
+| `src/utils/remark-cjk-emphasis.ts` | Parser-level `micromark` CJK emphasis (`*`/`**`/`***`) & strikethrough (`~~`) plugin (`COMPANION_REMARK_PLUGINS`), zero `\u200B`/space injection so copy stays verbatim | React state, DOM mutation |
+| `src/components/chat/usePromptAttachments.ts` | Composer attachment state, `processingImageCount`, clipboard paste/copy-restore, file picker, drag-drop, quote listener & chip removal | Wire serialization (`buildPromptParts`) |
 | `src/components/chat/usePromptDraftPersistence.ts` | Session-switch draft flush/restore, 5s/1s autosave, unload flush | Model/provider HTTP loading |
 | `src/components/chat/usePromptMetadata.ts` | Agent/provider/command/skill loading, SSE/backend-switch reload, effective model reconciliation | Textarea editing, attachment preview |
-| `src/components/chat/PromptAttachmentBar.tsx` | Attachment strip (`QuoteCard`, `PastedSnippetCard`, image thumbnails) + Lightbox/Pasted modals | FileReader, clipboard events |
+| `src/components/chat/PromptAttachmentBar.tsx` | Attachment strip (image thumbnails, `PastedSnippetCard`, orphan `QuoteCard` fallback) + Lightbox/Pasted/Quote inspection modals | FileReader, clipboard events |
 | `src/components/chat/PromptSelectors.tsx` | Agent & searchable Model dropdowns + body-portaled `ManageModelsModal` | Draft persistence timers |
 | `src/utils/prompt-attachments.ts` | Canonical `PromptAttachment` ID/kind normalization (`createImageAttachment`, `normalizePromptAttachments`) and `Message → { text, attachments }` extraction (`extractUserMessageDraft`, shared by `draft.ts` and `copied-user-input.ts`) | React state, DOM events |
 | `src/hooks/usePromptQueue.ts` | Session-isolated queue state, level-triggered auto-drain, paragraph-boundary smooth preemption, pause latch | Direct DOM rendering, textarea focus |

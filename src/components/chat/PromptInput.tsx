@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo, type ChangeEvent, type KeyboardEvent } from 'react'
+import { useState, useEffect, useRef, useMemo, type KeyboardEvent } from 'react'
 import {
   Plus,
   ArrowRight,
@@ -34,6 +34,7 @@ import {
 import { RevertRecorderNotice } from './RevertRecorderNotice'
 import { PromptAttachmentBar } from './PromptAttachmentBar'
 import { PromptSelectors } from './PromptSelectors'
+import { ComposerEditor, type ComposerEditorHandle } from './ComposerEditor'
 import { usePromptAttachments } from './usePromptAttachments'
 import { usePromptDraftPersistence } from './usePromptDraftPersistence'
 import { usePromptMetadata } from './usePromptMetadata'
@@ -156,7 +157,8 @@ export function PromptInput({
   const [popoverSelectedIndex, setPopoverSelectedIndex] = useState<number>(0)
   const [matchingFiles, setMatchingFiles] = useState<string[]>([])
 
-  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const [inspectedQuoteKey, setInspectedQuoteKey] = useState<string | null>(null)
+  const editorRef = useRef<ComposerEditorHandle>(null)
   const containerBoxRef = useRef<HTMLDivElement>(null)
   const textRef = useRef(text)
   const currentSessionId = activeSessionId || activeSession?.id || '__draft__'
@@ -213,6 +215,9 @@ export function PromptInput({
     attachmentsRef,
     replaceAttachments,
     removeAttachmentByKey,
+    removeQuoteChipByKey,
+    removeQuoteAtomicByKey,
+    syncPrunedQuotes,
     updateAttachmentContentByKey,
     inlineAttachmentToText,
     isProcessingImage,
@@ -227,7 +232,7 @@ export function PromptInput({
   } = usePromptAttachments({
     textRef,
     setText,
-    textareaRef,
+    editorRef,
     messages,
     paneScope,
   })
@@ -242,7 +247,6 @@ export function PromptInput({
     attachmentsRef,
     selectedModelRef,
     selectedAgentRef,
-    textareaRef,
     setText,
     replaceAttachments,
     onRestoreDraftMeta: applyDraftAgentAndModel,
@@ -258,9 +262,8 @@ export function PromptInput({
     setText(nextText)
     replaceAttachments(draftInjection.attachments || [])
 
-    if (draftInjection.focus !== false && textareaRef.current) {
-      textareaRef.current.focus()
-      textareaRef.current.setSelectionRange(nextText.length, nextText.length)
+    if (draftInjection.focus !== false) {
+      editorRef.current?.focusAtOffset(nextText.length)
     }
   }, [draftInjection, replaceAttachments])
 
@@ -280,10 +283,7 @@ export function PromptInput({
         modelID: queueEditRequest.model.modelID,
       })
     }
-    if (textareaRef.current) {
-      textareaRef.current.focus()
-      textareaRef.current.setSelectionRange(nextText.length, nextText.length)
-    }
+    editorRef.current?.focusAtOffset(nextText.length)
   }, [queueEditRequest, replaceAttachments, setSelectedAgent, setSelectedModel])
 
   const activeProjectName = useMemo(() => {
@@ -385,12 +385,7 @@ export function PromptInput({
   const activeSlashCommand = useMemo(() => parseSlashCommandInput(text), [text])
 
   const focusCursorAfterEdit = (cursorPos: number) => {
-    setTimeout(() => {
-      if (textareaRef.current) {
-        textareaRef.current.focus()
-        textareaRef.current.selectionStart = textareaRef.current.selectionEnd = cursorPos
-      }
-    }, 10)
+    editorRef.current?.focusAtOffset(cursorPos)
   }
 
   const handleSelectSlashPreset = (presetValue: string) => {
@@ -403,20 +398,12 @@ export function PromptInput({
 
   const handleClearSlashCommand = () => {
     setText('')
-    textareaRef.current?.focus()
+    editorRef.current?.focus()
   }
-
-  // Auto-grow textarea height
-  useEffect(() => {
-    if (textareaRef.current) {
-      textareaRef.current.style.height = 'auto'
-      textareaRef.current.style.height = `${Math.min(textareaRef.current.scrollHeight, 180)}px`
-    }
-  }, [text])
 
   // Handle popover selection insertion
   const handleSelectPopoverItem = (entry: PopoverItem) => {
-    const cursor = textareaRef.current?.selectionStart ?? text.length
+    const cursor = editorRef.current?.getSelectionRange().start ?? text.length
 
     if (entry.type === 'command' || entry.type === 'skill') {
       const applied = applySlashCommand(text, cursor, entry.item.name)
@@ -455,10 +442,13 @@ export function PromptInput({
   }
 
   // Text change and autocomplete detection
-  const handleTextChange = (e: ChangeEvent<HTMLTextAreaElement>) => {
-    const val = e.target.value
+  const handleEditorTextChange = (val: string, cursor: number) => {
+    const prevText = textRef.current
+    textRef.current = val
     setText(val)
-    const cursor = e.target.selectionStart ?? val.length
+    syncPrunedQuotes(prevText, val)
+
+    if (isComposingRef.current) return
 
     // Slash menu: start of field, or `/` after whitespace. A `/` inside a word stays text.
     const slash = detectSlashTrigger(val, cursor)
@@ -491,7 +481,7 @@ export function PromptInput({
   }
 
   // Keyboard navigation for popover & enter submission
-  const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+  const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     // Chinese IME Shield: completely bypass shortcut evaluation & submission during IME composition or candidate confirmation cooldown
     if (isIMEActive(e, isComposingRef.current, lastCompositionEndTimeRef.current, 60)) {
       return
@@ -528,22 +518,15 @@ export function PromptInput({
       handleSend()
       return
     }
-
-    if (matchesShortcut(e, shortcuts.newLine)) {
-      // Natural newline insertion in textarea
-      return
-    }
   }
 
   const clearComposer = () => {
     clearCurrentDraft()
     setText('')
     replaceAttachments([])
+    setInspectedQuoteKey(null)
     setPopoverOpen(false)
     setPopoverMode(null)
-    if (textareaRef.current) {
-      textareaRef.current.style.height = 'auto'
-    }
   }
 
   const handleSend = async () => {
@@ -763,9 +746,12 @@ export function PromptInput({
           />
         )}
 
-        {/* Thumbnail, Pasted Snippet & Quote Preview Bar + Inspection Modals */}
+        {/* Thumbnail & Pasted Snippet Preview Bar + Inspection Modals */}
         <PromptAttachmentBar
+          text={text}
           attachments={attachments}
+          inspectedAttachmentKey={inspectedQuoteKey}
+          onCloseInspect={() => setInspectedQuoteKey(null)}
           onRemoveAttachment={removeAttachmentByKey}
           onSavePastedContent={updateAttachmentContentByKey}
           onInlinePastedContent={inlineAttachmentToText}
@@ -781,18 +767,24 @@ export function PromptInput({
           className="hidden"
         />
 
-        {/* Text Input Area */}
-        <textarea
-          ref={textareaRef}
-          rows={1}
-          value={text}
-          onChange={handleTextChange}
+        {/* Rich Inline Composer Area (Antigravity inline quote chips + text) */}
+        <ComposerEditor
+          ref={editorRef}
+          text={text}
+          attachments={attachments}
+          placeholder={isZenMode ? '沉浸阅读中... 输入消息按 Enter 发送' : (placeholder || 'Ask anything, @ to mention, / for actions')}
+          isZh={isZh}
+          isComposingRef={isComposingRef}
+          isIMEActiveCheck={(e) => isIMEActive(e, isComposingRef.current, lastCompositionEndTimeRef.current, 60)}
+          isNewLineShortcut={(e) => matchesShortcut(e, shortcuts.newLine)}
+          onTextChange={handleEditorTextChange}
           onKeyDown={handleKeyDown}
           onCompositionStart={handleCompositionStart}
           onCompositionEnd={handleCompositionEnd}
           onPaste={handlePaste}
-          placeholder={isZenMode ? '沉浸阅读中... 输入消息按 Enter 发送' : (placeholder || 'Ask anything, @ to mention, / for actions')}
-          className="w-full bg-transparent text-sm text-zinc-100 placeholder-zinc-500 px-4 pt-3.5 pb-2 resize-none focus:outline-none leading-relaxed font-sans max-h-48"
+          onInspectQuote={(key) => setInspectedQuoteKey(key)}
+          onRemoveQuote={removeQuoteChipByKey}
+          onRemoveQuoteAtomic={removeQuoteAtomicByKey}
         />
 
         {/* Bottom Control Bar */}

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { X } from 'lucide-react'
 import type { PromptAttachment } from '../../types/opencode'
 import { ImageLightboxModal, type LightboxImage } from './ImageLightboxModal'
@@ -7,20 +7,28 @@ import { PastedContentModal } from './PastedContentModal'
 import { QuoteCard } from './QuoteCard'
 import { isQuoteAttachment } from '../../utils/quote'
 import { isImageAttachment, isPastedAttachment } from '../../utils/pasted-snippets'
+import { findOrphanQuoteAttachments, getQuoteAttachmentKey } from '../../utils/quote-composer'
 
 interface PromptAttachmentBarProps {
+  text: string
   attachments: PromptAttachment[]
+  inspectedAttachmentKey?: string | null
+  onCloseInspect?: () => void
   onRemoveAttachment: (key: string) => void
   onSavePastedContent: (key: string, newContent: string) => void
   onInlinePastedContent: (key: string, content: string) => void
 }
 
 /**
- * Renders the composer attachment strip (quote cards, pasted snippet cards, image thumbnails)
- * along with its Lightbox and PastedContent inspection/edit modals.
+ * Renders the composer attachment strip (images, pasted snippet cards, plus orphan quote fallbacks)
+ * along with its Lightbox and PastedContent inspection/edit modals. Inline @[Quote] tokens render
+ * directly inside ComposerEditor instead of cluttering this strip.
  */
 export function PromptAttachmentBar({
+  text,
   attachments,
+  inspectedAttachmentKey,
+  onCloseInspect,
   onRemoveAttachment,
   onSavePastedContent,
   onInlinePastedContent,
@@ -33,16 +41,32 @@ export function PromptAttachmentBar({
   const [lightboxIndex, setLightboxIndex] = useState(0)
   const [isLightboxOpen, setIsLightboxOpen] = useState(false)
 
-  const targetPastedAtt = activePastedModal
-    ? attachments.find((a) => (a.id || a.pastedId) === activePastedModal.attachmentId)
+  const barAttachments = useMemo(() => {
+    const orphanSet = new Set(findOrphanQuoteAttachments(text, attachments))
+    return attachments.filter((att) => !isQuoteAttachment(att) || orphanSet.has(att))
+  }, [attachments, text])
+
+  const effectiveModal = activePastedModal
+    ? activePastedModal
+    : inspectedAttachmentKey
+      ? { attachmentId: inspectedAttachmentKey, editMode: false }
+      : null
+
+  const targetPastedAtt = effectiveModal
+    ? attachments.find((a, idx) => getQuoteAttachmentKey(a, idx) === effectiveModal.attachmentId)
     : null
+
+  const closeModal = () => {
+    setActivePastedModal(null)
+    onCloseInspect?.()
+  }
 
   return (
     <>
-      {attachments.length > 0 && (
+      {barAttachments.length > 0 && (
         <div className="flex items-center gap-2.5 px-3 pt-3 pb-1.5 overflow-x-auto no-scrollbar border-b border-zinc-800/60">
-          {attachments.map((att, idx) => {
-            const attKey = att.id || att.pastedId || `att_${idx}`
+          {barAttachments.map((att, idx) => {
+            const attKey = getQuoteAttachmentKey(att, idx)
 
             if (isQuoteAttachment(att)) {
               return (
@@ -132,19 +156,19 @@ export function PromptAttachmentBar({
         />
       )}
 
-      {/* Floating Pasted Content Modal */}
-      {activePastedModal && targetPastedAtt && (
+      {/* Floating Pasted / Quote Content Modal */}
+      {effectiveModal && targetPastedAtt && (
         <PastedContentModal
           isOpen={true}
           pastedId={targetPastedAtt.pastedId || targetPastedAtt.name || 'p1'}
           content={targetPastedAtt.content || ''}
-          initialEditMode={activePastedModal.editMode}
-          onClose={() => setActivePastedModal(null)}
+          initialEditMode={effectiveModal.editMode}
+          onClose={closeModal}
           onSaveContent={(newContent) =>
-            onSavePastedContent(activePastedModal.attachmentId, newContent)
+            onSavePastedContent(effectiveModal.attachmentId, newContent)
           }
           onInlineToInput={() =>
-            onInlinePastedContent(activePastedModal.attachmentId, targetPastedAtt.content || '')
+            onInlinePastedContent(effectiveModal.attachmentId, targetPastedAtt.content || '')
           }
         />
       )}

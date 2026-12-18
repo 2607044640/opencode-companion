@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import ReactMarkdown from 'react-markdown'
 import { createMarkdownComponents, markdownUrlTransform } from './MessageBubble'
-import remarkGfm from 'remark-gfm'
+import { COMPANION_REMARK_PLUGINS } from '../../utils/remark-cjk-emphasis'
 import rehypeHighlight from 'rehype-highlight'
 import {
   HelpCircle,
@@ -384,7 +384,7 @@ export function SideQuestionCard({
           ) : data.answer ? (
             <div className="text-xs sm:text-sm text-zinc-200 leading-relaxed select-text prose prose-invert prose-xs sm:prose-sm max-w-none break-words">
               <ReactMarkdown
-                remarkPlugins={[remarkGfm]}
+                remarkPlugins={COMPANION_REMARK_PLUGINS}
                 rehypePlugins={[rehypeHighlight]}
                 urlTransform={markdownUrlTransform}
                 components={createMarkdownComponents()}

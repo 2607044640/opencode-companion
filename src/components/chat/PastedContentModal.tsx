@@ -1,7 +1,11 @@
 import { useState, useEffect, useMemo } from 'react'
 import { createPortal } from 'react-dom'
-import { X, Copy, Check, Pencil, Save, CornerDownLeft, FileText } from 'lucide-react'
+import ReactMarkdown from 'react-markdown'
+import rehypeHighlight from 'rehype-highlight'
+import { X, Copy, Check, Pencil, Save, CornerDownLeft, FileText, Code2, Eye } from 'lucide-react'
 import { getPastedSnippetStats } from '../../utils/pasted-snippets'
+import { COMPANION_REMARK_PLUGINS } from '../../utils/remark-cjk-emphasis'
+import { markdownUrlTransform } from './markdown-links'
 import { useI18n } from '../../utils/i18n'
 
 export interface PastedContentModalProps {
@@ -28,14 +32,17 @@ export function PastedContentModal({
   const { tr, lang } = useI18n()
   const isZh = lang?.startsWith('zh') ?? true
 
+  const isQuoteItem = /^@?\[?quote(?:\s+\d+)?\]?$/i.test((pastedId || '').trim())
   const [copiedContent, setCopiedContent] = useState(false)
   const [isEditing, setIsEditing] = useState(false)
+  const [showRawQuote, setShowRawQuote] = useState(false)
   const [draftContent, setDraftContent] = useState(content)
 
   useEffect(() => {
     if (isOpen) {
       setDraftContent(content)
       setIsEditing(Boolean(initialEditMode && onSaveContent))
+      setShowRawQuote(false)
     }
   }, [isOpen, content, initialEditMode, onSaveContent])
 
@@ -97,13 +104,15 @@ export function PastedContentModal({
               {lowerId}
             </span>
             <span className="px-2 py-0.5 rounded bg-blue-950/70 border border-blue-800/60 text-blue-400 font-mono text-[10px] font-semibold shrink-0">
-              PASTED
+              {isQuoteItem ? 'QUOTE' : 'PASTED'}
             </span>
             <FileText className="w-4 h-4 text-zinc-400 shrink-0" />
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
                 <span className="font-semibold text-xs text-zinc-100 font-mono truncate">
-                  {tr(`Pasted content (${lowerId})`, `Pasted content (${lowerId})`)}
+                  {isQuoteItem
+                    ? tr(`Quoted text (${pastedId})`, `Quoted text (${pastedId})`)
+                    : tr(`Pasted content (${lowerId})`, `Pasted content (${lowerId})`)}
                 </span>
 
                 <span className="px-1.5 py-0.5 rounded bg-zinc-800/80 border border-zinc-700/60 text-[10px] font-mono text-zinc-300 shrink-0">
@@ -116,16 +125,42 @@ export function PastedContentModal({
               </div>
 
               <div className="text-[10px] font-mono text-zinc-500 truncate">
-                {tr(
-                  `在输入框中直接说“看 ${lowerId}”即可让 AI 精准读取此段落`,
-                  `Refer to "${lowerId}" in your prompt so the AI reads this block directly`
-                )}
+                {isQuoteItem
+                  ? tr(
+                      '引用片段内容仅作上下文参考，可在上方切换编辑或展开至输入框',
+                      'Quoted snippet context; edit or inline into composer from the header actions'
+                    )
+                  : tr(
+                      `在输入框中直接说“看 ${lowerId}”即可让 AI 精准读取此段落`,
+                      `Refer to "${lowerId}" in your prompt so the AI reads this block directly`
+                    )}
               </div>
             </div>
           </div>
 
           {/* Action Buttons */}
           <div className="flex items-center gap-2 shrink-0">
+            {isQuoteItem && !isEditing && (
+              <button
+                type="button"
+                onClick={() => setShowRawQuote((prev) => !prev)}
+                className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-mono font-medium rounded bg-zinc-800/80 hover:bg-zinc-700 border border-zinc-700/60 text-zinc-300 hover:text-zinc-100 transition-all cursor-pointer"
+                title={showRawQuote ? tr('切换为 Markdown 渲染视图', 'Switch to rendered Markdown') : tr('切换为纯文本行号视图', 'Switch to raw text view')}
+              >
+                {showRawQuote ? (
+                  <>
+                    <Eye className="w-3.5 h-3.5 text-sky-400" />
+                    <span>Markdown</span>
+                  </>
+                ) : (
+                  <>
+                    <Code2 className="w-3.5 h-3.5 text-zinc-400" />
+                    <span>{tr('原文', 'Raw')}</span>
+                  </>
+                )}
+              </button>
+            )}
+
             {onInlineToInput && (
               <button
                 type="button"
@@ -222,6 +257,16 @@ export function PastedContentModal({
               <FileText className="w-8 h-8 text-zinc-600" />
               <span>{tr('暂无粘贴内容', 'No pasted content')}</span>
             </div>
+          ) : isQuoteItem && !showRawQuote ? (
+            <div className="prose prose-invert prose-sm max-w-none px-4 py-3 text-sm text-[var(--md-body,#D8E4F2)] leading-relaxed font-sans select-text">
+              <ReactMarkdown
+                remarkPlugins={COMPANION_REMARK_PLUGINS}
+                rehypePlugins={[rehypeHighlight]}
+                urlTransform={markdownUrlTransform}
+              >
+                {activeText}
+              </ReactMarkdown>
+            </div>
           ) : (
             <div className="min-w-0">
               {stats.lines.map((line, idx) => (
@@ -246,7 +291,7 @@ export function PastedContentModal({
               : tr('按 Esc 或点击右上角关闭', 'Press Esc or click top-right to close')}
           </span>
           <span className="font-mono text-zinc-500 font-medium">
-            {stats.lineCount} {tr('行', 'LINES')} · {stats.charCount} {tr('字符', 'CHARS')} · {stats.formattedSize} · PASTED ({upperId})
+            {stats.lineCount} {tr('行', 'LINES')} · {stats.charCount} {tr('字符', 'CHARS')} · {stats.formattedSize} · {isQuoteItem ? 'QUOTE' : 'PASTED'} ({upperId})
           </span>
         </div>
       </div>

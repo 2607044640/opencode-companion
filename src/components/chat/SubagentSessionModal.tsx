@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
+import { COMPANION_REMARK_PLUGINS } from '../../utils/remark-cjk-emphasis'
 import rehypeHighlight from 'rehype-highlight'
 import {
   Bot,
@@ -670,7 +670,7 @@ export function SubagentSessionModal({
                       </div>
                       <div className="bg-[#07080a] border border-[#1e222b] rounded-md p-3.5 text-zinc-100 select-text prose prose-invert max-w-none text-xs leading-relaxed">
                         <ReactMarkdown
-                          remarkPlugins={[remarkGfm]}
+                          remarkPlugins={COMPANION_REMARK_PLUGINS}
                           rehypePlugins={[rehypeHighlight]}
                           urlTransform={markdownUrlTransform}
                           components={markdownComponents}

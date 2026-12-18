@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
+import { COMPANION_REMARK_PLUGINS } from '../../utils/remark-cjk-emphasis'
 import rehypeHighlight from 'rehype-highlight'
 import { createMarkdownComponents, markdownUrlTransform } from './MessageBubble'
 import {
@@ -250,7 +250,7 @@ export function WebSearchModal({
             cleanOutput ? (
               <div className="prose prose-invert prose-xs max-w-none text-zinc-300 font-sans leading-relaxed break-words">
                 <ReactMarkdown
-                  remarkPlugins={[remarkGfm]}
+                  remarkPlugins={COMPANION_REMARK_PLUGINS}
                   rehypePlugins={[rehypeHighlight]}
                   urlTransform={markdownUrlTransform}
                   components={createMarkdownComponents()}

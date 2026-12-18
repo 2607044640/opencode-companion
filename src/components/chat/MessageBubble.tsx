@@ -1,7 +1,7 @@
 import { useState, useMemo, useCallback, useEffect, useRef } from 'react'
 import ReactMarkdown from 'react-markdown'
 import { extractFileTarget, isExternalHttpUrl, markdownUrlTransform } from './markdown-links'
-import remarkGfm from 'remark-gfm'
+import { COMPANION_REMARK_PLUGINS } from '../../utils/remark-cjk-emphasis'
 import rehypeHighlight from 'rehype-highlight'
 import {
   Copy,
@@ -45,6 +45,8 @@ import { PastedContentModal } from './PastedContentModal'
 import { QuoteCard } from './QuoteCard'
 import { parsePastedSnippetsFromText, type ParsedPastedSnippet } from '../../utils/pasted-snippets'
 import { parseQuotesFromText, type ParsedQuoteItem } from '../../utils/quote'
+import { findOrphanParsedQuotes } from '../../utils/quote-composer'
+import { UserPromptText } from './UserPromptText'
 import {
   parseReferencedConversationsFromText,
   type ParsedReferencedConversation,
@@ -226,7 +228,7 @@ function MarkdownCodeBlock({ children, isZenMode, node: _node, ...props }: Markd
 
     let text = ''
     if (preRef.current) {
-      text = preRef.current.innerText || preRef.current.textContent || ''
+      text = preRef.current.textContent ?? extractTextFromChildren(children)
     } else {
       text = extractTextFromChildren(children)
     }
@@ -635,49 +637,6 @@ interface UserMessageBubbleProps {
   paneScope?: 'main' | 'side'
 }
 
-function renderUserPromptWithQuotePills(
-  text: string,
-  onPastedClick?: (pastedId: string) => void
-) {
-  if (!text || (!text.includes('@[Quote') && !text.includes('[Here, user inserted'))) {
-    return text
-  }
-  const parts = text.split(/(@\[Quote(?:\s+\d+)?\]|\[Here,\s*user\s+inserted\s+p\d+\s+text\])/gi)
-  return parts.map((part, i) => {
-    if (/^@\[Quote(?:\s+\d+)?\]$/i.test(part)) {
-      return (
-        <span
-          key={i}
-          className="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-mono bg-sky-950/80 border border-sky-700/80 text-sky-300 font-semibold align-baseline mx-0.5 shadow-xs"
-        >
-          {part}
-        </span>
-      )
-    }
-
-    const matchPasted = part.match(/^\[Here,\s*user\s+inserted\s+(p\d+)\s+text\]$/i)
-    if (matchPasted) {
-      const pid = matchPasted[1].toLowerCase()
-      return (
-        <button
-          key={i}
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation()
-            onPastedClick?.(pid)
-          }}
-          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-mono bg-emerald-950/80 border border-emerald-600/70 text-emerald-300 hover:text-emerald-100 hover:bg-emerald-900/90 transition-colors align-baseline mx-0.5 shadow-xs cursor-pointer group select-none"
-          title={`点击查看 ${pid} 文本内容 / Click to view ${pid}`}
-        >
-          <span>{part}</span>
-        </button>
-      )
-    }
-
-    return part
-  })
-}
-
 function UserMessageBubble({
   message,
   fullText,
@@ -713,6 +672,10 @@ function UserMessageBubble({
   const { references: referencedConversations, cleanText: displayText } = useMemo(
     () => parseReferencedConversationsFromText(displayTextAfterQuotes),
     [displayTextAfterQuotes]
+  )
+  const orphanQuotes = useMemo(
+    () => findOrphanParsedQuotes(displayText, quotes),
+    [displayText, quotes]
   )
 
   const handleOpenPastedSnippetById = useCallback(
@@ -850,10 +813,10 @@ function UserMessageBubble({
           )
         })()}
 
-        {/* Quoted Text Cards (@[Quote] - Antigravity style) */}
-        {quotes.length > 0 && (
+        {/* Orphan Quoted Text Cards (fallback only if @[Quote] is absent from displayText) */}
+        {orphanQuotes.length > 0 && (
           <div className="flex flex-wrap items-center justify-end gap-2 mb-2">
-            {quotes.map((q) => (
+            {orphanQuotes.map((q) => (
               <QuoteCard
                 key={q.id}
                 quoteId={q.quoteId}
@@ -928,7 +891,12 @@ function UserMessageBubble({
                     : undefined
                 }
               >
-                {renderUserPromptWithQuotePills(displayText, handleOpenPastedSnippetById)}
+                <UserPromptText
+                  text={displayText}
+                  quotes={quotes}
+                  onPastedClick={handleOpenPastedSnippetById}
+                  onQuoteClick={setActiveQuote}
+                />
               </div>
             </div>
 
@@ -1456,7 +1424,7 @@ export function MessageBubble({
                         }`}
                       >
                         <ReactMarkdown
-                          remarkPlugins={[remarkGfm]}
+                          remarkPlugins={COMPANION_REMARK_PLUGINS}
                           rehypePlugins={[rehypeHighlight]}
                           urlTransform={markdownUrlTransform}
                           components={markdownComponents}
@@ -1634,7 +1602,7 @@ export function MessageBubble({
                           }`}
                         >
                           <ReactMarkdown
-                            remarkPlugins={[remarkGfm]}
+                            remarkPlugins={COMPANION_REMARK_PLUGINS}
                             rehypePlugins={[rehypeHighlight]}
                             urlTransform={markdownUrlTransform}
                             components={markdownComponents}

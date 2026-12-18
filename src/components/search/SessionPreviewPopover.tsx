@@ -16,7 +16,7 @@ import {
   ChevronRight,
 } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
+import { COMPANION_REMARK_PLUGINS } from '../../utils/remark-cjk-emphasis'
 import rehypeHighlight from 'rehype-highlight'
 import type { Session, Project, Message, TextPart, ReasoningPart, ToolPart } from '../../types/opencode'
 import { api } from '../../services/api'
@@ -352,7 +352,7 @@ export function SessionPreviewPopover({
                 {textContent ? (
                   <div className="prose prose-invert prose-xs max-w-none leading-relaxed break-words">
                     <ReactMarkdown
-                      remarkPlugins={[remarkGfm]}
+                      remarkPlugins={COMPANION_REMARK_PLUGINS}
                       rehypePlugins={[rehypeHighlight]}
                       urlTransform={markdownUrlTransform}
                       components={createMarkdownComponents()}

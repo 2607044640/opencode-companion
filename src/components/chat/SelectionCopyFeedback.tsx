@@ -37,6 +37,7 @@ export function SelectionCopyFeedback({
   const [isVisible, setIsVisible] = useState(false)
   const [feedbackState, setFeedbackState] = useState<'copied' | 'quoted' | null>(null)
   const [selectedText, setSelectedText] = useState('')
+  const [rawSelectedText, setRawSelectedText] = useState('')
   const [position, setPosition] = useState<PopoverPosition | null>(null)
 
   const popoverRef = useRef<HTMLDivElement>(null)
@@ -198,6 +199,7 @@ export function SelectionCopyFeedback({
 
     const trimmed = text.trim()
     setSelectedText(trimmed)
+    setRawSelectedText(text)
     selectedTextRef.current = trimmed
     if (!feedbackStateRef.current) {
       setIsVisible(true)
@@ -231,20 +233,21 @@ export function SelectionCopyFeedback({
     dismiss()
   }
 
-  // Handle user clicking the floating copy button
+  // Handle user clicking the floating copy button (copies exact verbatim selection without trimming)
   const handleCopyClick = async (e: React.MouseEvent) => {
     e.preventDefault()
     e.stopPropagation()
 
-    if (!selectedText) return
+    const exactText = rawSelectedText || selectedText
+    if (!exactText) return
 
     try {
-      await navigator.clipboard.writeText(selectedText)
+      await navigator.clipboard.writeText(exactText)
     } catch {
       // Fallback using execCommand if clipboard API fails
       try {
         const textarea = document.createElement('textarea')
-        textarea.value = selectedText
+        textarea.value = exactText
         textarea.style.position = 'fixed'
         textarea.style.opacity = '0'
         document.body.appendChild(textarea)
