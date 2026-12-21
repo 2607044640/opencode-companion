@@ -34,6 +34,7 @@ import {
   formatSideQuestionSendToMainDraft,
 } from './utils/side-question-helpers'
 import { api } from './services/api'
+import { runAndInjectSessionStartHooks } from './utils/session-start-hooks'
 import { previewRevert, RevertApiError } from './services/revert-api'
 import {
   resolveActiveMapDirectory,
@@ -531,11 +532,10 @@ export default function App() {
           })
 
           markHumanInitiated(newSession.id)
-          if (getSidebarViewOptions().autoPin) {
-            pinSessionId(newSession.id)
-          }
+          if (getSidebarViewOptions().autoPin) pinSessionId(newSession.id)
           migrateDraftSideQuestions(newSession.id)
           migrateDraftQueueRef.current(newSession.id)
+          await runAndInjectSessionStartHooks({ sessionID: newSession.id, directory: projectDirectory, lastUserInput: text, injectSynthetic: (sid, msg) => api.seedPromotedMessage(sid, msg) })
           return await sendPrompt(text, options, newSession.id)
         } catch (err) {
           console.error('[App] Failed to create session or send prompt on first send:', err)

@@ -8,6 +8,10 @@ import { handleSwarmApi } from './swarm-host-api.mjs'
 import { handleUpdaterApi } from './opencode-updater.mjs'
 import { getBackendModeStatus, switchBackendMode } from './backend-mode.mjs'
 import {
+  resolveCanonicalHooksWorkspace,
+  runSessionStartHooks,
+} from './host-session-hooks.mjs'
+import {
   ROUTING_SSOT_PATHS,
   MODEL_PROFILE_PATHS,
   resolveModelProfiles,
@@ -26,6 +30,8 @@ export {
   writeRoutingDocument,
   resolveRoutingConfig,
   getCanonicalFileKey,
+  resolveCanonicalHooksWorkspace,
+  runSessionStartHooks,
 }
 
 const PROJECTS_ROOT = process.env.PROJECTS_ROOT || '/workspace/projects/'
@@ -417,7 +423,8 @@ export async function handleHostApi(req, res) {
     url !== '/api/model-profiles' &&
     url !== '/api/open-external' &&
     url !== '/api/file-content' &&
-    url !== '/api/backend-mode'
+    url !== '/api/backend-mode' &&
+    url !== '/api/session-start-hooks'
   ) {
     return false
   }
@@ -520,6 +527,14 @@ export async function handleHostApi(req, res) {
     const body = raw ? JSON.parse(raw) : {}
     if (url === '/api/git-checkpoint') {
       sendJson(res, 200, runGitCheckpoint(body.directory, body.title, body.summary))
+      return true
+    }
+    if (url === '/api/session-start-hooks') {
+      const result = await runSessionStartHooks({
+        directory: body.directory,
+        lastUserInput: body.lastUserInput,
+      })
+      sendJson(res, result.ok ? 200 : result.status || 400, result)
       return true
     }
     if (url === '/api/open-external') {

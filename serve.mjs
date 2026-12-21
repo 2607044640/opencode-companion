@@ -312,6 +312,7 @@ const server = http.createServer((req, res) => {
     reqPath === '/api/model-profiles' ||
     reqPath === '/api/open-external' ||
     reqPath === '/api/file-content' ||
+    reqPath === '/api/session-start-hooks' ||
     reqPath === '/api/backend-mode' ||
     reqPath.startsWith('/api/backend-mode/')
   ) {
