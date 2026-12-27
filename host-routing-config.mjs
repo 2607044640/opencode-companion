@@ -3,10 +3,13 @@
  * Owns ROUTING_SSOT_PATHS, MODEL_PROFILE_PATHS, resolveModelProfiles, resolveRoutingConfig, writeRoutingDocument.
  */
 import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 
 export const ROUTING_SSOT_PATHS = [
   'C:\\ObsidianNote\\.opencode\\opencode-routing.json',
   'C:/ObsidianNote/.opencode/opencode-routing.json',
+  path.join(os.homedir(), '.config', 'opencode-win', 'opencode-routing.json'),
   '/home/developer/.config/opencode/opencode-routing.json',
   '/home/developer/projects/ObsidianNote/.opencode/opencode-routing.json',
 ]

@@ -13,12 +13,38 @@ export const WINDOWS_PORT = 5002
 export const WIN_TASK_NAME = 'OpenCodeWinDaemon'
 export const WIN_PID_FILE = 'C:/APISpace/opencode-win/opencode-win.pid'
 export const SHARED_DB_SYNC_SCRIPT = path.join(__dirname, 'sync_shared_db.py')
+export const MACHINE_LOCAL_CONFIG_PATH = 'C:/AICore/machine.local.json'
 
 let currentMode = 'linux'
+let windowsOnlyActive = false
 let switching = false
 let pendingTarget = null
 let switchPromise = null
 let lastError = null
+
+export function isWindowsOnlyMode(deps = {}) {
+  if (typeof deps.windowsOnly === 'boolean') return deps.windowsOnly
+  const env = deps.env || process.env
+  const envMode = String(env?.OPENCODE_BACKEND_MODE || '').trim().toLowerCase()
+  if (envMode === 'windows-only' || envMode === 'windows_only' || String(env?.OPENCODE_WINDOWS_ONLY || '').trim() === '1') {
+    return true
+  }
+  const fsApi = deps.fs || fs
+  const cfgPath = deps.machineConfigPath || MACHINE_LOCAL_CONFIG_PATH
+  try {
+    if (fsApi.existsSync(cfgPath)) {
+      const raw = String(fsApi.readFileSync(cfgPath, 'utf8') || '').replace(/^\uFEFF/, '')
+      const parsed = JSON.parse(raw)
+      const cfgMode = String(parsed?.opencode_backend_mode || '').trim().toLowerCase()
+      if (cfgMode === 'windows-only' || cfgMode === 'windows_only') {
+        return true
+      }
+    }
+  } catch {
+    // ignore unreadable machine.local.json
+  }
+  return false
+}
 
 export function getActiveBackendMode() {
   return currentMode
@@ -43,11 +69,13 @@ export function getBackendModeStatus() {
     port: getActiveDaemonPort(),
     switching,
     lastError,
+    ...(windowsOnlyActive ? { windowsOnly: true } : {}),
   }
 }
 
 export function _resetBackendModeForTests() {
   currentMode = 'linux'
+  windowsOnlyActive = false
   switching = false
   pendingTarget = null
   switchPromise = null
@@ -203,6 +231,29 @@ export async function switchBackendMode(targetMode, deps = {}) {
     throw err
   }
 
+  const winOnly = windowsOnlyActive || isWindowsOnlyMode(deps)
+  if (winOnly) {
+    windowsOnlyActive = true
+    if (targetMode === 'linux') {
+      const err = new Error('Linux WSL2 mode is disabled on this Windows-only workstation')
+      err.statusCode = 400
+      throw err
+    }
+    currentMode = 'windows'
+    const up = await probeDaemonPort(WINDOWS_PORT, deps)
+    if (!up) {
+      await startWindowsDaemon(deps).catch(() => {})
+      const ready = await waitForDaemonPort(WINDOWS_PORT, deps.winTimeoutMs ?? 15000, deps)
+      if (!ready) {
+        const err = new Error(`Windows OpenCode daemon did not become ready on :${WINDOWS_PORT}`)
+        err.statusCode = 502
+        throw err
+      }
+    }
+    lastError = null
+    return getBackendModeStatus()
+  }
+
   if (switching) {
     if (pendingTarget === targetMode && switchPromise) {
       return switchPromise
@@ -283,6 +334,23 @@ export async function switchBackendMode(targetMode, deps = {}) {
 }
 
 export async function reconcileStartupDefaultMode(deps = {}) {
+  if (isWindowsOnlyMode(deps)) {
+    windowsOnlyActive = true
+    currentMode = 'windows'
+    lastError = null
+    try {
+      const winUp = await probeDaemonPort(WINDOWS_PORT, deps)
+      if (!winUp) {
+        await startWindowsDaemon(deps)
+      }
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : String(err)
+      console.warn('[backend-mode] Windows-only startup reconciliation warning:', lastError)
+    }
+    return getBackendModeStatus()
+  }
+
+  windowsOnlyActive = false
   currentMode = 'linux'
   lastError = null
   try {

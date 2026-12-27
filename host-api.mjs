@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { skillScan, resolveSkillWorkspace } from './skill-discovery.mjs'
@@ -104,6 +105,8 @@ function parseWorkspaceRoots() {
 
 export const WORKSPACE_ROOTS = parseWorkspaceRoots()
 
+const USER_DESKTOP_WIN = path.join(os.homedir(), 'Desktop').replace(/\\/g, '/')
+
 const STATIC_CONFIG_AND_DESKTOP_ROOTS = [
   { jail: '/home/developer/.config/opencode/AGENTS.md', win: 'C:/AICore/global/rules/AGENTS_Global.md' },
   { jail: '/home/developer/.config/opencode/instructions', win: 'C:/AICore/opencode-jail/instructions' },
@@ -112,9 +115,9 @@ const STATIC_CONFIG_AND_DESKTOP_ROOTS = [
   { jail: '/home/developer/.config/opencode/plugins', win: 'C:/AICore/opencode-jail/plugins' },
   { jail: '/home/developer/.config/opencode/opencode-routing.json', win: 'C:/ObsidianNote/.opencode/opencode-routing.json' },
   { jail: '/home/developer/.config/opencode', win: 'C:/AICore/opencode-jail' },
-  { jail: '/mnt/desktop', win: 'C:/Users/26070/Desktop' },
-  { jail: '/mnt/c/Users/26070/Desktop', win: 'C:/Users/26070/Desktop' },
-  { jail: '/mnt/c/Users/26070/Desktop/AI', win: 'C:/Users/26070/Desktop/AI' },
+  { jail: '/mnt/desktop', win: USER_DESKTOP_WIN },
+  { jail: `/mnt/c/${USER_DESKTOP_WIN.replace(/^[a-zA-Z]:\//, '')}`, win: USER_DESKTOP_WIN },
+  { jail: `/mnt/c/${USER_DESKTOP_WIN.replace(/^[a-zA-Z]:\//, '')}/AI`, win: `${USER_DESKTOP_WIN}/AI` },
 ]
 
 function discoverWorkspaceRoots({
@@ -164,7 +167,7 @@ const JAIL_TO_WIN_WORKSPACE_MAPPINGS = [
   { jail: '/home/developer/.config/opencode/plugins', win: 'C:/AICore/opencode-jail/plugins' },
   { jail: '/home/developer/.config/opencode/opencode-routing.json', win: 'C:/ObsidianNote/.opencode/opencode-routing.json' },
   { jail: '/home/developer/.config/opencode', win: 'C:/AICore/opencode-jail' },
-  { jail: '/mnt/desktop', win: 'C:/Users/26070/Desktop' },
+  { jail: '/mnt/desktop', win: USER_DESKTOP_WIN },
   { jail: '/home/developer/projects/APISpace', win: 'C:/APISpace' },
   { jail: '/workspace/projects/APISpace', win: 'C:/APISpace' },
   { jail: '/home/developer/projects/AICore', win: 'C:/AICore' },

@@ -1193,7 +1193,7 @@ export default function App() {
             onShowInMap={handleAddSessionToMap}
             backendMode={backendModeState.mode}
             backendSwitching={backendModeState.switching}
-            onSelectBackendMode={handleRequestBackendSwitch}
+            onSelectBackendMode={backendModeState.windowsOnly ? undefined : handleRequestBackendSwitch}
             />
           </div>
         )}

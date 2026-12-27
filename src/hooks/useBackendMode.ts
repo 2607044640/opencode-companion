@@ -43,6 +43,7 @@ export function useBackendMode(onAfterSwitch?: () => Promise<void> | void) {
   const initialChosen = readChosenModeFlag()
   const [mode, setMode] = useState<BackendMode>(() => initialChosen || 'linux')
   const [serverMode, setServerMode] = useState<BackendMode>('linux')
+  const [windowsOnly, setWindowsOnly] = useState<boolean>(false)
   const [needsInitialPick, setNeedsInitialPick] = useState<boolean>(() => initialChosen === null)
   const [switching, setSwitching] = useState(false)
   const [pickingTarget, setPickingTarget] = useState<BackendMode | null>(null)
@@ -115,6 +116,12 @@ export function useBackendMode(onAfterSwitch?: () => Promise<void> | void) {
       if (!mountedRef.current || !status) return
       setServerMode(status.mode)
 
+      if (status.windowsOnly) {
+        setWindowsOnly(true)
+        await applyModeState('windows', true, true)
+        return
+      }
+
       if (chosen) {
         if (status.mode !== chosen) {
           await switchMode(chosen, { markChosen: true })
@@ -136,6 +143,7 @@ export function useBackendMode(onAfterSwitch?: () => Promise<void> | void) {
   return {
     mode,
     serverMode,
+    windowsOnly,
     needsInitialPick,
     switching,
     pickingTarget,

@@ -185,4 +185,36 @@ describe('backend-mode host controller', () => {
     assert.ok(calls.some((c) => c.includes('/end /tn OpenCodeWinDaemon')))
     assert.ok(calls.some((c) => c.includes('systemctl start opencode-web.service')))
   })
+
+  test('windows-only mode starts windows :5002 directly without calling wsl and rejects linux switch', async () => {
+    const calls: string[] = []
+    let winUp = false
+    const deps = {
+      windowsOnly: true,
+      exec: async (cmd: string, args: string[]) => {
+        const line = `${cmd} ${args.join(' ')}`
+        calls.push(line)
+        if (line.includes('/run /tn OpenCodeWinDaemon')) winUp = true
+        return { stdout: '', stderr: '' }
+      },
+      fetchImpl: async (url: string) => {
+        if (url.includes(':5002')) return { ok: winUp } as any
+        return { ok: false } as any
+      },
+      readAuth: () => '',
+      sleep: async () => {},
+      fs: { existsSync: () => false, readFileSync: () => '', unlinkSync: () => {} },
+    }
+    const status = await reconcileStartupDefaultMode(deps)
+    assert.equal(status.mode, 'windows')
+    assert.equal(status.port, WINDOWS_PORT)
+    assert.equal((status as any).windowsOnly, true)
+    assert.ok(calls.some((c) => c.includes('/run /tn OpenCodeWinDaemon')))
+    assert.equal(calls.some((c) => c.includes('wsl.exe')), false)
+
+    await assert.rejects(
+      () => switchBackendMode('linux', deps),
+      (err: any) => err?.statusCode === 400,
+    )
+  })
 })

@@ -6,6 +6,7 @@ export interface BackendModeStatus {
   port: number
   switching: boolean
   lastError: string | null
+  windowsOnly?: boolean
   error?: string
 }
 
