@@ -5,7 +5,7 @@ import { execFile, execFileSync } from 'node:child_process'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { DEFAULT_SECRET_PATH, ensureDaemonSecret, readDaemonAuthHeader } from './daemon-auth.mjs'
-import { getActiveBackendMode, isBackendModeSwitching } from './backend-mode.mjs'
+import { getActiveBackendMode, isBackendModeSwitching, runWslUpdateExclusive } from './backend-mode.mjs'
 
 const execFileAsync = promisify(execFile)
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -785,6 +785,13 @@ export async function checkAndUpdateOpencode({
   execAsync = execFileAsync,
   installFn = installTarballsIntoWsl,
 } = {}) {
+  if (getActiveBackendMode() !== 'linux' || isBackendModeSwitching()) {
+    if (!force) return loadUpdaterStatus({ statusPath, configPath })
+    const err = new Error('The WSL updater requires Linux mode and cannot run during a backend switch.')
+    err.statusCode = 409
+    throw err
+  }
+
   if (inFlightRun) {
     if (force && !checkOnly && inFlightOpts && (!inFlightOpts.force || inFlightOpts.checkOnly)) {
       await inFlightRun.catch(() => {})
@@ -812,11 +819,6 @@ export async function checkAndUpdateOpencode({
     const config = loadUpdaterConfig({ configPath })
     const effectiveRegistryUrl = registryUrl || config.registryUrl
     let status = loadUpdaterStatus({ statusPath, configPath })
-
-    if (!force && (getActiveBackendMode() === 'windows' || isBackendModeSwitching())) {
-      console.log('[opencode-updater] skipped: active mode is windows or switching')
-      return status
-    }
 
     const persist = (patch) => {
       status = {
@@ -931,11 +933,6 @@ export async function checkAndUpdateOpencode({
           error: null,
           history: appendHistory(status.history, entry),
         })
-      }
-
-      if (!force && (getActiveBackendMode() === 'windows' || isBackendModeSwitching())) {
-        console.log('[opencode-updater] aborted upgrade: backend mode switched to windows')
-        return status
       }
 
       // Perform upgrade
@@ -1096,7 +1093,7 @@ export async function checkAndUpdateOpencode({
   }
 
   inFlightOpts = { force: Boolean(force), checkOnly: Boolean(checkOnly) }
-  inFlightRun = run().finally(() => {
+  inFlightRun = runWslUpdateExclusive(run).finally(() => {
     inFlightRun = null
     inFlightOpts = null
   })
@@ -1224,7 +1221,7 @@ export async function handleUpdaterApi(req, res, deps = {}) {
       })
       sendJson(res, status.state === 'error' ? 500 : 200, { ok: status.state !== 'error', status })
     } catch (err) {
-      sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) })
+      sendJson(res, err?.statusCode === 409 ? 409 : 400, { ok: false, error: err instanceof Error ? err.message : String(err) })
     }
     return true
   }

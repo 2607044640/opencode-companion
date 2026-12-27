@@ -10,7 +10,7 @@ import { edgeLaunchArgs, resolveEdgeExecutable, OPENCODE5173_APP_ID } from './pw
 import { createJumpTicketStore, injectJumpTicketIntoHtml, isPrefetchRequest } from './jump-guard.mjs'
 import { readDaemonAuthHeader } from './daemon-auth.mjs'
 import { startAutoUpdateScheduler, stopAutoUpdateScheduler } from './opencode-updater.mjs'
-import { getActiveDaemonPort, reconcileStartupDefaultMode } from './backend-mode.mjs'
+import { getActiveDaemonPort, isWindowsOnlyMode, reconcileStartupDefaultMode } from './backend-mode.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DIST_DIR = path.join(__dirname, 'dist')
@@ -682,12 +682,16 @@ function fetchViaProxy(targetUrl, headers = {}, proxyUrl, signal) {
         }
         let channels = []
         if (fs.existsSync(scriptPath)) {
-          const raw = execSync(`python "${scriptPath}" --json list`, {
-            timeout: 10000,
-            encoding: 'utf8',
-            stdio: ['pipe', 'pipe', 'pipe'],
-          })
-          channels = JSON.parse(raw)
+          try {
+            const raw = execSync(`python "${scriptPath}" --json list`, {
+              timeout: 10000,
+              encoding: 'utf8',
+              stdio: ['pipe', 'pipe', 'pipe'],
+            })
+            channels = JSON.parse(raw)
+          } catch {
+            channels = []
+          }
         }
 
         const presets = []
@@ -948,8 +952,12 @@ server.listen(PORT, '127.0.0.1', () => {
   void reconcileStartupDefaultMode().catch((err) => {
     console.warn('[backend-mode] Startup reconciliation error:', err instanceof Error ? err.message : String(err))
   })
-  const scheduleInfo = startAutoUpdateScheduler()
-  console.log(
-    `[opencode-updater] Scheduler active (interval=${scheduleInfo.checkIntervalMs}ms, autoUpdate=${scheduleInfo.autoUpdate})`,
-  )
+  if (isWindowsOnlyMode()) {
+    console.log('[opencode-updater] Skipped WSL auto-update scheduler (windows-only mode)')
+  } else {
+    const scheduleInfo = startAutoUpdateScheduler()
+    console.log(
+      `[opencode-updater] Scheduler active (interval=${scheduleInfo.checkIntervalMs}ms, autoUpdate=${scheduleInfo.autoUpdate})`,
+    )
+  }
 })

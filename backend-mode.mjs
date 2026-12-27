@@ -18,6 +18,7 @@ export const MACHINE_LOCAL_CONFIG_PATH = 'C:/AICore/machine.local.json'
 let currentMode = 'linux'
 let windowsOnlyActive = false
 let switching = false
+let wslUpdateInProgress = false
 let pendingTarget = null
 let switchPromise = null
 let lastError = null
@@ -54,6 +55,15 @@ export function isBackendModeSwitching() {
   return switching
 }
 
+export async function runWslUpdateExclusive(run) {
+  wslUpdateInProgress = true
+  try {
+    return await run()
+  } finally {
+    wslUpdateInProgress = false
+  }
+}
+
 export function getActiveDaemonPort() {
   return currentMode === 'windows' ? WINDOWS_PORT : LINUX_PORT
 }
@@ -77,6 +87,7 @@ export function _resetBackendModeForTests() {
   currentMode = 'linux'
   windowsOnlyActive = false
   switching = false
+  wslUpdateInProgress = false
   pendingTarget = null
   switchPromise = null
   lastError = null
@@ -231,6 +242,12 @@ export async function switchBackendMode(targetMode, deps = {}) {
     throw err
   }
 
+  if (wslUpdateInProgress) {
+    const err = new Error('OpenCode is checking or updating the WSL backend; wait before switching backends.')
+    err.statusCode = 409
+    throw err
+  }
+
   const winOnly = windowsOnlyActive || isWindowsOnlyMode(deps)
   if (winOnly) {
     windowsOnlyActive = true
@@ -338,6 +355,8 @@ export async function reconcileStartupDefaultMode(deps = {}) {
     windowsOnlyActive = true
     currentMode = 'windows'
     lastError = null
+    switching = true
+    pendingTarget = 'windows'
     try {
       const winUp = await probeDaemonPort(WINDOWS_PORT, deps)
       if (!winUp) {
@@ -346,6 +365,9 @@ export async function reconcileStartupDefaultMode(deps = {}) {
     } catch (err) {
       lastError = err instanceof Error ? err.message : String(err)
       console.warn('[backend-mode] Windows-only startup reconciliation warning:', lastError)
+    } finally {
+      switching = false
+      pendingTarget = null
     }
     return getBackendModeStatus()
   }
@@ -353,6 +375,8 @@ export async function reconcileStartupDefaultMode(deps = {}) {
   windowsOnlyActive = false
   currentMode = 'linux'
   lastError = null
+  switching = true
+  pendingTarget = 'linux'
   try {
     await stopWindowsDaemon(deps)
     const linuxUp = await probeDaemonPort(LINUX_PORT, deps)
@@ -363,6 +387,9 @@ export async function reconcileStartupDefaultMode(deps = {}) {
   } catch (err) {
     lastError = err instanceof Error ? err.message : String(err)
     console.warn('[backend-mode] Startup reconciliation warning:', lastError)
+  } finally {
+    switching = false
+    pendingTarget = null
   }
   return getBackendModeStatus()
 }

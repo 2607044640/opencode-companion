@@ -14,6 +14,7 @@ import {
 } from './src/services/v2-adapter'
 import { deriveUpdateBannerPresentation } from './src/components/layout/OpencodeUpdateBanner'
 import { formatBasicAuthHeader, getDaemonSecret } from './daemon-auth.mjs'
+import { _resetBackendModeForTests, reconcileStartupDefaultMode, switchBackendMode } from './backend-mode.mjs'
 import {
   checkAndUpdateOpencode,
   compareSemver,
@@ -125,6 +126,62 @@ describe('V2 adapter & SSE translator', () => {
 })
 
 describe('Daemon auth & OpenCode auto-updater', () => {
+  test('a forced WSL update cannot run while the Windows backend is active', async (t) => {
+    t.after(_resetBackendModeForTests)
+    await switchBackendMode('windows', {
+      windowsOnly: true,
+      readAuth: () => '',
+      fetchImpl: async () => new Response('{}'),
+    })
+    let touchedRegistry = false
+    await assert.rejects(checkAndUpdateOpencode({
+      force: true,
+      configPath: path.join(os.tmpdir(), `nonexistent-oc-config-${crypto.randomUUID()}.json`),
+      statusPath: path.join(os.tmpdir(), `oc-blocked-upd-${crypto.randomUUID()}.json`),
+      fetchImpl: async () => {
+        touchedRegistry = true
+        return new Response('{}')
+      },
+    }), { statusCode: 409 })
+    assert.equal(touchedRegistry, false)
+  })
+
+  test('WSL updater is blocked while reconcileStartupDefaultMode is still running', async (t) => {
+    t.after(_resetBackendModeForTests)
+    let releaseSync!: () => void
+    const syncGate = new Promise<void>((r) => {
+      releaseSync = r
+    })
+    const reconcilePromise = reconcileStartupDefaultMode({
+      exec: async (_cmd: string, args: string[]) => {
+        if (args.some((a) => a.includes('sync_shared_db.py'))) await syncGate
+        return { stdout: '', stderr: '' }
+      },
+      fetchImpl: async () => ({ ok: false }) as any,
+      readAuth: () => '',
+      fs: { existsSync: () => false, readFileSync: () => '', unlinkSync: () => {} },
+    })
+
+    // Allow reconcileStartupDefaultMode to enter syncSharedDbForMode
+    await new Promise((r) => setTimeout(r, 20))
+    let touchedRegistry = false
+    await assert.rejects(checkAndUpdateOpencode({
+      force: true,
+      configPath: path.join(os.tmpdir(), `nonexistent-oc-config-${crypto.randomUUID()}.json`),
+      statusPath: path.join(os.tmpdir(), `oc-blocked-reconcile-${crypto.randomUUID()}.json`),
+      fetchImpl: async () => {
+        touchedRegistry = true
+        return new Response('{}')
+      },
+    }), { statusCode: 409 })
+    assert.equal(touchedRegistry, false)
+
+    releaseSync()
+    const status = await reconcilePromise
+    assert.equal(status.switching, false)
+    assert.equal(status.mode, 'linux')
+  })
+
   test('compareSemver & Basic auth formatting', () => {
     assert.equal(compareSemver('2.4.4', '1.19.5'), 1)
     assert.equal(compareSemver('v2.4.4', '2.4.4'), 0)
@@ -205,10 +262,10 @@ describe('Daemon auth & OpenCode auto-updater', () => {
           stdout: 'VER=1.19.5\nEXEC=ExecStart=/usr/bin/opencode web --port 5001 --hostname 0.0.0.0\n',
           stderr: '',
         }),
-        installFn: async ({ targetVersion }: { targetVersion: string }) => ({
-          daemonVersion: targetVersion,
-          pluginCount: 10,
-        }),
+        installFn: async ({ targetVersion }: { targetVersion: string }) => {
+          await assert.rejects(switchBackendMode('windows', { windowsOnly: false }), { statusCode: 409 })
+          return { daemonVersion: targetVersion, pluginCount: 10 }
+        },
       })
 
       assert.equal(res.state, 'updated')
