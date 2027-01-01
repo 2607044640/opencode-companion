@@ -186,6 +186,26 @@ describe('backend-mode host controller', () => {
     assert.ok(calls.some((c) => c.includes('systemctl start opencode-web.service')))
   })
 
+  test('reconcileStartupDefaultMode adopts an already-healthy windows :5002 daemon instead of killing it', async () => {
+    const calls: string[] = []
+    const deps = {
+      exec: async (cmd: string, args: string[]) => {
+        calls.push(`${cmd} ${args.join(' ')}`)
+        return { stdout: '', stderr: '' }
+      },
+      fetchImpl: async (url: string) => {
+        if (url.includes(':5002')) return { ok: true } as any
+        return { ok: false } as any
+      },
+      readAuth: () => '',
+      fs: { existsSync: () => false, readFileSync: () => '', unlinkSync: () => {} },
+    }
+    const status = await reconcileStartupDefaultMode(deps)
+    assert.equal(status.mode, 'windows')
+    assert.equal(status.port, WINDOWS_PORT)
+    assert.equal(calls.length, 0, 'Must not stop windows or start linux when :5002 is already healthy')
+  })
+
   test('windows-only mode starts windows :5002 directly without calling wsl and rejects linux switch', async () => {
     const calls: string[] = []
     let winUp = false

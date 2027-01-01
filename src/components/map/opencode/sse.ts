@@ -1,6 +1,7 @@
 import { z } from "zod"
 import type { ListedSession } from "./client"
 import { OPENCODE_BASE_URL } from "./client"
+import { sseManager } from "../../../services/sse"
 
 export const CHOSEN_SSE_PATH = "/event" as const
 
@@ -116,7 +117,69 @@ function consumeSseBuffer(
   return rest ?? ""
 }
 
+function subscribeViaRealtimeHub(input: SubscribeEventsInput): Promise<void> {
+  return new Promise((resolve) => {
+    if (input.signal.aborted) {
+      resolve()
+      return
+    }
+    const targetNorm = input.directory.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase()
+    const matchesDirectory = (dir?: string) => {
+      if (!targetNorm || !dir) return true
+      const norm = dir.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase()
+      return norm === targetNorm || norm.startsWith(`${targetNorm}/`)
+    }
+
+    const unsubCreated = sseManager.on("session.created", (raw: any) => {
+      if (!raw || typeof raw !== "object") return
+      const id = String(raw.id || raw.info?.id || raw.sessionID || "")
+      const dir = String(raw.directory || raw.info?.directory || raw.location?.directory || "")
+      if (!id || !matchesDirectory(dir)) return
+      input.onEvent({
+        kind: "created",
+        session: {
+          id,
+          title: String(raw.title || raw.info?.title || "Untitled"),
+          directory: dir || input.directory,
+          timeUpdated: Number(raw.time?.updated || raw.info?.time?.updated || Date.now()),
+        },
+      })
+    })
+
+    const unsubDeleted = sseManager.on("session.deleted", (raw: any) => {
+      const id = String(raw?.id || raw?.sessionID || "")
+      if (!id) return
+      input.onEvent({ kind: "deleted", sessionId: id })
+    })
+
+    const unsubStatus = sseManager.onSessionStatus((data) => {
+      if (!data?.sessionID) return
+      const t = data.status?.type
+      input.onEvent({
+        kind: "status",
+        sessionId: data.sessionID,
+        running: t === "busy" || t === "retry",
+      })
+    })
+
+    const cleanup = () => {
+      unsubCreated()
+      unsubDeleted()
+      unsubStatus()
+      resolve()
+    }
+
+    input.signal.addEventListener("abort", cleanup, { once: true })
+  })
+}
+
 export async function subscribeOpenCodeEvents(input: SubscribeEventsInput): Promise<void> {
+  // In live browser runtime, reuse the single RealtimeHub Leader SSE connection (Bug 2F)
+  // instead of opening a duplicate streaming fetch that competes for Chromium's 6-connection pool.
+  if (!input.fetchImpl && !input.baseUrl) {
+    return subscribeViaRealtimeHub(input)
+  }
+
   const fetchImpl = input.fetchImpl ?? fetch
   const baseUrl = input.baseUrl ?? OPENCODE_BASE_URL
   const response = await fetchImpl(eventUrl(baseUrl, input.directory), {

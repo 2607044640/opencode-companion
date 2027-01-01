@@ -75,3 +75,29 @@ export async function runAndInjectSessionStartHooks(
     return { injected: false, count: 0 }
   }
 }
+
+/**
+ * Bug 1 root-cause guarantee: sends the opening user prompt immediately without waiting
+ * on workspace SessionStart hooks (such as AISpace a1addons), firing hooks strictly
+ * out-of-band with a bounded timeout so slow hooks can never freeze the first send.
+ */
+export async function dispatchFirstPromptWithNonBlockingHooks(options: {
+  readonly sessionID: string
+  readonly directory?: string
+  readonly lastUserInput?: string
+  readonly sendOpeningPrompt: () => Promise<boolean>
+  readonly injectSynthetic: (sessionID: string, text: string) => Promise<void>
+  readonly fetchImpl?: typeof fetch
+  readonly hookTimeoutMs?: number
+}): Promise<{ readonly sent: boolean; readonly hooksPromise: Promise<RunSessionStartHooksResult> }> {
+  const sent = await options.sendOpeningPrompt()
+  const hooksPromise = runAndInjectSessionStartHooks({
+    sessionID: options.sessionID,
+    directory: options.directory,
+    lastUserInput: options.lastUserInput,
+    injectSynthetic: options.injectSynthetic,
+    fetchImpl: options.fetchImpl,
+    timeoutMs: options.hookTimeoutMs ?? 8_000,
+  })
+  return { sent, hooksPromise }
+}

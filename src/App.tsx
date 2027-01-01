@@ -34,7 +34,7 @@ import {
   formatSideQuestionSendToMainDraft,
 } from './utils/side-question-helpers'
 import { api } from './services/api'
-import { runAndInjectSessionStartHooks } from './utils/session-start-hooks'
+import { dispatchFirstPromptWithNonBlockingHooks } from './utils/session-start-hooks'
 import { previewRevert, RevertApiError } from './services/revert-api'
 import {
   resolveActiveMapDirectory,
@@ -535,8 +535,12 @@ export default function App() {
           if (getSidebarViewOptions().autoPin) pinSessionId(newSession.id)
           migrateDraftSideQuestions(newSession.id)
           migrateDraftQueueRef.current(newSession.id)
-          await runAndInjectSessionStartHooks({ sessionID: newSession.id, directory: projectDirectory, lastUserInput: text, injectSynthetic: (sid, msg) => api.seedPromotedMessage(sid, msg) })
-          return await sendPrompt(text, options, newSession.id)
+          const { sent } = await dispatchFirstPromptWithNonBlockingHooks({
+            sessionID: newSession.id, directory: projectDirectory, lastUserInput: text,
+            sendOpeningPrompt: () => sendPrompt(text, options, newSession.id),
+            injectSynthetic: (sid, msg) => api.seedPromotedMessage(sid, msg),
+          })
+          return sent
         } catch (err) {
           console.error('[App] Failed to create session or send prompt on first send:', err)
           return false
@@ -1232,10 +1236,7 @@ export default function App() {
               activeSessionId={activeSessionId}
               unreadSessionIds={unreadSessionIds}
               busySessionIds={effectiveBusySessionIds}
-              onSelectTab={(sessionId) => {
-                markSessionRead(sessionId)
-                selectSession(sessionId)
-              }}
+              onSelectTab={handleSelectSessionWithHistory}
               onCloseTab={closeTab}
               onCloseOtherTabs={closeOtherTabs}
               onCloseTabsToRight={closeTabsToRight}
@@ -1642,9 +1643,7 @@ export default function App() {
             setMapTargetSessionId(null)
           }}
           targetSessionId={mapTargetSessionId}
-          onSelectSession={(sessionId) => {
-            selectSession(sessionId)
-          }}
+          onSelectSession={handleSelectSessionWithHistory}
           projects={projects}
           activeDirectory={resolveActiveMapDirectory(
             projects,
@@ -1657,12 +1656,8 @@ export default function App() {
           isOpen={isSearchOpen}
           onClose={() => setIsSearchOpen(false)}
           onSelectSession={(sessionId, messageId) => {
-            setActivePane('main')
-            markSessionRead(sessionId)
-            if (messageId) {
-              setTargetMessageId(messageId)
-            }
-            selectSession(sessionId)
+            if (messageId) setTargetMessageId(messageId)
+            handleSelectSessionWithHistory(sessionId)
           }}
           sessions={sessions}
           projects={projects}

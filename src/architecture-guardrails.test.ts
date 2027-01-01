@@ -25,7 +25,7 @@ const LINE_LIMIT_EXEMPT_FILES = new Set<string>([
  *  - When you trim a legacy file below its ceiling, lower its number here (or delete the entry once <= 800).
  */
 const LEGACY_LINE_CEILINGS: Readonly<Record<string, number>> = {
-  'src/App.tsx': 1762,
+  'src/App.tsx': 1758,
   'src/components/chat/ChatTimeline.tsx': 1219,
   'src/components/chat/MessageBubble.tsx': 1719,
   'src/components/chat/PromptInput.tsx': 984,
@@ -35,12 +35,12 @@ const LEGACY_LINE_CEILINGS: Readonly<Record<string, number>> = {
   'src/components/layout/Sidebar.tsx': 1713,
   'src/components/router/FloatingModelRouter.tsx': 1097,
   'src/components/search/FloatingSearchModal.tsx': 1362,
-  'src/hooks/useChatStream.ts': 1552,
+  'src/hooks/useChatStream.ts': 1538,
   'src/hooks/useGlobalShortcuts.ts': 842,
   'src/hooks/useRightSidePanel.ts': 858,
-  'src/hooks/useSessions.ts': 1153,
+  'src/hooks/useSessions.ts': 1145,
   'src/hooks/useSideQuestion.ts': 806,
-  'src/services/api.ts': 1594,
+  'src/services/api.ts': 1420,
   'src/services/v2-adapter.ts': 1190,
   'src/utils/worked-summary.ts': 1039,
 }
@@ -148,6 +148,7 @@ describe('Companion architecture guardrails (anti-rot & SSOT enforcement)', () =
   it('blocks raw daemon HTTP fetch(:5001) outside src/services/api.ts and src/services/sse.ts', () => {
     const allowedOwners = new Set<string>([
       'src/services/api.ts',
+      'src/services/daemon-transport.ts',
       'src/services/sse.ts',
     ])
     const violations: string[] = []

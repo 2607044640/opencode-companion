@@ -5,14 +5,17 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-const pluginPath = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  '../../AICore/opencode-jail/plugins/z-swarm-orchestrator.js',
-)
-const corePath = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  '../../AICore/opencode-jail/lib/swarm-core.js',
-)
+const thisDir = path.dirname(fileURLToPath(import.meta.url))
+const resolveJailAsset = (relFromAICore: string) => {
+  const candidates = [
+    path.resolve(thisDir, '../../AICore', relFromAICore),
+    path.resolve(thisDir, '../../../AICore', relFromAICore),
+    path.resolve('C:/AICore', relFromAICore),
+  ]
+  return candidates.find((p) => fs.existsSync(p)) || candidates[0]
+}
+const pluginPath = resolveJailAsset('opencode-jail/plugins/z-swarm-orchestrator.js')
+const corePath = resolveJailAsset('opencode-jail/lib/swarm-core.js')
 const pluginMod = await import(pathToFileURL(pluginPath).href)
 const coreMod = await import(pathToFileURL(corePath).href)
 const resolvedMod = pluginMod.SwarmOrchestratorPlugin ? pluginMod : pluginMod.default

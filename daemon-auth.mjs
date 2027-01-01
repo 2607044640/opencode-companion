@@ -9,7 +9,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 export const DEFAULT_SECRET_PATH = path.join(__dirname, 'data', '.opencode-server-secret')
 const secretCache = new Map()
 
-export function getDaemonSecret({ secretPath = DEFAULT_SECRET_PATH, env = process.env } = {}) {
+export function getDaemonSecret({ secretPath = process.env.OPENCODE_SERVER_SECRET_PATH || DEFAULT_SECRET_PATH, env = process.env } = {}) {
   const fromEnv =
     (env && typeof env.OPENCODE_PASSWORD === 'string' && env.OPENCODE_PASSWORD.trim()) ||
     (env && typeof env.OPENCODE_SERVER_PASSWORD === 'string' && env.OPENCODE_SERVER_PASSWORD.trim()) ||

@@ -36,8 +36,25 @@ import {
   type BackendModeStatus,
 } from '../utils/backend-mode'
 import {
+  ApiError,
+  BASE_URL,
+  DAEMON_LOOPBACK_URL,
+  buildDaemonAuthHeaders,
+  daemonRequest,
+  detectDaemonApiMode,
+  getActiveBackendMode,
+  getAuthToken,
+  getDaemonApiMode,
+  resetDaemonApiModeForTests,
+  resolveDaemonBaseUrl,
+  runWithDaemonMode,
+  setActiveBackendMode,
+  setAuthToken,
+  setDaemonApiMode,
+  type DaemonApiMode,
+} from './daemon-transport'
+import {
   buildV2PromptPayload,
-  isHtmlText,
   joinV2ConfigDocs,
   joinV2ProvidersAndModels,
   normalizeV2Message,
@@ -62,8 +79,16 @@ import {
 } from './api-normalizers'
 
 export {
+  ApiError,
+  BASE_URL,
   CANONICAL_PROJECTS,
+  DAEMON_LOOPBACK_URL,
+  buildDaemonAuthHeaders,
+  detectDaemonApiMode,
   extractRelayErrorMessage,
+  getActiveBackendMode,
+  getAuthToken,
+  getDaemonApiMode,
   isAbortError,
   isExplicitUserAbortError,
   matchCanonicalWorkspace,
@@ -73,118 +98,28 @@ export {
   normalizeMessagePart,
   normalizeProject,
   normalizeSession,
+  resetDaemonApiModeForTests,
   resolveAgentName,
+  resolveDaemonBaseUrl,
   sanitizeSessionTitle,
+  setActiveBackendMode,
+  setAuthToken,
+  setDaemonApiMode,
   type CanonicalProjectMeta,
+  type DaemonApiMode,
 }
-
-export const DAEMON_LOOPBACK_URL = 'http://127.0.0.1:5001'
-
-let currentBackendMode: BackendMode = 'linux'
-
-export function getActiveBackendMode(): BackendMode {
-  return currentBackendMode
-}
-
-export function setActiveBackendMode(mode: BackendMode): void {
-  currentBackendMode = mode
-}
-
-export type DaemonApiMode = 'v1' | 'v2'
-let detectedDaemonMode: DaemonApiMode = 'v1'
-let daemonDetectPromise: Promise<DaemonApiMode> | null = null
-let daemonDetectCheckedAt = 0
-
-export function getDaemonApiMode(): DaemonApiMode {
-  return detectedDaemonMode
-}
-
-export async function detectDaemonApiMode(force = false): Promise<DaemonApiMode> {
-  if (!force && daemonDetectCheckedAt > 0 && Date.now() - daemonDetectCheckedAt < 15_000) {
-    return detectedDaemonMode
-  }
-  if (daemonDetectPromise && !force) return daemonDetectPromise
-
-  daemonDetectPromise = (async () => {
-    try {
-      const headers = buildDaemonAuthHeaders({ Accept: 'application/json' })
-      const res = await fetch(`${resolveDaemonBaseUrl()}/api/info`, {
-        headers,
-        signal: AbortSignal.timeout(3000),
-      })
-      const ct = res?.headers?.get?.('content-type') || ''
-      if (res?.ok && ct.toLowerCase().includes('json')) {
-        const info = await res.json().catch(() => null)
-        if (info && typeof info.version === 'string') {
-          detectedDaemonMode = info.version.startsWith('1.') ? 'v1' : 'v2'
-          daemonDetectCheckedAt = Date.now()
-          return detectedDaemonMode
-        }
-      }
-    } catch {
-      // ignore detection error; do not lock failed probes into cache
-    }
-    daemonDetectCheckedAt = 0
-    return detectedDaemonMode
-  })().finally(() => {
-    daemonDetectPromise = null
-  })
-
-  return daemonDetectPromise
-}
-
-// Base URL: resolves dynamically to same-origin /opencode-proxy when served on companion port 5173, fallback to loopback
-export function resolveDaemonBaseUrl(): string {
-  if (typeof window !== 'undefined' && window.location) {
-    if (window.location.port === '5173') {
-      return `${window.location.origin}/opencode-proxy`
-    }
-  }
-  return DAEMON_LOOPBACK_URL
-}
-
-export const BASE_URL = resolveDaemonBaseUrl()
 
 // --- Mode-Bound Normalizer Wrappers (pure normalizers live in ./api-normalizers) ---
 
 export function canonicalizeDirectory(dir?: string): string | undefined {
-  return canonicalizeDirectoryForMode(dir, currentBackendMode)
+  return canonicalizeDirectoryForMode(dir, getActiveBackendMode())
 }
 
 export function deduplicateAndFilterProjects(rawProjects: Project[]): Project[] {
-  return deduplicateAndFilterProjectsForMode(rawProjects, currentBackendMode)
+  return deduplicateAndFilterProjectsForMode(rawProjects, getActiveBackendMode())
 }
 
-// --- Auth Token Helpers for Proxy / Ingress Protection ---
-export function getAuthToken(): string {
-  try {
-    return localStorage.getItem('opencode_auth_token') || ''
-  } catch {
-    return ''
-  }
-}
-
-export function setAuthToken(token: string): void {
-  try {
-    if (token) {
-      localStorage.setItem('opencode_auth_token', token)
-    } else {
-      localStorage.removeItem('opencode_auth_token')
-    }
-  } catch {
-    // ignore
-  }
-}
-
-export function buildDaemonAuthHeaders(extra?: Record<string, string>): Record<string, string> {
-  const headers: Record<string, string> = { ...(extra || {}) }
-  const token = getAuthToken()
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`
-    headers['X-OpenCode-Token'] = token
-  }
-  return headers
-}
+const request = daemonRequest
 
 const MESSAGE_CACHE_MS = 20_000
 
@@ -258,8 +193,7 @@ async function collectSessionPages(directory?: string): Promise<any[]> {
       payload = await request<unknown>(sessionListPath(limit, directory))
     } catch (err) {
       if (err instanceof ApiError && err.message === 'HTML_SPA_FALLBACK') {
-        detectedDaemonMode = 'v2'
-        daemonDetectCheckedAt = Date.now()
+        setDaemonApiMode('v2', true)
         return collectV2SessionPages(directory)
       }
       if (rows.length > 0) return rows
@@ -282,114 +216,40 @@ async function collectSessionPages(directory?: string): Promise<any[]> {
 }
 
 async function fetchNormalizedMessages(sessionID: string): Promise<Message[]> {
-  const mode = await detectDaemonApiMode()
-  if (mode === 'v2') {
-    const collected = await collectV2CursorPages(
-      `/api/session/${sessionID}/message`,
-      { limit: '200', order: 'asc' },
-      25,
-      (payload) => (Array.isArray(payload) ? payload : Array.isArray((payload as any)?.data) ? (payload as any).data : [])
-    )
-    const normalized = collected
-      .map((item) => normalizeV2Message(item, sessionID))
-      .filter((m): m is Message => Boolean(m))
-      .map(normalizeMessage)
-    normalized.sort((a, b) => (a.info.time?.created || 0) - (b.info.time?.created || 0))
-    return normalized
-  }
-
-  try {
-    const raw = await request<any[]>(`/session/${sessionID}/message`)
-    if (!Array.isArray(raw)) return []
-    return raw
-      .map((item) => {
-        if (item && !item.info && item.type) {
-          const v2 = normalizeV2Message(item, sessionID)
-          return v2 ? normalizeMessage(v2) : null
-        }
-        return normalizeMessage(item)
-      })
-      .filter((m): m is Message => Boolean(m))
-  } catch (err) {
-    if (err instanceof ApiError && err.message === 'HTML_SPA_FALLBACK') {
-      detectedDaemonMode = 'v2'
-      daemonDetectCheckedAt = Date.now()
-      return fetchNormalizedMessages(sessionID)
-    }
-    throw err
-  }
-}
-
-class ApiError extends Error {
-  status: number
-
-  constructor(status: number, message: string) {
-    super(message)
-    this.status = status
-    this.name = 'ApiError'
-  }
-}
-
-async function request<T>(path: string, options?: RequestInit): Promise<T> {
-  const url = `${BASE_URL}${path}`
-  const token = getAuthToken()
-  const authHeaders: Record<string, string> = token
-    ? {
-        'Authorization': `Bearer ${token}`,
-        'X-OpenCode-Token': token,
-      }
-    : {}
-
-  const controller = new AbortController()
-  const timeoutId = setTimeout(() => controller.abort(), 15000)
-
-  try {
-    const res = await fetch(url, {
-      ...options,
-      signal: options?.signal || controller.signal,
-      headers: {
-        'Accept': 'application/json',
-        ...(options?.body ? { 'Content-Type': 'application/json' } : {}),
-        ...authHeaders,
-        ...options?.headers,
-      },
-    })
-
-    if (!res.ok) {
-      let errText = ''
-      try {
-        errText = await res.text()
-      } catch {
-        // ignore
-      }
-      throw new ApiError(res.status, `HTTP ${res.status}: ${errText || res.statusText}`)
-    }
-
-    if (res.status === 204) {
-      return {} as T
-    }
-
-    const contentType = res.headers?.get?.('content-type') || ''
-    if (typeof res.text === 'function') {
-      const text = await res.text()
-      if (!text.trim()) return {} as T
-      if ((!contentType.toLowerCase().includes('json') && isHtmlText(text)) || contentType.toLowerCase().includes('text/html')) {
-        detectedDaemonMode = 'v2'
-        daemonDetectCheckedAt = Date.now()
-        throw new ApiError(res.status, 'HTML_SPA_FALLBACK')
-      }
-      return JSON.parse(text) as T
-    }
-
-    return await res.json()
-  } catch (error) {
-    if (error instanceof ApiError) {
-      throw error
-    }
-    throw new Error(`Network request failed: ${error instanceof Error ? error.message : String(error)}`)
-  } finally {
-    clearTimeout(timeoutId)
-  }
+  return runWithDaemonMode({
+    v2: async () => {
+      const collected = await collectV2CursorPages(
+        `/api/session/${sessionID}/message`,
+        { limit: '200', order: 'asc' },
+        25,
+        (payload) =>
+          Array.isArray(payload)
+            ? payload
+            : Array.isArray((payload as any)?.data)
+              ? (payload as any).data
+              : []
+      )
+      const normalized = collected
+        .map((item) => normalizeV2Message(item, sessionID))
+        .filter((m): m is Message => Boolean(m))
+        .map(normalizeMessage)
+      normalized.sort((a, b) => (a.info.time?.created || 0) - (b.info.time?.created || 0))
+      return normalized
+    },
+    v1: async () => {
+      const raw = await request<any[]>(`/session/${sessionID}/message`)
+      if (!Array.isArray(raw)) return []
+      return raw
+        .map((item) => {
+          if (item && !item.info && item.type) {
+            const v2 = normalizeV2Message(item, sessionID)
+            return v2 ? normalizeMessage(v2) : null
+          }
+          return normalizeMessage(item)
+        })
+        .filter((m): m is Message => Boolean(m))
+    },
+  })
 }
 
 let cachedRoutingConfig: RoutingConfigResponse | null = null
@@ -715,8 +575,7 @@ export const api = {
     if (canonicalDir && !normalized.directory) {
       normalized.directory = canonicalDir
     }
-    if (resolvedAgent && normalized.id) {
-      await this.switchSessionAgent(normalized.id, resolvedAgent).catch(() => {})
+    if (resolvedAgent) {
       normalized.agent = resolvedAgent
     }
     return normalized
@@ -1031,8 +890,7 @@ export const api = {
     options?: SendPromptOptions
   ): Promise<void> {
     messageCache.delete(sessionID)
-    const mode = await detectDaemonApiMode()
-    if (mode === 'v2') {
+    const sendV2 = async () => {
       const parts = buildPromptParts(input, options?.attachments)
       const resolvedAgent = resolveAgentName(options?.agent)
       if (resolvedAgent) {
@@ -1061,38 +919,18 @@ export const api = {
         method: 'POST',
         body: JSON.stringify(v2Payload),
       })
-      return
     }
 
-    const body = await this.preparePromptDispatch(sessionID, input, options)
-    try {
-      await request<void>(`/session/${sessionID}/prompt_async`, {
-        method: 'POST',
-        body: JSON.stringify(body),
-      })
-    } catch (err) {
-      if (err instanceof ApiError && err.message === 'HTML_SPA_FALLBACK') {
-        detectedDaemonMode = 'v2'
-        daemonDetectCheckedAt = Date.now()
-        const parts = (body.parts as MessagePartInput[]) || []
-        const resolvedAgent = typeof body.agent === 'string' ? body.agent : undefined
-        if (resolvedAgent) {
-          await this.switchSessionAgent(sessionID, resolvedAgent).catch(() => {})
-        }
-        if (options?.model) {
-          const modelID = (options.model as any).modelID || (options.model as any).id
-          if (options.model.providerID && modelID) {
-            await this.switchSessionModel(sessionID, { id: modelID, providerID: options.model.providerID }).catch(() => {})
-          }
-        }
-        await request<void>(`/api/session/${sessionID}/prompt`, {
+    await runWithDaemonMode({
+      v2: sendV2,
+      v1: async () => {
+        const body = await this.preparePromptDispatch(sessionID, input, options)
+        await request<void>(`/session/${sessionID}/prompt_async`, {
           method: 'POST',
-          body: JSON.stringify(buildV2PromptPayload(parts)),
+          body: JSON.stringify(body),
         })
-        return
-      }
-      throw err
-    }
+      },
+    })
   },
 
   /**
@@ -1103,44 +941,32 @@ export const api = {
     input: string | MessagePartInput[],
     options?: SendPromptOptions
   ): Promise<void> {
-    const mode = await detectDaemonApiMode()
     const parts = buildPromptParts(input, options?.attachments)
     const text = parts
       .filter((p) => p.type === 'text' && typeof (p as any).text === 'string')
       .map((p) => (p as any).text)
       .join('\n')
-    if (mode === 'v2') {
-      await request<any>(`/api/session/${sessionID}/synthetic`, {
-        method: 'POST',
-        body: JSON.stringify({
-          text,
-          resume: false,
-        }),
-      })
-      messageCache.delete(sessionID)
-      return
-    }
-    const body = await this.preparePromptDispatch(sessionID, input, {
-      ...options,
-      noReply: true,
-    })
-    try {
-      await request<any>(`/session/${sessionID}/message`, {
-        method: 'POST',
-        body: JSON.stringify(body),
-      })
-    } catch (err) {
-      if (err instanceof ApiError && err.message === 'HTML_SPA_FALLBACK') {
-        detectedDaemonMode = 'v2'
-        daemonDetectCheckedAt = Date.now()
+    await runWithDaemonMode({
+      v2: async () => {
         await request<any>(`/api/session/${sessionID}/synthetic`, {
           method: 'POST',
-          body: JSON.stringify({ text, resume: false }),
+          body: JSON.stringify({
+            text,
+            resume: false,
+          }),
         })
-      } else {
-        throw err
-      }
-    }
+      },
+      v1: async () => {
+        const body = await this.preparePromptDispatch(sessionID, input, {
+          ...options,
+          noReply: true,
+        })
+        await request<any>(`/session/${sessionID}/message`, {
+          method: 'POST',
+          body: JSON.stringify(body),
+        })
+      },
+    })
     messageCache.delete(sessionID)
   },
 
@@ -1494,12 +1320,7 @@ export const api = {
    */
   async getDaemonInfo(timeoutMs: number = 4000): Promise<{ ok: boolean; version: string; mode: DaemonApiMode } | null> {
     const base = resolveDaemonBaseUrl()
-    const token = getAuthToken()
-    const authHeaders: Record<string, string> = { Accept: 'application/json' }
-    if (token) {
-      authHeaders['Authorization'] = `Bearer ${token}`
-      authHeaders['X-OpenCode-Token'] = token
-    }
+    const authHeaders = buildDaemonAuthHeaders({ Accept: 'application/json' })
 
     try {
       const res = await fetch(`${base}/api/info`, {
@@ -1511,8 +1332,7 @@ export const api = {
         const info = await res.json().catch(() => null)
         if (info && typeof info.version === 'string') {
           const mode: DaemonApiMode = info.version.startsWith('1.') ? 'v1' : 'v2'
-          detectedDaemonMode = mode
-          daemonDetectCheckedAt = Date.now()
+          setDaemonApiMode(mode, true)
           return { ok: true, version: info.version, mode }
         }
       }
@@ -1528,8 +1348,7 @@ export const api = {
       const ct = res.headers?.get?.('content-type') || ''
       if (res.ok && ct.toLowerCase().includes('json')) {
         const health = await res.json().catch(() => null)
-        detectedDaemonMode = 'v1'
-        daemonDetectCheckedAt = Date.now()
+        setDaemonApiMode('v1', true)
         return { ok: true, version: String(health?.version || '1.x'), mode: 'v1' }
       }
     } catch {

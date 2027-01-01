@@ -46,11 +46,12 @@ At most three. System-wide. Modules reference these; they do not restate them.
                  \--quota view--> [New API 127.0.0.1:3000]   (RelayGateway only)
 ```
 
-- `src/services/api.ts` — REST + V1/V2 transport & caching (`src/services/api-normalizers.ts` owns pure `extra="allow"` payload normalization and error extraction, re-exported by `api.ts`). Every daemon payload crosses here before React state.
+- `src/services/api.ts` — REST facade + caching (`src/services/daemon-transport.ts` owns V2-first HTTP transport, dynamic `/opencode-proxy` base URL, mode negotiation, and auth headers; `src/services/api-normalizers.ts` owns pure `extra="allow"` payload normalization and error extraction, both re-exported by `api.ts`). Every daemon payload crosses here before React state.
+- `daemon-proxy.mjs` / `host-router.mjs` — shared loopback-only reverse proxy (rejects HTML SPA fallback on SSE with 410, 15s keepalive, tears down SSE clients on backend mode switch, SSRF & CORS guards, async TTL-cached `/api/relays/presets`, atomic `/api/map`) consumed identically by both `serve.mjs` and `vite.config.ts`.
 - `host-api.mjs` — security path boundary, git checkpoint, and `/api/*` router (`host-routing-config.mjs` owns routing/profile SSOT I/O; `host-file-reader.mjs` owns `/api/file-content` workspace resolution; `host-revert.mjs` owns dual-mode file revert; `host-session-hooks.mjs` owns `/api/session-start-hooks` generic `.agents/hooks.json` `SessionStart` execution).
-- `backend-mode.mjs` / `opencode-updater.mjs` — Windows (`:5002`) and WSL (`:5001`) share a SQLite database. The WSL updater only runs in Linux mode; its check/install/rollback and backend switching are mutually exclusive, including manual updates.
-- `src/services/sse.ts` — single `EventSource` to `/global/event`.
-- `src/hooks/useSessions.ts` / `useChatStream.ts` — session list vs transcript.
+- `backend-mode.mjs` / `opencode-updater.mjs` — Windows (`:5002`) and WSL (`:5001`) share a SQLite database. Startup reconciliation probes live daemons first (adopting healthy `:5002` instead of killing it) and broadcasts mode changes to tear down stale SSE proxy streams. The WSL updater only runs in Linux mode; its check/install/rollback and backend switching are mutually exclusive, including manual updates.
+- `src/services/sse.ts` — single `RealtimeHub` (`fetch` + `ReadableStream` SSE parser with 25s `: heartbeat` / `: proxy-keepalive` liveness watchdog, 410/HTML V2 auto-negotiation, Web Locks + BroadcastChannel leader lease, and reconnect reconciliation events).
+- `src/hooks/useSessions.ts` / `useChatStream.ts` — session list vs transcript (`src/hooks/chat-turn-machine.ts` owns pure turn-phase FSM, deferred-idle capture, and 5s fast desync probe policy; `src/hooks/chat-stream-sync.ts` owns reconnect/fast-probe/stall/retry async helpers).
 - `src/hooks/usePromptQueue.ts` / `src/utils/message-queue.ts` — session prompt queue state machine, level-triggered auto-drain, paragraph-boundary smooth preemption, pause latch.
 - `src/hooks/useGlobalShortcuts.ts` / `useScheduledTasksRunner.ts` — decoupled global shortcuts and background scheduled task runner.
 - `src/utils/prompt-parts.ts` — `buildPromptParts`, `buildOptimisticMessage`, `reconcileHistoryWithOptimistic`. Single part builder for UI and `prompt_async`.

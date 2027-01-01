@@ -22,6 +22,25 @@ let wslUpdateInProgress = false
 let pendingTarget = null
 let switchPromise = null
 let lastError = null
+const modeChangeListeners = new Set()
+
+export function onBackendModeChange(listener) {
+  if (typeof listener !== 'function') return () => {}
+  modeChangeListeners.add(listener)
+  return () => {
+    modeChangeListeners.delete(listener)
+  }
+}
+
+function notifyBackendModeChange(event) {
+  for (const listener of modeChangeListeners) {
+    try {
+      listener(event)
+    } catch {
+      // keep switch path resilient
+    }
+  }
+}
 
 export function isWindowsOnlyMode(deps = {}) {
   if (typeof deps.windowsOnly === 'boolean') return deps.windowsOnly
@@ -91,6 +110,7 @@ export function _resetBackendModeForTests() {
   pendingTarget = null
   switchPromise = null
   lastError = null
+  modeChangeListeners.clear()
 }
 
 function defaultSleep(ms) {
@@ -118,17 +138,6 @@ async function probeDaemonPort(port, deps = {}) {
       signal: AbortSignal.timeout(1500),
     })
     if (!res || !res.ok) return false
-    if (deps.requireProviders && typeof res.json === 'function') {
-      const provRes = await fetchImpl(`http://127.0.0.1:${port}/api/provider`, {
-        method: 'GET',
-        headers,
-        signal: AbortSignal.timeout(1500),
-      }).catch(() => null)
-      if (!provRes || !provRes.ok) return false
-      const provJson = await provRes.json().catch(() => null)
-      const list = Array.isArray(provJson?.data) ? provJson.data : Array.isArray(provJson) ? provJson : []
-      return list.length > 0
-    }
     return true
   } catch {
     return false
@@ -139,9 +148,8 @@ async function waitForDaemonPort(port, timeoutMs, deps = {}) {
   const sleep = deps.sleep || defaultSleep
   const now = deps.now || Date.now
   const deadline = now() + timeoutMs
-  const probeDeps = deps.fetchImpl ? deps : { ...deps, requireProviders: true }
   while (now() < deadline) {
-    if (await probeDaemonPort(port, probeDeps)) return true
+    if (await probeDaemonPort(port, deps)) return true
     await sleep(400)
   }
   return probeDaemonPort(port, deps)
@@ -291,6 +299,7 @@ export async function switchBackendMode(targetMode, deps = {}) {
 
   switching = true
   pendingTarget = targetMode
+  notifyBackendModeChange({ phase: 'switch-start', from: currentMode, to: targetMode })
 
   const runSwitch = async () => {
     try {
@@ -307,6 +316,7 @@ export async function switchBackendMode(targetMode, deps = {}) {
           currentMode = 'windows'
           lastError = null
           switching = false
+          notifyBackendModeChange({ phase: 'switch-complete', mode: currentMode, port: getActiveDaemonPort() })
           return getBackendModeStatus()
         } catch (winErr) {
           // Auto-rollback to Linux sandbox so the user is never stranded without a daemon
@@ -317,6 +327,7 @@ export async function switchBackendMode(targetMode, deps = {}) {
           currentMode = 'linux'
           const msg = winErr instanceof Error ? winErr.message : String(winErr)
           lastError = msg
+          notifyBackendModeChange({ phase: 'switch-rollback', mode: currentMode, port: getActiveDaemonPort() })
           const err = new Error(`Failed to start Windows mode (rolled back to Linux): ${msg}`)
           err.statusCode = 502
           throw err
@@ -332,6 +343,7 @@ export async function switchBackendMode(targetMode, deps = {}) {
         currentMode = 'linux'
         lastError = null
         switching = false
+        notifyBackendModeChange({ phase: 'switch-complete', mode: currentMode, port: getActiveDaemonPort() })
         return getBackendModeStatus()
       }
     } catch (err) {
@@ -373,17 +385,31 @@ export async function reconcileStartupDefaultMode(deps = {}) {
   }
 
   windowsOnlyActive = false
-  currentMode = 'linux'
   lastError = null
   switching = true
   pendingTarget = 'linux'
   try {
-    await stopWindowsDaemon(deps)
-    const linuxUp = await probeDaemonPort(LINUX_PORT, deps)
-    if (!linuxUp) {
-      await syncSharedDbForMode('linux', deps)
-      await startLinuxDaemon(deps)
+    // Probe-first startup in parallel: adopt an already-running healthy daemon in ~10ms
+    // instead of waiting for a stopped port's TCP refusal or killing an active Windows session.
+    const [linuxUp, winUp] = await Promise.all([
+      probeDaemonPort(LINUX_PORT, deps),
+      deps.forceLinuxOnStartup ? Promise.resolve(false) : probeDaemonPort(WINDOWS_PORT, deps),
+    ])
+    if (linuxUp) {
+      currentMode = 'linux'
+      return getBackendModeStatus()
     }
+    if (winUp) {
+      currentMode = 'windows'
+      return getBackendModeStatus()
+    }
+    currentMode = 'linux'
+    if (deps.probeOnly) {
+      return getBackendModeStatus()
+    }
+    await stopWindowsDaemon(deps)
+    await syncSharedDbForMode('linux', deps)
+    await startLinuxDaemon(deps)
   } catch (err) {
     lastError = err instanceof Error ? err.message : String(err)
     console.warn('[backend-mode] Startup reconciliation warning:', lastError)

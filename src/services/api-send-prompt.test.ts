@@ -1,9 +1,60 @@
-import { test, describe } from 'node:test'
+import { test, describe, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { api } from './api'
+import { api, resetDaemonApiModeForTests, setDaemonApiMode } from './api'
 
 describe('api.sendPrompt multimodal & attachment handling', () => {
+  beforeEach(() => {
+    resetDaemonApiModeForTests('v2')
+  })
+
+  test('V2 default: converts string input and attachments into /api/session/{id}/prompt payload', async () => {
+    const originalFetch = globalThis.fetch
+    const calls: Array<{ url: string; body: any }> = []
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      calls.push({
+        url,
+        body: init?.body ? JSON.parse(String(init.body)) : null,
+      })
+      if (url.endsWith('/api/info')) {
+        return new Response(JSON.stringify({ version: '2.4.6' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      return new Response(null, { status: 204 })
+    }) as any
+
+    try {
+      const sessionID = 'ses_v2_test'
+      const attachments = [
+        {
+          id: 'att_1',
+          name: 'screenshot.png',
+          mime: 'image/png',
+          url: 'data:image/png;base64,AAAA',
+        },
+      ]
+
+      await api.sendPrompt(sessionID, 'hello v2', {
+        agent: 'build',
+        model: { providerID: 'obsidian', modelID: 'gpt-6.2-sol' },
+        attachments,
+      })
+
+      const promptCall = calls.find((c) => c.url.includes(`/api/session/${sessionID}/prompt`))
+      assert.ok(promptCall, 'V2 /api/session/{id}/prompt was called')
+      assert.equal(promptCall.body.text, 'hello v2')
+      assert.equal(promptCall.body.files?.length, 1)
+      assert.equal(promptCall.body.files?.[0]?.name, 'screenshot.png')
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
+
   test('converts string input and attachments into file parts and text part', async () => {
+    setDaemonApiMode('v1', true)
     const originalFetch = globalThis.fetch
     const calls: Array<{ url: string; body: any }> = []
 
@@ -48,6 +99,7 @@ describe('api.sendPrompt multimodal & attachment handling', () => {
   })
 
   test('handles image-only input with empty text', async () => {
+    setDaemonApiMode('v1', true)
     const originalFetch = globalThis.fetch
     const calls: Array<{ url: string; body: any }> = []
 
@@ -86,6 +138,7 @@ describe('api.sendPrompt multimodal & attachment handling', () => {
   })
 
   test('handles plain text input with no attachments', async () => {
+    setDaemonApiMode('v1', true)
     const originalFetch = globalThis.fetch
     const calls: Array<{ url: string; body: any }> = []
 
@@ -112,6 +165,7 @@ describe('api.sendPrompt multimodal & attachment handling', () => {
   })
 
   test('passes MessagePartInput[] array directly without alteration', async () => {
+    setDaemonApiMode('v1', true)
     const originalFetch = globalThis.fetch
     const calls: Array<{ url: string; body: any }> = []
 
@@ -141,6 +195,7 @@ describe('api.sendPrompt multimodal & attachment handling', () => {
   })
 
   test('passes agent and model options correctly', async () => {
+    setDaemonApiMode('v1', true)
     const originalFetch = globalThis.fetch
     const calls: Array<{ url: string; body: any }> = []
 

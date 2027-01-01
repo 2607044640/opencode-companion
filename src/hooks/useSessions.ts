@@ -356,24 +356,33 @@ export function useSessions() {
         }
       }
 
-      // Synchronize all known session titles into persistent localStorage cache
+      // Synchronize all known session titles into persistent localStorage cache (preserving saved model/agent)
       const updatedTitlesToStore = { ...storedCache };
       let titlesChanged = false;
       for (const s of nextSessions) {
         if (!s.id || s.id === DRAFT_SESSION_ID) continue;
         const title = s.title?.trim();
+        const prev = updatedTitlesToStore[s.id];
+        const nextModel = s.model?.id ? s.model : prev?.model;
+        const nextAgent =
+          s.agent && s.agent !== "Default Agent" ? s.agent : prev?.agent;
         if (
           title &&
-          (!updatedTitlesToStore[s.id] ||
-            updatedTitlesToStore[s.id].title !== title ||
-            updatedTitlesToStore[s.id].directory !== s.directory ||
-            updatedTitlesToStore[s.id].projectID !== s.projectID)
+          (!prev ||
+            prev.title !== title ||
+            prev.directory !== s.directory ||
+            prev.projectID !== s.projectID ||
+            prev.model?.id !== nextModel?.id ||
+            prev.agent !== nextAgent)
         ) {
           updatedTitlesToStore[s.id] = {
+            ...prev,
             title,
-            directory: s.directory,
-            projectID: s.projectID,
-            time: s.time,
+            directory: s.directory || prev?.directory,
+            projectID: s.projectID || prev?.projectID,
+            model: nextModel,
+            agent: nextAgent,
+            time: s.time || prev?.time,
           };
           titlesChanged = true;
         }
@@ -471,25 +480,17 @@ export function useSessions() {
       "session.deleted",
       (data: { id?: string; sessionID?: string }) => {
         const targetId = data.id || data.sessionID;
-        if (targetId) {
-          setSessions((prev) => prev.filter((s) => s.id !== targetId));
-          setOpenTabIds((prev) => {
-            const next = prev.filter((id) => id !== targetId);
-            setActiveSessionId((current) => {
-              if (current !== targetId) return current;
-              const fallback = next.length > 0 ? next[next.length - 1] : null;
-              if (
-                !shouldAcceptSessionActivation(
-                  pinnedDeepLinkRef.current,
-                  fallback || "",
-                )
-              ) {
-                return current;
-              }
-              return fallback;
-            });
-            return next;
-          });
+        if (!targetId) return;
+        setSessions((prev) => prev.filter((s) => s.id !== targetId));
+        const nextTabs = openTabIdsRef.current.filter((id) => id !== targetId);
+        openTabIdsRef.current = nextTabs;
+        setOpenTabIds(nextTabs);
+        if (activeSessionIdRef.current === targetId) {
+          const fallback = nextTabs.length > 0 ? nextTabs[nextTabs.length - 1] : null;
+          if (shouldAcceptSessionActivation(pinnedDeepLinkRef.current, fallback || "")) {
+            setActiveSessionId(fallback);
+            writeSessionUrl(fallback);
+          }
         }
       },
     );
@@ -526,7 +527,7 @@ export function useSessions() {
       unsubDeleted();
       unsubUpdated();
     };
-  }, [refresh]);
+  }, [refresh, writeSessionUrl]);
 
   const prevArchivedIdsRef = useRef<string[]>(archivedIds);
   useEffect(() => {
@@ -690,36 +691,32 @@ export function useSessions() {
     setRecentlyClosedTabIds([...recentlyClosedRef.current]);
   }, []);
 
-  // Close a tab
+  // Close a tab (pure state transitions, side effects outside updater)
   const closeTab = useCallback(
     (sessionId?: string) => {
-      const targetId = sessionId ?? activeSessionId;
+      const targetId = sessionId ?? activeSessionIdRef.current;
       if (!targetId) return;
       recordClosedTab(targetId);
-      setOpenTabIds((prev) => {
-        const result = calculateCloseTabState(prev, activeSessionId, targetId);
-        if (activeSessionId === targetId) {
-          setActiveSessionId(result.nextActiveId);
-          try {
-            const url = new URL(window.location.href);
-            if (
-              result.nextActiveId &&
-              shouldAcceptSessionActivation(
-                pinnedDeepLinkRef.current,
-                result.nextActiveId,
-              )
-            ) {
-              url.searchParams.set("session", result.nextActiveId);
-            } else if (!pinnedDeepLinkRef.current) {
-              url.searchParams.delete("session");
-            }
-            window.history.replaceState({}, "", url.toString());
-          } catch {}
+      const result = calculateCloseTabState(
+        openTabIdsRef.current,
+        activeSessionIdRef.current,
+        targetId,
+      );
+      openTabIdsRef.current = result.nextTabs;
+      setOpenTabIds(result.nextTabs);
+      if (activeSessionIdRef.current === targetId) {
+        setActiveSessionId(result.nextActiveId);
+        if (
+          result.nextActiveId &&
+          shouldAcceptSessionActivation(pinnedDeepLinkRef.current, result.nextActiveId)
+        ) {
+          writeSessionUrl(result.nextActiveId);
+        } else if (!pinnedDeepLinkRef.current) {
+          writeSessionUrl(null);
         }
-        return result.nextTabs;
-      });
+      }
     },
-    [activeSessionId, recordClosedTab],
+    [recordClosedTab, writeSessionUrl],
   );
 
   // Reopen the most recently closed session tab (Ctrl+Shift+T)
@@ -746,31 +743,29 @@ export function useSessions() {
   // Close all tabs except the specified one
   const closeOtherTabs = useCallback(
     (keepId: string) => {
-      setOpenTabIds((prev) => {
-        const { nextTabs, closedIds } = closeOtherTabsState(prev, keepId);
-        closedIds.forEach((id) => recordClosedTab(id));
-        if (activeSessionId !== keepId) {
-          selectSession(keepId);
-        }
-        return nextTabs;
-      });
+      const { nextTabs, closedIds } = closeOtherTabsState(openTabIdsRef.current, keepId);
+      openTabIdsRef.current = nextTabs;
+      setOpenTabIds(nextTabs);
+      closedIds.forEach((id) => recordClosedTab(id));
+      if (activeSessionIdRef.current !== keepId) {
+        selectSession(keepId);
+      }
     },
-    [activeSessionId, recordClosedTab, selectSession],
+    [recordClosedTab, selectSession],
   );
 
   // Close all tabs to the right of the specified one
   const closeTabsToRight = useCallback(
     (targetId: string) => {
-      setOpenTabIds((prev) => {
-        const { nextTabs, closedIds } = closeTabsToRightState(prev, targetId);
-        closedIds.forEach((id) => recordClosedTab(id));
-        if (activeSessionId && closedIds.includes(activeSessionId)) {
-          selectSession(targetId);
-        }
-        return nextTabs;
-      });
+      const { nextTabs, closedIds } = closeTabsToRightState(openTabIdsRef.current, targetId);
+      openTabIdsRef.current = nextTabs;
+      setOpenTabIds(nextTabs);
+      closedIds.forEach((id) => recordClosedTab(id));
+      if (activeSessionIdRef.current && closedIds.includes(activeSessionIdRef.current)) {
+        selectSession(targetId);
+      }
     },
-    [activeSessionId, recordClosedTab, selectSession],
+    [recordClosedTab, selectSession],
   );
 
   // Start draft session (does NOT call backend api.createSession)
@@ -779,12 +774,8 @@ export function useSessions() {
     setOpenTabIds((prev) =>
       prev.includes(DRAFT_SESSION_ID) ? prev : [...prev, DRAFT_SESSION_ID],
     );
-    try {
-      const url = new URL(window.location.href);
-      url.searchParams.delete("session");
-      window.history.replaceState({}, "", url.toString());
-    } catch {}
-  }, []);
+    writeSessionUrl(null);
+  }, [writeSessionUrl]);
 
   const reorderTabs = useCallback((newTabIds: string[]) => {
     setOpenTabIds(newTabIds);
@@ -811,18 +802,14 @@ export function useSessions() {
           return prev.includes(newSession.id) ? prev : [...prev, newSession.id];
         });
         setActiveSessionId(newSession.id);
-        try {
-          const url = new URL(window.location.href);
-          url.searchParams.set("session", newSession.id);
-          window.history.replaceState({}, "", url.toString());
-        } catch {}
+        writeSessionUrl(newSession.id);
         return newSession;
       } catch (err) {
         console.error("Failed to create session:", err);
         throw err;
       }
     },
-    [],
+    [writeSessionUrl],
   );
 
   // Delete session
@@ -985,8 +972,8 @@ export function useSessions() {
 
       setSessions((prev) => patchSessionInList(prev, sessionId, sanitizedPatch));
 
-      // 2. Persist to backend if title or model is being updated
-      if (patch.title !== undefined || patch.model !== undefined) {
+      // 2. Persist to backend if title, model, or metadata is being updated
+      if (patch.title !== undefined || patch.model !== undefined || patch.metadata !== undefined) {
         try {
           const current = sessionsRef.current.find((s) => s.id === sessionId);
           await api.updateSession(sessionId, {
@@ -998,6 +985,7 @@ export function useSessions() {
                   providerID: sanitizedPatch.model.providerID,
                 }
               : undefined,
+            ...(patch.metadata !== undefined ? { metadata: patch.metadata } : {}),
           });
         } catch (err) {
           console.error("Failed to update session on server:", err);

@@ -1,85 +1,42 @@
 import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
-import fs from 'node:fs'
-import path from 'node:path'
-import { handleHostApi } from './host-api.mjs'
+import { createHostRouter } from './host-router.mjs'
+import { reconcileStartupDefaultMode } from './backend-mode.mjs'
 
-function hostWorkspaceApi(): Plugin {
-  const handler = (req: any, res: any, next: any) => {
+function sharedHostRouterPlugin(): Plugin {
+  let router: ReturnType<typeof createHostRouter> | null = null
+
+  const getRouter = (rootDir: string) => {
+    if (!router) {
+      router = createHostRouter({ rootDir })
+      void reconcileStartupDefaultMode().catch(() => {})
+    }
+    return router
+  }
+
+  const attach = (rootDir: string) => (req: any, res: any, next: any) => {
     const url = (req.url || '').split('?')[0]
-    if (!url.startsWith('/api/')) {
+    if (!url.startsWith('/api/') && url !== '/opencode-proxy' && !url.startsWith('/opencode-proxy/')) {
       next()
       return
     }
-    void handleHostApi(req, res).then((handled: boolean) => {
-      if (!handled) next()
-    })
+    void getRouter(rootDir)
+      .handleRequest(req, res)
+      .then((handled: boolean) => {
+        if (!handled) next()
+      })
+      .catch(next)
   }
 
   return {
-    name: 'host-workspace-api',
+    name: 'shared-host-router',
     configureServer(server) {
-      server.middlewares.use(handler)
+      server.middlewares.use(attach(server.config.root))
     },
     configurePreviewServer(server) {
-      server.middlewares.use(handler)
+      server.middlewares.use(attach(server.config.root))
     },
-  }
-}
-
-function talkMapDevPersist(): Plugin {
-  return {
-    name: 'talk-map-dev-persist',
-    configureServer(server) {
-      server.middlewares.use((req, res, next) => {
-        const url = (req.url || '').split('?')[0]
-        if (url !== '/api/map') {
-          next()
-          return
-        }
-        const dataDir = path.join(server.config.root, 'data')
-        const mapFile = path.join(dataDir, 'talk_map.json')
-        if (!fs.existsSync(dataDir)) {
-          fs.mkdirSync(dataDir, { recursive: true })
-        }
-        if (req.method === 'GET') {
-          if (fs.existsSync(mapFile)) {
-            res.setHeader('Content-Type', 'application/json')
-            fs.createReadStream(mapFile).pipe(res)
-          } else {
-            res.setHeader('Content-Type', 'application/json')
-            res.end(JSON.stringify({
-              version: 1,
-              global: { camera: { x: 0, y: 0, zoom: 1 }, hotkeys: {} },
-              boards: {},
-              cards: {},
-              groups: {},
-              edges: {},
-              digests: {},
-            }))
-          }
-          return
-        }
-        if (req.method === 'PUT') {
-          let body = ''
-          req.on('data', (chunk: Buffer) => { body += chunk })
-          req.on('end', () => {
-            try {
-              fs.writeFileSync(mapFile, body, 'utf8')
-              res.setHeader('Content-Type', 'application/json')
-              res.end(JSON.stringify({ ok: true }))
-            } catch (err) {
-              res.statusCode = 500
-              res.setHeader('Content-Type', 'application/json')
-              res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }))
-            }
-          })
-          return
-        }
-        next()
-      })
-    }
   }
 }
 
@@ -88,18 +45,10 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
-    talkMapDevPersist(),
-    hostWorkspaceApi(),
+    sharedHostRouterPlugin(),
   ],
   server: {
-    port: 5173,
+    port: Number(process.env.PORT || 5173),
     host: '127.0.0.1',
-    proxy: {
-      '/opencode-proxy': {
-        target: 'http://127.0.0.1:5001',
-        changeOrigin: true,
-        rewrite: (path) => path.replace(/^\/opencode-proxy/, '')
-      }
-    }
-  }
+  },
 })

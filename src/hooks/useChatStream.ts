@@ -1,8 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import type {
   Message,
-  TextPart,
-  FilePart,
   SessionStatusPayload,
   TodoItem,
   Session,
@@ -10,7 +8,6 @@ import type {
 } from '../types/opencode'
 import {
   api,
-  getDaemonApiMode,
   normalizeMessageInfo,
   normalizeMessagePart,
   extractRelayErrorMessage,
@@ -31,8 +28,7 @@ import {
   SYSTEM_ABORT_MESSAGE,
 } from './empty-idle-fuse'
 import { sanitizeMessageRepetition } from '../utils/repetition-fuse'
-import { maybeCommitGitCheckpoint } from '../utils/maybe-git-checkpoint'
-import { RevertApiError, sealRevertTurn, type RevertMode as EngineRevertMode } from '../services/revert-api'
+import { type RevertMode as EngineRevertMode } from '../services/revert-api'
 import {
   buildPromptParts,
   buildOptimisticMessage,
@@ -40,22 +36,34 @@ import {
 } from '../utils/prompt-parts'
 import { partitionAssistantTurn } from '../utils/worked-summary'
 import { isRunningStatus } from '../utils/session-run-state'
-import { decideGoOn, GO_ON_SILENCE_MS, GO_ON_TEXT, type GoOnActivity } from './go-on-fuse'
+import { decideGoOn, GO_ON_TEXT, type GoOnActivity } from './go-on-fuse'
 import {
   applyMessageUpdatedToMessages,
   applyPartDeltaToMessages,
   applyPartUpdatedToMessages,
-  collectRetryDeletionIds,
   isMessageAtOrAfterRevertBoundary,
-  messageProgressSignature,
   preserveInFlightAssistantError,
   stampRelayErrorOnLastAssistant,
   stampRepetitionLoopOnMessage,
   stripAssistantErrors,
   truncateMessagesAtRevertBoundary,
 } from './chat-stream-reducers'
+import {
+  createInitialChatTurnState,
+  decideWatchdogAction,
+  reduceChatTurnState,
+  shouldReconcileOnConnectionChange,
+  type ChatTurnState,
+} from './chat-turn-machine'
+import {
+  prepareEmptyTurnRetry,
+  runCleanIdleTurnEffects,
+  runFastSyncProbe,
+  runReconnectSync,
+  runStallSilenceCheck,
+} from './chat-stream-sync'
 import { useChatRevert } from './useChatRevert'
-import { clearUserStop, isTurnUserStopped, markSystemAbort, markUserStop } from './stop-registry'
+import { clearUserStop, isTurnUserStopped, markUserStop } from './stop-registry'
 import { isPromotedSideQuestionSeed } from '../utils/side-question-helpers'
 import { usePreferences } from '../utils/preferences'
 
@@ -124,6 +132,17 @@ export function useChatStream(
   const revertBoundaryRef = useRef<string | null>(revertMessageId || null)
   const pendingCommittedBoundaryRef = useRef<string | null>(null)
   const unrevertingRef = useRef(false)
+  // Keep sessionDir in a ref (NOT main useEffect deps!) so canonical directory updates
+  // on newly created sessions NEVER wipe optimistic messages or tear down SSE (Bug 2D).
+  const sessionDirRef = useRef<string | undefined>(sessionDir)
+  useEffect(() => {
+    sessionDirRef.current = sessionDir
+  }, [sessionDir])
+  const turnStateRef = useRef<ChatTurnState>(createInitialChatTurnState())
+  const dispatchTurn = useCallback((event: Parameters<typeof reduceChatTurnState>[1]) => {
+    turnStateRef.current = reduceChatTurnState(turnStateRef.current, event)
+    return turnStateRef.current
+  }, [])
 
   useEffect(() => {
     revertBoundaryRef.current = revertMessageId || null
@@ -501,36 +520,14 @@ export function useChatStream(
       },
       precomputedFuseKind?: string
     ) => {
-      const latest = targetMsgs[targetMsgs.length - 1]
-      const turnMsgId = latest?.info.id || '__empty__'
-      const turnInfo = inspectCurrentTurnRecovery(targetMsgs, GO_ON_TEXT)
-      const fallbackUserTurn = [...targetMsgs].reverse().find(message => message.info.role === 'user')
-      const userTurn = turnInfo.rootUserMessage || fallbackUserTurn
-      if (userTurn && lastCleanTurnMsgIdRef.current !== turnMsgId) {
-        void sealRevertTurn({ sessionId: activeId, userMessageId: userTurn.info.id,
-          since: userTurn.info.time.created, until: Date.now() }).then(() => {
-          window.dispatchEvent(new CustomEvent('opencode-revert-turn-sealed', { detail: { sessionId: activeId } }))
-        }).catch(error => {
-          if (error instanceof RevertApiError && error.code === 'NO_RECORD_FOR_TURN') return
-          console.warn('[Revert:Seal]', error instanceof Error ? error.message : 'STORE_FAILURE')
-        })
-      }
-      if (mergedOpts.commitCheckpointOnCleanAssistant) {
-        const fuseKind =
-          precomputedFuseKind ?? classifyEmptyIdleFuse({ lastMessage: latest, userAborted: false }).kind
-        if (fuseKind === 'none' && latest?.info.role === 'assistant' && !latest.info.error) {
-          if (lastCleanTurnMsgIdRef.current !== turnMsgId) {
-            lastCleanTurnMsgIdRef.current = turnMsgId
-            void maybeCommitGitCheckpoint(activeId, targetMsgs)
-            noteTurnEnd('clean')
-          }
-        }
-      } else if (mergedOpts.markCleanWhenWasBusy) {
-        if (lastCleanTurnMsgIdRef.current !== turnMsgId) {
-          lastCleanTurnMsgIdRef.current = turnMsgId
-          noteTurnEnd('clean')
-        }
-      }
+      runCleanIdleTurnEffects({
+        activeId,
+        targetMsgs,
+        mergedOpts,
+        precomputedFuseKind,
+        lastCleanTurnMsgIdRef,
+        noteTurnEnd,
+      })
     },
     [noteTurnEnd]
   )
@@ -674,7 +671,7 @@ export function useChatStream(
         return true
       }
       const knownDir =
-        sessionDir ||
+        sessionDirRef.current ||
         peeked?.[0]?.info.path?.root ||
         peeked?.[0]?.info.path?.cwd
       const statusPromise = api.getSessionStatus(id, knownDir).then((status) => {
@@ -739,7 +736,7 @@ export function useChatStream(
         }
       }
     },
-    [commitSessionStatus, isUserStopped, sessionDir]
+    [commitSessionStatus, isUserStopped]
   )
 
   useEffect(() => {
@@ -770,6 +767,7 @@ export function useChatStream(
       historyEpochRef.current += 1
       pendingCommittedBoundaryRef.current = null
       unrevertingRef.current = false
+      dispatchTurn({ type: 'RESET' })
       setIsReconcilingIdle(false)
     }
 
@@ -818,6 +816,7 @@ export function useChatStream(
         return
       }
       noteActivity('delta')
+      dispatchTurn({ type: 'SSE_CONTENT', now: Date.now() })
 
       const known = messagesRef.current.find((m) => m.info.id === data.messageID)
       const done = Boolean(known?.info.time.completed || known?.info.finish || known?.info.error)
@@ -844,11 +843,7 @@ export function useChatStream(
         return
       }
       noteActivity('part')
-      console.warn('[CHAT_STREAM_DEBUG] ⚡ onPartUpdated received:', {
-        partId: cleanPart.id,
-        type: cleanPart.type,
-        messageId: cleanPart.messageID,
-      })
+      dispatchTurn({ type: 'SSE_CONTENT', now: Date.now() })
 
       setMessages((prev) =>
         applyPartUpdatedToMessages(
@@ -877,6 +872,7 @@ export function useChatStream(
         return
       }
       noteActivity('message')
+      dispatchTurn({ type: 'SSE_CONTENT', now: Date.now() })
 
       setMessages((prev) => applyMessageUpdatedToMessages(prev, cleanInfo, pendingOptimisticIdRef))
     })
@@ -884,8 +880,13 @@ export function useChatStream(
     const unsubStatus = sseManager.onSessionStatus((data) => {
       const activeId = currentSessionIdRef.current || sessionId
       if (data.sessionID !== activeId) return
-      if (data.status.type === 'idle' && isSendingRef.current) return
       if (revertingRef.current && isRunningStatus(data.status)) return
+      dispatchTurn({ type: 'SSE_STATUS', status: data.status, now: Date.now() })
+      if (data.status.type === 'idle' && isSendingRef.current) {
+        // Fast-finish idle recorded in turnStateRef.deferredIdleWhileSending;
+        // sendPrompt() will reconcile immediately once POST /prompt finishes (Bug 2E).
+        return
+      }
       const wasBusyOnStatus = sessionBusyRef.current
       noteActivity('status')
 
@@ -906,12 +907,6 @@ export function useChatStream(
         return
       }
 
-      if (data.status.type === 'idle' && isSendingRef.current) {
-        // Lagging idle event from interrupted prior turn while a new prompt is actively in flight.
-        // Do not flip session back to idle.
-        return
-      }
-
       commitSessionStatus(data.status)
       if (data.status.type === 'idle') {
         if (isUserStopped()) {
@@ -927,6 +922,7 @@ export function useChatStream(
       const activeId = currentSessionIdRef.current || sessionId
       if (data.sessionID !== activeId) return
       noteActivity('error')
+      dispatchTurn({ type: 'SSE_ERROR', now: Date.now() })
       commitSessionStatus({ type: 'idle' })
 
       if (userAbortedRef.current || isExplicitUserAbortError(data.error)) {
@@ -976,6 +972,7 @@ export function useChatStream(
     const unsubIdle = sseManager.onSessionIdle((data) => {
       const activeId = currentSessionIdRef.current || sessionId
       if (data.sessionID !== activeId) return
+      dispatchTurn({ type: 'SSE_IDLE', now: Date.now() })
       if (isSendingRef.current) return
       noteActivity('idle')
       commitSessionStatus({ type: 'idle' })
@@ -1088,28 +1085,76 @@ export function useChatStream(
       }
     })
 
-    const silenceTimer = window.setInterval(() => {
+    const buildProbeContext = (targetId: string, probeEpoch: number) => ({
+      activeId: targetId,
+      activeDir:
+        sessionDirRef.current ||
+        messagesRef.current[0]?.info.path?.root ||
+        messagesRef.current[0]?.info.path?.cwd,
+      probeEpoch,
+      isCurrent: () =>
+        currentSessionIdRef.current === targetId &&
+        historyEpochRef.current === probeEpoch &&
+        !revertingRef.current,
+      getMessages: () => messagesRef.current,
+      applyMessages: (next: Message[]) => {
+        messagesRef.current = next
+        setMessages(next)
+      },
+      commitStatus: commitSessionStatus,
+      onSseContent: () => {
+        lastActivityAtRef.current = Date.now()
+        dispatchTurn({ type: 'SSE_CONTENT', now: Date.now() })
+      },
+      reconcileIdle: reconcileIdleHistory,
+    })
+
+    const unsubConnection = sseManager.onConnectionChange((evt) => {
       const activeId = currentSessionIdRef.current || sessionId
-      if (!activeId || activeId === '__draft__') return
       if (
-        goOnFlightRef.current ||
-        isUserStopped() ||
-        revertingRef.current ||
-        isSendingRef.current ||
-        isErrorTerminalRef.current ||
-        !runKnownRef.current
+        !shouldReconcileOnConnectionChange({
+          connected: evt.connected,
+          reconnected: evt.reconnected,
+          activeSessionId: activeId,
+          isReverting: revertingRef.current,
+        })
       ) {
         return
       }
+      const probeEpoch = historyEpochRef.current
+      void runReconnectSync({
+        ...buildProbeContext(activeId!, probeEpoch),
+        wasBusy: () => sessionBusyRef.current,
+      })
+    })
+
+    const silenceTimer = window.setInterval(() => {
+      const activeId = currentSessionIdRef.current || sessionId
+      if (!activeId || activeId === '__draft__') return
       const now = Date.now()
-      const baseActivity = lastActivityAtRef.current || now
       if (lastActivityAtRef.current === 0) {
         lastActivityAtRef.current = now
       }
-      const quietFor = now - baseActivity
 
-      if (!isRunningStatus(sessionStatusRef.current)) {
-        if (quietFor < 15_000) return
+      const decision = decideWatchdogAction({
+        now,
+        runKnown: runKnownRef.current,
+        sessionStatus: sessionStatusRef.current,
+        isSending: isSendingRef.current,
+        isReverting: revertingRef.current,
+        isUserStopped: isUserStopped(),
+        isErrorTerminal: isErrorTerminalRef.current,
+        goOnInFlight: goOnFlightRef.current,
+        lastActivityAt: lastActivityAtRef.current,
+        lastSseContentAt: turnStateRef.current.lastSseContentAt,
+        lastSendAt: turnStateRef.current.lastSendAt,
+        lastSyncProbeAt: turnStateRef.current.lastSyncProbeAt,
+        messages: messagesRef.current,
+      })
+
+      if (decision.action === 'noop') return
+
+      if (decision.action === 'idle_recovery_check') {
         const turn = inspectCurrentTurnRecovery(messagesRef.current, GO_ON_TEXT)
         if (!turn.rootUserMessage && messagesRef.current.length === 0) return
         const usedAttempts = Math.max(
@@ -1119,7 +1164,7 @@ export function useChatStream(
         )
         if (usedAttempts >= MAX_AUTO_RECOVERY_ATTEMPTS) return
         const idleVerdict = decideGoOn({
-          lastActivityAt: baseActivity,
+          lastActivityAt: lastActivityAtRef.current,
           now,
           runKnown: true,
           daemonIdle: true,
@@ -1143,62 +1188,27 @@ export function useChatStream(
         return
       }
 
-      if (quietFor < GO_ON_SILENCE_MS) return
-      const askedAt = lastActivityAtRef.current
       const probeEpoch = historyEpochRef.current
-      const activeDir =
-        sessionDir ||
-        messagesRef.current[0]?.info.path?.root ||
-        messagesRef.current[0]?.info.path?.cwd
-      void Promise.all([
-        api.getSessionStatus(activeId, activeDir),
-        api.getMessages(activeId, { fresh: true }).catch(() => null),
-      ]).then(([status, freshHistory]) => {
-        if (!status || currentSessionIdRef.current !== activeId) return
-        if (historyEpochRef.current !== probeEpoch || revertingRef.current) return
-        if (lastActivityAtRef.current !== askedAt) return
-        commitSessionStatus(status)
-        if (!isRunningStatus(status)) {
-          stallProbeCountRef.current = 0
-          reconcileIdleHistory(activeId, { markCleanWhenWasBusy: true })
-          return
-        }
-        const prevSig = messageProgressSignature(messagesRef.current)
-        const nextSig = freshHistory ? messageProgressSignature(freshHistory) : prevSig
-        if (freshHistory && nextSig !== prevSig) {
-          const reconciled = reconcileHistoryWithOptimistic(freshHistory, messagesRef.current)
-          messagesRef.current = reconciled
-          setMessages(reconciled)
-          stallProbeCountRef.current = 0
-          lastActivityAtRef.current = Date.now()
-          return
-        }
-        const checkMsgs = freshHistory || messagesRef.current
-        const lastMsg = checkMsgs[checkMsgs.length - 1]
-        const toolRunning =
-          lastMsg?.info.role === 'assistant' &&
-          lastMsg.parts.some((p) => p.type === 'tool' && (p as any).state?.status === 'running')
-        if (toolRunning || status.type === 'retry') {
-          stallProbeCountRef.current = 0
-          lastActivityAtRef.current = Date.now()
-          return
-        }
-        stallProbeCountRef.current += 1
-        if (stallProbeCountRef.current >= 2) {
-          stallProbeCountRef.current = 0
-          lastActivityAtRef.current = Date.now()
-          markSystemAbort(activeId)
-          void api
-            .abortSession(activeId)
-            .catch(() => {})
-            .finally(() => {
-              if (currentSessionIdRef.current !== activeId) return
-              commitSessionStatus({ type: 'idle' })
-              reconcileIdleHistory(activeId, { markCleanWhenWasBusy: true })
-            })
-          return
-        }
-        lastActivityAtRef.current = Date.now()
+      if (decision.action === 'fast_sync_probe') {
+        dispatchTurn({ type: 'SYNC_PROBE_STARTED', now })
+        void runFastSyncProbe({
+          ...buildProbeContext(activeId, probeEpoch),
+          lastSendTimestamp: () => lastSendTimestampRef.current,
+        })
+        return
+      }
+
+      void runStallSilenceCheck({
+        ...buildProbeContext(activeId, probeEpoch),
+        askedAt: lastActivityAtRef.current,
+        getLastActivityAt: () => lastActivityAtRef.current,
+        setLastActivityAt: (ts) => {
+          lastActivityAtRef.current = ts
+        },
+        getStallCount: () => stallProbeCountRef.current,
+        setStallCount: (n) => {
+          stallProbeCountRef.current = n
+        },
       })
     }, 5_000)
 
@@ -1220,10 +1230,10 @@ export function useChatStream(
       unsubRemoved()
       unsubRevertCommitted()
       unsubSessionUpdated()
+      unsubConnection()
     }
   }, [
     sessionId,
-    sessionDir,
     loadSessionData,
     noteTurnEnd,
     commitSessionStatus,
@@ -1234,6 +1244,7 @@ export function useChatStream(
     isUserStopped,
     reconcileIdleHistory,
     clearAutoRecoveryTimer,
+    dispatchTurn,
   ])
 
   const sendPrompt = useCallback(
@@ -1317,6 +1328,7 @@ export function useChatStream(
       setTurnEnd(null)
       isSendingRef.current = true
       setIsSending(true)
+      dispatchTurn({ type: 'SEND_START', now: Date.now() })
 
       const apiParts = buildPromptParts(text, options?.attachments)
 
@@ -1327,9 +1339,20 @@ export function useChatStream(
           attachments: options?.attachments,
           ...(options?.system ? { system: options.system } : {}),
         })
+        const nextTurn = dispatchTurn({ type: 'SEND_HTTP_OK', now: Date.now() })
+        isSendingRef.current = false
+        setIsSending(false)
+        if (nextTurn.deferredIdleWhileSending && currentSessionIdRef.current === effectiveSessionId) {
+          commitSessionStatus({ type: 'idle' })
+          reconcileIdleHistory(effectiveSessionId, {
+            markCleanWhenWasBusy: true,
+            commitCheckpointOnCleanAssistant: true,
+          })
+        }
         return true
       } catch (err) {
         console.error('Failed to send prompt:', err)
+        dispatchTurn({ type: 'SEND_HTTP_FAIL', now: Date.now() })
         if (pendingCommittedBoundaryRef.current) {
           pendingCommittedBoundaryRef.current = null
           void loadSessionData(effectiveSessionId, { fresh: true })
@@ -1353,6 +1376,8 @@ export function useChatStream(
       isUserStopped,
       loadSessionData,
       revertMessageId,
+      dispatchTurn,
+      reconcileIdleHistory,
     ]
   )
 
@@ -1430,35 +1455,11 @@ export function useChatStream(
       return
     }
 
-    const lastUserMsg = msgs[lastUserIndex]
-    await api.abortSession(sessionId).catch(() => {})
-
-    const freshHistory = await api.getMessages(sessionId, { fresh: true }).catch(() => null)
-    const { assistantIdsToDelete, userIdsToDelete, allRemovedIds } = collectRetryDeletionIds(
+    const { allRemovedIds, text, attachments, agent, model } = await prepareEmptyTurnRetry(
+      sessionId,
       msgs,
-      lastUserIndex,
-      freshHistory
+      lastUserIndex
     )
-
-    if (getDaemonApiMode() === 'v2') {
-      await api.revertSession(sessionId, lastUserMsg.info.id, { files: false }).catch(() => {})
-    } else {
-      for (const aId of assistantIdsToDelete) {
-        try {
-          await api.deleteMessage(sessionId, aId)
-        } catch (err) {
-          console.warn(`[Retry] Failed to delete assistant message ${aId}:`, err)
-        }
-      }
-
-      for (const uId of userIdsToDelete) {
-        try {
-          await api.deleteMessage(sessionId, uId)
-        } catch (err) {
-          console.warn(`[Retry] Failed to delete user message ${uId}:`, err)
-        }
-      }
-    }
 
     if (pendingOptimisticIdRef.current && allRemovedIds.has(pendingOptimisticIdRef.current)) {
       pendingOptimisticIdRef.current = null
@@ -1466,26 +1467,11 @@ export function useChatStream(
 
     setMessages((prev) => prev.filter((m) => !allRemovedIds.has(m.info.id)))
 
-    const textParts = lastUserMsg.parts.filter((p) => p.type === 'text') as TextPart[]
-    const fileParts = lastUserMsg.parts.filter((p) => p.type === 'file') as FilePart[]
-    const text = textParts.map((p) => p.text).join('\n')
-    const attachments = fileParts.map((f) => ({
-      id: f.id,
-      name: f.filename,
-      mime: f.mime,
-      url: f.url,
-    }))
-
     await sendPrompt(text, {
-      agent: lastUserMsg.info.agent,
-      model: lastUserMsg.info.model
-        ? {
-            providerID: lastUserMsg.info.model.providerID,
-            modelID: lastUserMsg.info.model.modelID,
-          }
-        : undefined,
+      agent,
+      model,
       attachments,
-      isAutoRetry: true,
+      isAutoRetry: opts?.auto === true,
     })
   }, [sessionId, sendPrompt, loadSessionData, commitTerminalError])
 
