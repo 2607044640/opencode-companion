@@ -8,7 +8,12 @@ Live sidebar width is `w-64 sm:w-[260px]` on `Sidebar.tsx` (`<aside>`). There is
 
 | Component | Responsible For | MUST NOT Contain |
 | :--- | :--- | :--- |
-| `src/App.tsx` | Layout flags, global key router, zen/search/map/settings, unread + scheduler | Geometry engines, REST normalize |
+| `src/App.tsx` | Layout shell, Wave 1 non-blocking first-send, revert dock, global shortcut & pane wiring | Geometry engines, REST normalize |
+| `src/hooks/useSessionPresence.ts` | Global unread/busy SSE + polling presence, window focus read-marking, and title badge sync | DOM rendering |
+| `src/hooks/useSessionHistoryNav.ts` | 50-step session back/forward navigation stack and `opencode-history-back`/`forward` listeners | DOM rendering |
+| `src/hooks/useAppModals.ts` | Top-level modal open/close flags, SessionBoard mutual exclusion, map locate helpers, and toast bus | DOM rendering |
+| `src/hooks/useSidePanelActions.ts` | Side-panel, SideQuestion, and Swarm handoff callbacks plus pane-scoped tab shortcuts | DOM rendering |
+| `src/components/layout/AppModalHost.tsx` | Global floating modal, permission/backend dialog, diff drawer, and toast host with domain-grouped props | Session/stream fetching |
 | `src/components/layout/Sidebar.tsx` | Project/session accordion, filtering/sorting memos, diagnostics telemetry | Prompt send, SSE delta |
 | `src/components/layout/SidebarCollapsedRail.tsx` | Collapsed 48px sidebar icon rail + compact bottom status popovers | Session tree state |
 | `src/components/layout/SidebarTopBar.tsx` | Expanded sidebar top icon bar, runtime mode toggle, compact search trigger | Session list filtering |

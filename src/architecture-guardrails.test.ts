@@ -25,7 +25,6 @@ const LINE_LIMIT_EXEMPT_FILES = new Set<string>([
  *  - When you trim a legacy file below its ceiling, lower its number here (or delete the entry once <= 800).
  */
 const LEGACY_LINE_CEILINGS: Readonly<Record<string, number>> = {
-  'src/App.tsx': 1758,
   'src/components/chat/PromptInput.tsx': 984,
   'src/components/layout/RelayCostAnalyticsModal.tsx': 978,
   'src/components/layout/RelayHubDropdown.tsx': 837,
