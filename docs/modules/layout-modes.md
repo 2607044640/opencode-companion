@@ -13,6 +13,10 @@ Live sidebar width is `w-64 sm:w-[260px]` on `Sidebar.tsx` (`<aside>`). There is
 | `src/hooks/useSessionHistoryNav.ts` | 50-step session back/forward navigation stack and `opencode-history-back`/`forward` listeners | DOM rendering |
 | `src/hooks/useAppModals.ts` | Top-level modal open/close flags, SessionBoard mutual exclusion, map locate helpers, and toast bus | DOM rendering |
 | `src/hooks/useSidePanelActions.ts` | Side-panel, SideQuestion, and Swarm handoff callbacks plus pane-scoped tab shortcuts | DOM rendering |
+| `src/hooks/useGlobalShortcuts.ts` | Global keydown dispatch, Zen mode fullscreen sync, IME guard, and shortcut registry subscription | DOM rendering, raw mouse listener plumbing |
+| `src/hooks/global-shortcut-helpers.ts` | Quote-selection dispatch, pin/archive i18n toasts, timeline zoom chords, and mouse side-button/Alt+click history navigation listeners | React state |
+| `src/hooks/useSideQuestion.ts` | Per-session Side Question shadow-session lifecycle, SSE streaming, and promote-to-conversation flow | LocalStorage serialization, model self-heal rules |
+| `src/hooks/side-question-storage.ts` | Side Question localStorage load/save sanitization and retired-model self-heal resolution | React hooks, SSE |
 | `src/components/layout/AppModalHost.tsx` | Global floating modal, permission/backend dialog, diff drawer, and toast host with domain-grouped props | Session/stream fetching |
 | `src/components/layout/Sidebar.tsx` | Project/session accordion, filtering/sorting memos, diagnostics telemetry | Prompt send, SSE delta |
 | `src/components/layout/SidebarCollapsedRail.tsx` | Collapsed 48px sidebar icon rail + compact bottom status popovers | Session tree state |

@@ -22,10 +22,10 @@ There is **no** `UnifiedDiffView.tsx`. Hunk rendering is `src/components/diff/Di
 | `src/components/chat/useTimelineRevertFlow.ts` | Revert preview loading, confirm-undo modal flow, draft injection, and file recovery callbacks | Scroll / DOM layout |
 | `src/components/chat/TimelineEmptyWorkspace.tsx` | `GeneratingBubble`, transcript `TimelineLoadingState`, and empty/draft workspace picker UI | Session mutation, scroll observers |
 | `MessageBubble.tsx` | Assistant turn orchestration, agent/model header, half-line collapsible Markdown response, footer actions, file/lightbox modals (re-exports `getAgentBadge`, `createMarkdownComponents`, link/time helpers) | Prompt target dropdown (next-send, not author) |
-| `src/components/chat/MarkdownRenderers.tsx` | `createMarkdownComponents` (themed tables/headings/code blocks with copy/file/session/Swarm links), `getAgentBadge`, `groupMessageParts`, `parseThinkingFromText`, `formatTokens` | Message state, session CRUD |
+| `src/components/chat/MarkdownRenderers.tsx` | `createMarkdownComponents` (themed tables/headings/code blocks with copy/file/session/Swarm links), `getAgentBadge`, `formatTokens` | Message state, session CRUD |
 | `src/components/chat/UserMessageBubble.tsx` | User message bubble with half-line collapsing, pasted-snippet/quote/`@conversation` pills, image thumbnails, copy/revert footer, and viewer modals | Assistant turn partitioning, daemon writes |
 | `src/components/chat/AssistantEmptyStates.tsx` | Empty-shell assistant status cards (`confirming`/`loading`/`thinking`/`interrupted`) and terminal relay error callout | Auto-recovery retries, SSE |
-| `src/components/chat/AssistantFallbackParts.tsx` | Fallback ungrouped assistant tool/reasoning/file/inline-`<think>` part rendering when `WorkedSummaryCard` is inactive | Session CRUD, prompt send |
+| `src/components/chat/AssistantFallbackParts.tsx` | Fallback ungrouped assistant tool/reasoning/file/inline-`<think>` part rendering (`groupMessageParts`, `parseThinkingFromText`) when `WorkedSummaryCard` is inactive | Session CRUD, prompt send |
 | `src/utils/markdown-theme.ts` | Curated Markdown color presets (`Ice Blue (Soft Sky)` default), hex validation, `--md-*` CSS var mapping | React state, HTTP |
 | `src/components/settings/ColorThemeModal.tsx` | Floating Live-Preview Markdown `Color Theme` editor modal (opened via `···` `ShortcutMenu`) | Session CRUD, daemon writes |
 | `src/utils/worked-summary.ts` | `classifyTool`, `classifyToolError`, `isGuardrailInterception`, `partitionAssistantTurn`, `<think>` split, duration labels, diff line counts | HTTP |
@@ -64,7 +64,7 @@ There is **no** `UnifiedDiffView.tsx`. Hunk rendering is `src/components/diff/Di
   - Hover preview card shows formatted prompt: <= 200 chars shown in full; > 200 chars truncated with middle omitted, preserving front 150 characters + ` ... ` + tail 50 characters.
   - Host envelope stripping (`stripDispatchEnvelope`): strips `[CALLER=HOST ...]` metadata headers and unwraps `<user_intent>...</user_intent>` tags so the preview card presents pure human prompt text.
   - Dynamic geometry observer: `ResizeObserver` monitors both `container` and `container.firstElementChild` to instantly recalculate tick positions whenever prompt folding or message expansions alter `scrollHeight`.
-- **Dialogue Collapsing & Half-Line Cut Algorithm (`half-line-cut.ts` & `MessageBubble.tsx`)**:
+- **Dialogue Collapsing & Half-Line Cut Algorithm (`half-line-cut.ts`, `MessageBubble.tsx`, `UserMessageBubble.tsx`)**:
   - `useHalfLineClipper` / `calculateHalfLineCutHeight`: Measures visible line geometry using `TreeWalker` and strictly slices the bottom visible line at its horizontal midline (~50% glyph height) for unambiguous visual affordance. Default target lines: line 4 for user prompts (3.5 visible lines), line 5 for AI responses (4.5 visible lines).
   - Default Collapsed Invariant: All collapsible dialogues (both user inputs and model responses) default to collapsed (`autoCollapsePrompt: true`, `autoCollapseResponse: true`). Short messages below the thresholds (`chars <= 150 && lines <= 3`) remain naturally expanded without truncation.
   - Symmetrical Long Strip Buttons: Both human inputs and model responses render a right-side vertical strip button with hover expand/collapse indicator.

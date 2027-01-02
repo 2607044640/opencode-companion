@@ -48,9 +48,10 @@ export function SidebarPinnedSection({
   const [isCtrlHeld, setIsCtrlHeld] = useState(false)
   const [draggingSessionId, setDraggingSessionId] = useState<string | null>(null)
   const [dragOverSessionId, setDragOverSessionId] = useState<string | null>(null)
+  const hasPinned = pinnedSessions.length > 0
 
   useEffect(() => {
-    if (pinnedSessions.length === 0) {
+    if (!hasPinned) {
       return
     }
     const clearCtrl = () => setIsCtrlHeld(false)
@@ -93,7 +94,7 @@ export function SidebarPinnedSection({
       window.removeEventListener('blur', clearCtrl)
       document.removeEventListener('visibilitychange', onVisibilityChange)
     }
-  }, [pinnedSessions.length])
+  }, [hasPinned])
 
   if (pinnedSessions.length === 0) {
     return null

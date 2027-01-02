@@ -26,13 +26,9 @@ const LINE_LIMIT_EXEMPT_FILES = new Set<string>([
  */
 const LEGACY_LINE_CEILINGS: Readonly<Record<string, number>> = {
   'src/components/chat/PromptInput.tsx': 984,
-  'src/components/layout/RelayCostAnalyticsModal.tsx': 978,
-  'src/components/layout/RelayHubDropdown.tsx': 837,
   'src/hooks/useChatStream.ts': 1538,
-  'src/hooks/useGlobalShortcuts.ts': 842,
   'src/hooks/useRightSidePanel.ts': 858,
-  'src/hooks/useSideQuestion.ts': 806,
-  'src/services/api.ts': 1420,
+  'src/services/api.ts': 1413,
   'src/services/v2-adapter.ts': 1190,
   'src/utils/worked-summary.ts': 1039,
 }

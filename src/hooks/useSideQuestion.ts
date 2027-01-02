@@ -10,86 +10,26 @@ import {
   buildSideQuestionPrompt,
   promoteSideQuestionFlow,
 } from '../utils/side-question-helpers'
+import {
+  loadStoredSideQuestionData,
+  saveStoredSideQuestionData,
+  resolveInitialSideQuestionModel,
+  resolveSelfHealedSideQuestionModel,
+  resolveAskSideQuestionModel,
+  type SideQuestionItem,
+  type SideQuestionModelConfig,
+} from './side-question-storage'
 
-export interface SideQuestionItem {
-  id: string
-  sessionID: string
-  parentSessionId: string
-  anchorMessageId?: string
-  anchorMessagePreview?: string
-  branchTailMessageId?: string
-  question: string
-  status: 'generating' | 'done' | 'error'
-  thought: string
-  answer: string
-  thoughtDuration?: number
-  startTime: number
-  error?: string
-}
-
-export interface SideQuestionModelConfig {
-  providerID: string
-  modelID: string
-  name?: string
-}
+export type { SideQuestionItem, SideQuestionModelConfig }
 
 interface ShadowSessionMeta {
   parentKey: string
   itemId: string
 }
 
-interface StoredSideQuestionData {
-  questionsBySession: Record<string, SideQuestionItem[]>
-  currentIndexBySession: Record<string, number>
-  cardOpenBySession: Record<string, boolean>
-  selectedModel?: SideQuestionModelConfig
-}
-
-const STORAGE_KEY = 'opencode_side_questions_store'
-
-function loadStoredData(): StoredSideQuestionData {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) {
-      return { questionsBySession: {}, currentIndexBySession: {}, cardOpenBySession: {} }
-    }
-    const parsed = JSON.parse(raw)
-    const questionsBySession: Record<string, SideQuestionItem[]> = {}
-    if (parsed.questionsBySession && typeof parsed.questionsBySession === 'object') {
-      for (const [sId, list] of Object.entries(parsed.questionsBySession)) {
-        if (Array.isArray(list)) {
-          // Sanitize: any question left in 'generating' before refresh is marked as 'done'
-          questionsBySession[sId] = list.map((item: any) => {
-            if (item.status === 'generating') {
-              return { ...item, status: 'done' }
-            }
-            return item
-          })
-        }
-      }
-    }
-    let selectedModel = parsed.selectedModel
-    if (selectedModel && typeof selectedModel === 'object') {
-      const mId = (selectedModel.modelID || '').toLowerCase()
-      if (mId === 'claude-opus-5-5' || mId.includes('5-5') || mId.includes('opus-5.5')) {
-        selectedModel = undefined
-      }
-    }
-    return {
-      questionsBySession,
-      currentIndexBySession: parsed.currentIndexBySession || {},
-      cardOpenBySession: parsed.cardOpenBySession || {},
-      selectedModel,
-    }
-  } catch (err) {
-    console.warn('[useSideQuestion] Failed to parse stored side questions:', err)
-    return { questionsBySession: {}, currentIndexBySession: {}, cardOpenBySession: {} }
-  }
-}
-
 export function useSideQuestion(activeSessionId?: string | null) {
   // Load persistent store from localStorage (persists across F5 refresh)
-  const [initialData] = useState(loadStoredData)
+  const [initialData] = useState(loadStoredSideQuestionData)
   const [questionsBySession, setQuestionsBySession] = useState<Record<string, SideQuestionItem[]>>(
     initialData.questionsBySession
   )
@@ -99,15 +39,9 @@ export function useSideQuestion(activeSessionId?: string | null) {
   const [cardOpenBySession, setCardOpenBySession] = useState<Record<string, boolean>>(
     initialData.cardOpenBySession
   )
-  const [sideQuestionModel, setSideQuestionModel] = useState<SideQuestionModelConfig>(() => {
-    if (initialData.selectedModel && initialData.selectedModel.modelID) {
-      const mId = initialData.selectedModel.modelID.toLowerCase()
-      if (mId !== 'claude-opus-5-5' && !mId.includes('5-5') && !mId.includes('opus-5.5')) {
-        return initialData.selectedModel
-      }
-    }
-    return { providerID: 'obsidian', modelID: 'gpt-6.2-sol', name: 'gpt-6.2-sol' }
-  })
+  const [sideQuestionModel, setSideQuestionModel] = useState<SideQuestionModelConfig>(() =>
+    resolveInitialSideQuestionModel(initialData.selectedModel)
+  )
 
   // Providers list for model dropdown
   const [providers, setProviders] = useState<ProviderInfo[]>([])
@@ -129,60 +63,7 @@ export function useSideQuestion(activeSessionId?: string | null) {
         if (Array.isArray(res) && res.length > 0) {
           setProviders(res)
           // Self-heal: ensure selectedModel exists in active providers and is not retired
-          setSideQuestionModel((curr) => {
-            const mId = (curr?.modelID || '').toLowerCase()
-            const isObsolete =
-              mId === 'claude-opus-5-5' ||
-              mId.includes('5-5') ||
-              mId.includes('opus-5.5') ||
-              mId.includes('gpt-6.1') ||
-              mId.includes('gpt-6-1') ||
-              mId === 'gpt-6-astra'
-            const provider = res.find((p) => p.id === curr?.providerID)
-            const modelExists = provider && provider.models && Boolean(provider.models[curr.modelID])
-
-            if (!modelExists || isObsolete) {
-              const seniorProvId = routing?.seniorModel?.providerID
-              const seniorModId = routing?.seniorModel?.modelID
-              if (seniorProvId && seniorModId) {
-                const seniorProv = res.find((p) => p.id === seniorProvId)
-                if (seniorProv?.models?.[seniorModId]) {
-                  return {
-                    providerID: seniorProvId,
-                    modelID: seniorModId,
-                    name: (seniorProv.models[seniorModId] as any)?.name || routing?.seniorModel?.name || seniorModId,
-                  }
-                }
-              }
-              const obsidian = res.find((p) => p.id === 'obsidian')
-              if (obsidian?.models && obsidian.models['gpt-6.2-sol']) {
-                return {
-                  providerID: 'obsidian',
-                  modelID: 'gpt-6.2-sol',
-                  name: (obsidian.models['gpt-6.2-sol'] as any)?.name || 'gpt-6.2-sol',
-                }
-              }
-              if (obsidian?.models && obsidian.models['gpt-6.2-astra']) {
-                return {
-                  providerID: 'obsidian',
-                  modelID: 'gpt-6.2-astra',
-                  name: (obsidian.models['gpt-6.2-astra'] as any)?.name || 'gpt-6.2-astra',
-                }
-              }
-              const prioritized = [
-                ...res.filter((p) => p.id !== 'opencode'),
-                ...res.filter((p) => p.id === 'opencode'),
-              ]
-              for (const p of prioritized) {
-                const keys = Object.keys(p.models || {})
-                if (keys.length > 0) {
-                  const k = keys[0]
-                  return { providerID: p.id, modelID: k, name: (p.models[k] as any)?.name || k }
-                }
-              }
-            }
-            return curr
-          })
+          setSideQuestionModel((curr) => resolveSelfHealedSideQuestionModel(curr, res, routing))
           const hasNonBuiltin = res.some((p) => p.id !== 'opencode' && Object.keys(p.models || {}).length > 0)
           if (hasNonBuiltin) return
         }
@@ -245,17 +126,12 @@ export function useSideQuestion(activeSessionId?: string | null) {
 
   // Persist store to localStorage on every state change (F5 safe)
   useEffect(() => {
-    try {
-      const dataToSave: StoredSideQuestionData = {
-        questionsBySession,
-        currentIndexBySession,
-        cardOpenBySession,
-        selectedModel: sideQuestionModel,
-      }
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(dataToSave))
-    } catch (err) {
-      console.warn('[useSideQuestion] Failed to save side questions store:', err)
-    }
+    saveStoredSideQuestionData({
+      questionsBySession,
+      currentIndexBySession,
+      cardOpenBySession,
+      selectedModel: sideQuestionModel,
+    })
   }, [questionsBySession, currentIndexBySession, cardOpenBySession, sideQuestionModel])
 
   // Map of tracked shadow session IDs to their parent conversation and item ID
@@ -437,17 +313,7 @@ export function useSideQuestion(activeSessionId?: string | null) {
       const parentKey = targetSessionId !== undefined ? (targetSessionId || '__draft__') : currentSessionKey
       const now = Date.now()
       const newItemId = `side_${now}`
-      const rawModel = modelOverride || sideQuestionModelRef.current
-      const isObsoleteModel =
-        rawModel &&
-        (rawModel.modelID === 'claude-opus-5-5' ||
-          rawModel.modelID.includes('5-5') ||
-          rawModel.modelID.includes('opus-5.5') ||
-          rawModel.modelID.includes('gpt-6.1') ||
-          rawModel.modelID === 'gpt-6-astra')
-      const activeModel: SideQuestionModelConfig = isObsoleteModel
-        ? { providerID: 'obsidian', modelID: 'gpt-6.2-sol', name: 'gpt-6.2-sol' }
-        : rawModel
+      const activeModel = resolveAskSideQuestionModel(modelOverride || sideQuestionModelRef.current)
 
       const { anchorMessageId, anchorMessagePreview, branchTailMessageId } =
         extractSideQuestionAnchor(contextMessages)

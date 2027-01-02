@@ -13,7 +13,11 @@ Unauthenticated daemon: `http://127.0.0.1:5001`. Local New API preset: `http://1
 | `src/utils/model-filter.ts` | `isCuratedModel` / `isModelVisible` | HTTP |
 | `src/components/models/ManageModelsModal.tsx` | Per-model visibility toggles | Quota probes |
 | `src/utils/relay-billing.ts` | Provider CRUD in localStorage, quota parse, preset sync, aggregate display | Daemon `/session` |
-| `RelayHubDropdown.tsx` | Header chip + refresh | Raw key echo in DOM title/logs |
+| `RelayHubDropdown.tsx` | Header chip, 10m refresh lifecycle, outside-click & trust state orchestration | Raw key echo in DOM title/logs |
+| `RelayHubPopover.tsx` | Relay Hub floating popover card (provider balances, per-API permanent & session trust toggles, footer links) | Polling timers, preset HTTP sync |
+| `RelayCostAnalyticsModal.tsx` | `<ModalPortal>` analytics dialog shell, metric summary cards, curve-mode/time-range/provider-chip controls | SVG path geometry, table row rendering |
+| `RelayCostSvgChart.tsx` | Interactive single/multi-line SVG cost & balance trend chart (`PROVIDER_PALETTE`, `getProviderColor`, `generateSmoothSvgPath`), crosshair tooltip | Modal chrome, localStorage history mutations |
+| `RelayAuditLogTable.tsx` | Recent balance snapshot & cost/recharge delta audit log table | Chart coordinates, refresh HTTP |
 | `RelayHubSettings.tsx` | Settings tab form, presets, test probe | Binding companion to `0.0.0.0` |
 | `src/components/router/FloatingModelRouter.tsx` | `<ModalPortal>` shell, tab bar, `opencode-routing.json` optimistic-lock sync & cooldown timer | Pure config transforms, tab panel DOM |
 | `src/components/router/RouterTabs.tsx` | Workflow, Standalone, Subagents, Queue, Relay, and SSOT JSON tab panels | Optimistic-lock HTTP persistence |

@@ -10,7 +10,7 @@ import {
   Check,
 } from 'lucide-react'
 import type { Project } from '../../types/opencode'
-import { getAgentBadge } from './MessageBubble'
+import { getAgentBadge } from './MarkdownRenderers'
 import { isProjectSelected } from '../../utils/app-helpers'
 import { useI18n } from '../../utils/i18n'
 
