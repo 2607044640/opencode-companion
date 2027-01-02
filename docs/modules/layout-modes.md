@@ -18,7 +18,12 @@ Live sidebar width is `w-64 sm:w-[260px]` on `Sidebar.tsx` (`<aside>`). There is
 | `src/components/layout/useSidebarCollections.ts` | LocalStorage-synced pinned, archived, and view-option collections hook for `Sidebar.tsx` | DOM rendering |
 | `src/components/layout/Header.tsx` | Compact tabs, token chip, desktop deep-link, map trigger | `POST /session` |
 | `src/utils/tab-navigation.ts` | Close/other/right, next/prev tab, index jump | Persistence |
-| `src/components/search/FloatingSearchModal.tsx` | A1 85vw×85vh session + message search, IME shield, `[Project]` pills + `HighlightedText` | Map mutations |
+| `src/components/search/FloatingSearchModal.tsx` | A1 85vw×85vh `<ModalPortal>` shell + search input bar coordinating extracted search siblings | Map mutations |
+| `src/components/search/useFloatingSearch.ts` | Ctrl+K query, 3 search modes, IME shield, filter state, keyboard navigation & lossless keystroke redirect | DOM rendering |
+| `src/components/search/useSearchMessageIndex.ts` | Background IndexedDB + concurrent daemon message indexer with cancellation/stale-corpus guards | DOM rendering |
+| `src/components/search/session-title-search.ts` | Pure title/ID/project/directory/agent relevance scorer + fallback project badge helpers | React state / DOM |
+| `src/components/search/SearchToolbarMenus.tsx` | Search mode switcher pill and `...` status/project/swarm filter popovers with outside-click cleanup | Message indexing |
+| `src/components/search/SearchResultRows.tsx` | Title/ID/message hit rows, `HighlightedText` snippets, unread blue dot vs `AntigravityRunningIndicator`, pin/archive actions | Search state / keyboard listeners |
 | `src/utils/find-in-page.ts` + `FindInPageBar.tsx` | In-timeline query (case/word/regex), scroll to hit | Cross-session search (that is Ctrl+K) |
 | `src/utils/shortcuts.ts` | Defaults, localStorage merge, match/double-tap, overlay/editable guards | Feature logic |
 | `CountdownConfirmDialog.tsx` | Mandatory countdown lock (default 2s) | Business mutations (caller does the work) |
