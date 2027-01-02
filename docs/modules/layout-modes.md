@@ -9,7 +9,13 @@ Live sidebar width is `w-64 sm:w-[260px]` on `Sidebar.tsx` (`<aside>`). There is
 | Component | Responsible For | MUST NOT Contain |
 | :--- | :--- | :--- |
 | `src/App.tsx` | Layout flags, global key router, zen/search/map/settings, unread + scheduler | Geometry engines, REST normalize |
-| `src/components/layout/Sidebar.tsx` | Project/session chrome, pin/archive menus | Prompt send, SSE delta |
+| `src/components/layout/Sidebar.tsx` | Project/session accordion, filtering/sorting memos, diagnostics telemetry | Prompt send, SSE delta |
+| `src/components/layout/SidebarCollapsedRail.tsx` | Collapsed 48px sidebar icon rail + compact bottom status popovers | Session tree state |
+| `src/components/layout/SidebarTopBar.tsx` | Expanded sidebar top icon bar, runtime mode toggle, compact search trigger | Session list filtering |
+| `src/components/layout/SidebarPinnedSection.tsx` | Draggable pinned sessions list + `Ctrl+1..0` shortcut hint badges | Non-pinned project folders |
+| `src/components/layout/SidebarSessionRow.tsx` | Reusable session row with running/unread indicators, inline rename, quick actions | Accordion state |
+| `src/components/layout/SidebarContextMenu.tsx` | Viewport-safe right-click session menu (pin/unread/archive/rename/map/export/copy/delete) | Session list layout |
+| `src/components/layout/useSidebarCollections.ts` | LocalStorage-synced pinned, archived, and view-option collections hook for `Sidebar.tsx` | DOM rendering |
 | `src/components/layout/Header.tsx` | Compact tabs, token chip, desktop deep-link, map trigger | `POST /session` |
 | `src/utils/tab-navigation.ts` | Close/other/right, next/prev tab, index jump | Persistence |
 | `src/components/search/FloatingSearchModal.tsx` | A1 85vw×85vh session + message search, IME shield, `[Project]` pills + `HighlightedText` | Map mutations |
