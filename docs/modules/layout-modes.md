@@ -31,7 +31,10 @@ Live sidebar width is `w-64 sm:w-[260px]` on `Sidebar.tsx` (`<aside>`). There is
 | `TimelineQuickJump.tsx` | Left-side timeline navigation rail, dot anchors, dynamic thumb, hover preview card | REST / SSE logic |
 | `quick-jump.ts` | Jump target selection (`findJumpTargetIndex`), geometry calculations, prompt truncation & envelope stripping | DOM rendering |
 | `TodoBanner.tsx` | Expand/collapse/dismiss checklist overlay | `GET /todo` |
-| `SwarmSidePanelView.tsx` + `RightSidePanel.tsx` | Embedded Right Side Panel (single Maximize/Restore `Ctrl+Shift+M` button + WCO two-row non-overlapping tab strip), global browser-grade tabs (`GLOBAL_RIGHT_PANEL_BUCKET`, `CURRENT_GLOBAL_TABS_VERSION = 2`, reusing `tab-navigation.ts` + `TabContextMenu.tsx`), `[Swarm]` tab (`Overview \| Board \| Members \| Graph`), `openExternalSessionTab` worker inspection + Main-chat jumps + `Promote to Conversation`, and `PromptInput.tsx` non-occluded `Swarm` + `Subagent` composer pills | Occluded top-right Edge PWA caption-button controls or daemon SQLite access |
+| `SwarmSidePanelView.tsx` + `RightSidePanel.tsx` | Embedded Right Side Panel shell (resize splitter, active-pane focus, Overview/Chat/Swarm router, `ChatTimeline`/`PromptInput` hosting), global browser-grade tabs (`GLOBAL_RIGHT_PANEL_BUCKET`, `CURRENT_GLOBAL_TABS_VERSION = 2`), `[Swarm]` tab (`Overview \| Board \| Members \| Graph`), `openExternalSessionTab` worker inspection + Main-chat jumps + `Promote to Conversation`, and `PromptInput.tsx` non-occluded `Swarm` + `Subagent` composer pills | Occluded top-right Edge PWA caption-button controls or daemon SQLite access |
+| `src/components/chat/SidePanelTabStrip.tsx` | WCO two-row/single-row tab strip, draggable tab reorder, inline rename, `[Swarm]` pill, maximize toggle (`Ctrl+Shift+M`), and `TabContextMenu` | Resize splitter, chat timeline |
+| `src/components/chat/SidePanelThreadHeader.tsx` | Active side-thread header bar, "To Main" quote/silent-inject menu, Promote/Delete buttons, and Side-Question/Swarm origin jump bars | Tab strip, message streaming |
+| `src/components/chat/SidePanelOverview.tsx` | IME-safe `/btw` new side-question composer (with draft anchor prefill) and searchable `OverviewThreadGroup` thread cards | Active chat timeline, WCO inset |
 
 ## Key Invariants
 
