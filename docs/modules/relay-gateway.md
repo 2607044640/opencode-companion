@@ -15,6 +15,10 @@ Unauthenticated daemon: `http://127.0.0.1:5001`. Local New API preset: `http://1
 | `src/utils/relay-billing.ts` | Provider CRUD in localStorage, quota parse, preset sync, aggregate display | Daemon `/session` |
 | `RelayHubDropdown.tsx` | Header chip + refresh | Raw key echo in DOM title/logs |
 | `RelayHubSettings.tsx` | Settings tab form, presets, test probe | Binding companion to `0.0.0.0` |
+| `src/components/router/FloatingModelRouter.tsx` | `<ModalPortal>` shell, tab bar, `opencode-routing.json` optimistic-lock sync & cooldown timer | Pure config transforms, tab panel DOM |
+| `src/components/router/RouterTabs.tsx` | Workflow, Standalone, Subagents, Queue, Relay, and SSOT JSON tab panels | Optimistic-lock HTTP persistence |
+| `src/components/router/RouterGroupsSection.tsx` | Deprecated `GroupsTab`/`GroupCard` round-trip editor and shared `ModelEditor` row | Top-level modal chrome |
+| `src/components/router/router-settings-ops.ts` | Pure immutable routing settings/group/model/subagent mutators | React state / DOM / HTTP |
 | `SettingsModal.tsx` (`relays` + daemon token) | Hosts hub; `opencode_auth_token` for reverse-proxy | Channel writes to `:3000` |
 | `serve.mjs` | `127.0.0.1:5173`; `/api/proxy/relay-quota` loopback proxy | LAN bind |
 

@@ -29,7 +29,6 @@ const LEGACY_LINE_CEILINGS: Readonly<Record<string, number>> = {
   'src/components/chat/PromptInput.tsx': 984,
   'src/components/layout/RelayCostAnalyticsModal.tsx': 978,
   'src/components/layout/RelayHubDropdown.tsx': 837,
-  'src/components/router/FloatingModelRouter.tsx': 1097,
   'src/hooks/useChatStream.ts': 1538,
   'src/hooks/useGlobalShortcuts.ts': 842,
   'src/hooks/useRightSidePanel.ts': 858,
