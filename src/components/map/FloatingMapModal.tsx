@@ -5,6 +5,7 @@ import { Search, X, Maximize2, RefreshCw, Wand2, Home, Network } from "lucide-re
 import type { Project } from "../../types/opencode"
 import { isBlueprintReservedKey } from "./canvas/blueprint-hotkeys"
 import { useI18n } from "../../utils/i18n"
+import { ModalPortal } from "../common/ModalPortal"
 
 export interface FloatingMapModalProps {
   readonly isOpen: boolean
@@ -21,43 +22,45 @@ export function FloatingMapModal(props: FloatingMapModalProps) {
   }
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      data-modal="floating-map"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 select-none"
-      style={{
-        backdropFilter: "blur(8px)",
-        background: "rgba(0, 0, 0, 0.6)",
-      }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) {
-          props.onClose()
-        }
-      }}
-    >
+    <ModalPortal>
       <div
-        className="flex flex-col bg-[#0f1115] border border-[#272a31] text-[#e6edf3] overflow-hidden"
+        role="dialog"
+        aria-modal="true"
+        data-modal="floating-map"
+        className="fixed inset-0 z-50 flex items-center justify-center p-4 select-none"
         style={{
-          width: "85vw",
-          height: "85vh",
-          maxWidth: "98vw",
-          maxHeight: "96vh",
-          borderRadius: "12px",
-          boxShadow: "0 20px 48px rgba(0, 0, 0, 0.45)",
+          backdropFilter: "blur(8px)",
+          background: "rgba(0, 0, 0, 0.6)",
+        }}
+        onClick={(e) => {
+          if (e.target === e.currentTarget) {
+            props.onClose()
+          }
         }}
       >
-        <ReactFlowProvider>
-          <FloatingMapContent
-            onClose={props.onClose}
-            onSelectSession={props.onSelectSession}
-            initialProjects={props.projects}
-            activeDirectory={props.activeDirectory}
-            targetSessionId={props.targetSessionId}
-          />
-        </ReactFlowProvider>
+        <div
+          className="flex flex-col bg-[#0f1115] border border-[#272a31] text-[#e6edf3] overflow-hidden"
+          style={{
+            width: "85vw",
+            height: "85vh",
+            maxWidth: "98vw",
+            maxHeight: "96vh",
+            borderRadius: "12px",
+            boxShadow: "0 20px 48px rgba(0, 0, 0, 0.45)",
+          }}
+        >
+          <ReactFlowProvider>
+            <FloatingMapContent
+              onClose={props.onClose}
+              onSelectSession={props.onSelectSession}
+              initialProjects={props.projects}
+              activeDirectory={props.activeDirectory}
+              targetSessionId={props.targetSessionId}
+            />
+          </ReactFlowProvider>
+        </div>
       </div>
-    </div>
+    </ModalPortal>
   )
 }
 

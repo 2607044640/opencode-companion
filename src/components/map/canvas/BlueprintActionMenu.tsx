@@ -13,6 +13,7 @@ import {
   type BlueprintMenuState,
 } from "./blueprint-action-helpers"
 import { HighlightedText } from "./HighlightedText"
+import { ModalPortal } from "../../common/ModalPortal"
 import { useI18n } from "../../../utils/i18n"
 
 export type { BlueprintMenuState }
@@ -250,8 +251,9 @@ export function BlueprintActionMenu(props: BlueprintActionMenuProps) {
   const totalSessionCount = existingSessions.length + unownedSessions.length
 
   return (
+    <ModalPortal>
     <div
-      className="fixed inset-0 z-50 select-none"
+      className="fixed inset-0 z-[60] select-none"
       onPointerDown={onClose}
       data-testid="blueprint-action-menu-backdrop"
     >
@@ -498,5 +500,6 @@ export function BlueprintActionMenu(props: BlueprintActionMenuProps) {
         </div>
       </div>
     </div>
+    </ModalPortal>
   )
 }

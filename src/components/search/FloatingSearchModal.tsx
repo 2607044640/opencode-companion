@@ -1,23 +1,9 @@
 import { useState, useRef, useEffect, useMemo, useCallback } from 'react'
 import {
-  Search,
-  X,
-  Folder,
-  MessageSquare,
-  FileText,
-  Loader2,
-  User,
-  Bot,
-  Sparkles,
-  Archive,
-  ArchiveRestore,
-  Hash,
-  Pin,
-  Network,
-  MoreHorizontal,
-  ChevronDown,
-  Check,
+  Search, X, Folder, MessageSquare, FileText, Loader2, User, Bot, Sparkles,
+  Archive, ArchiveRestore, Hash, Pin, Network, MoreHorizontal, ChevronDown, Check,
 } from 'lucide-react'
+import { ModalPortal } from '../common/ModalPortal'
 import type { Session, Project } from '../../types/opencode'
 import { matchCanonicalWorkspace, api } from '../../services/api'
 import { useI18n, type TranslationDictionary } from '../../utils/i18n'
@@ -119,35 +105,37 @@ export function FloatingSearchModal(props: FloatingSearchModalProps) {
   }
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      data-modal="floating-search"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 select-none"
-      style={{
-        backdropFilter: 'blur(6px)',
-        background: 'rgba(0, 0, 0, 0.42)',
-      }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) {
-          props.onClose()
-        }
-      }}
-    >
+    <ModalPortal>
       <div
-        className="flex flex-col bg-[#111318]/80 backdrop-blur-2xl border border-white/[0.08] text-[#e6edf3] overflow-hidden"
+        role="dialog"
+        aria-modal="true"
+        data-modal="floating-search"
+        className="fixed inset-0 z-50 flex items-center justify-center p-4 select-none"
         style={{
-          width: '85vw',
-          height: '85vh',
-          maxWidth: '98vw',
-          maxHeight: '96vh',
-          borderRadius: '14px',
-          boxShadow: '0 24px 64px rgba(0, 0, 0, 0.55)',
+          backdropFilter: 'blur(6px)',
+          background: 'rgba(0, 0, 0, 0.42)',
+        }}
+        onClick={(e) => {
+          if (e.target === e.currentTarget) {
+            props.onClose()
+          }
         }}
       >
-        <FloatingSearchContent {...props} />
+        <div
+          className="flex flex-col bg-[#111318]/80 backdrop-blur-2xl border border-white/[0.08] text-[#e6edf3] overflow-hidden"
+          style={{
+            width: '85vw',
+            height: '85vh',
+            maxWidth: '98vw',
+            maxHeight: '96vh',
+            borderRadius: '14px',
+            boxShadow: '0 24px 64px rgba(0, 0, 0, 0.55)',
+          }}
+        >
+          <FloatingSearchContent {...props} />
+        </div>
       </div>
-    </div>
+    </ModalPortal>
   )
 }
 

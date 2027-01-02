@@ -4,6 +4,7 @@ import { useDiffDrawer } from './DiffDrawerContext'
 import { DiffViewer } from './DiffViewer'
 import { FileTypeIcon } from '../common/FileTypeIcon'
 import { FileActionMenu } from '../common/FileActionMenu'
+import { ModalPortal } from '../common/ModalPortal'
 import { usePreferences } from '../../utils/preferences'
 import { formatFileDiffMarker, formatAllDiffMarkers } from '../../utils/tool-diff'
 import { toWindowsPath } from '../../utils/path-resolver'
@@ -322,30 +323,32 @@ export function DiffSidebarDrawer() {
 
   if (floating) {
     return (
-      <div
-        className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
-        role="presentation"
-        onClick={(e) => {
-          if (e.target === e.currentTarget) close()
-        }}
-      >
+      <ModalPortal>
         <div
-          className="flex flex-col bg-[#0c0d0e] border border-[#272a30] overflow-hidden min-w-0"
-          role="dialog"
-          aria-modal="true"
-          aria-label="File Diff Viewer"
-          style={{
-            width: 'min(88vw, 1100px)',
-            height: 'min(86vh, 900px)',
-            borderRadius: '12px',
-            boxShadow: '0 20px 48px rgba(0, 0, 0, 0.45)',
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+          role="presentation"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) close()
           }}
         >
-          {header}
-          {body}
-          {footer}
+          <div
+            className="flex flex-col bg-[#0c0d0e] border border-[#272a30] overflow-hidden min-w-0"
+            role="dialog"
+            aria-modal="true"
+            aria-label="File Diff Viewer"
+            style={{
+              width: 'min(88vw, 1100px)',
+              height: 'min(86vh, 900px)',
+              borderRadius: '12px',
+              boxShadow: '0 20px 48px rgba(0, 0, 0, 0.45)',
+            }}
+          >
+            {header}
+            {body}
+            {footer}
+          </div>
         </div>
-      </div>
+      </ModalPortal>
     )
   }
 

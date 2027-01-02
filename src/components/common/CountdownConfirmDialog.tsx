@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react'
 import { AlertTriangle, X } from 'lucide-react'
+import { ModalPortal } from './ModalPortal'
 
 export interface CountdownConfirmDialogProps {
   isOpen: boolean
@@ -73,8 +74,10 @@ export const CountdownConfirmDialog: React.FC<CountdownConfirmDialogProps> = ({
   const isLocked = remaining > 0
 
   return (
+    <ModalPortal>
     <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 backdrop-blur-xs select-none p-4"
+      data-countdown-confirm="true"
+      className="fixed inset-0 z-[220] flex items-center justify-center bg-black/75 backdrop-blur-xs select-none p-4"
       onClick={onClose}
     >
       <div
@@ -134,5 +137,6 @@ export const CountdownConfirmDialog: React.FC<CountdownConfirmDialogProps> = ({
         </div>
       </div>
     </div>
+    </ModalPortal>
   )
 }

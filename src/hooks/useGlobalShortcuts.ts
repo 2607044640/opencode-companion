@@ -9,7 +9,7 @@ import {
 } from '../utils/pinning'
 import type { Session } from '../types/opencode'
 import { zoomIn, zoomOut, resetZoom } from '../utils/timeline-zoom'
-import { getPreferences } from '../utils/preferences'
+import { getPreferences, resolveLanguage } from '../utils/preferences'
 import { isValidTextSelection } from '../components/chat/selection-copy'
 import { toggleAllDialogues } from '../utils/dialogue-collapse-cache'
 
@@ -461,7 +461,7 @@ export function useGlobalShortcuts({
           const currentId = activeSessionIdRef.current
           if (currentId) {
             const res = togglePinSessionId(currentId)
-            const isZh = typeof localStorage === 'undefined' || !localStorage.getItem('opencode_language')?.startsWith('en')
+            const isZh = resolveLanguage(getPreferences().language) === 'zh-CN'
             const msg = res.pinned
               ? (isZh ? '已置顶当前对话 (Ctrl+Shift+P)' : 'Pinned conversation (Ctrl+Shift+P)')
               : (isZh ? '已取消置顶当前对话 (Ctrl+Shift+P)' : 'Unpinned conversation (Ctrl+Shift+P)')
@@ -495,7 +495,7 @@ export function useGlobalShortcuts({
           e.preventDefault()
           e.stopPropagation()
           if (typeof archiveRes.archived === 'boolean') {
-            const isZh = typeof localStorage === 'undefined' || !localStorage.getItem('opencode_language')?.startsWith('en')
+            const isZh = resolveLanguage(getPreferences().language) === 'zh-CN'
             const shortcutLabel = shortcuts.toggleArchiveSession.label || 'Ctrl+Shift+A'
             const msg = archiveRes.archived
               ? (isZh ? `已归档并隐藏当前对话 (${shortcutLabel})` : `Archived & hid conversation (${shortcutLabel})`)

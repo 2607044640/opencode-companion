@@ -205,12 +205,8 @@ describe('Companion architecture guardrails (anti-rot & SSOT enforcement)', () =
     assert.deepEqual(violations, [], `Loopback security guardrail failed:\n${violations.join('\n')}`)
   })
 
-  it('prevents src/utils/ from reverse-importing src/components/ or src/hooks/ (ratcheting 3 legacy sites)', () => {
-    const legacyReverseImports = new Set<string>([
-      'src/utils/client-side-diffs.ts',
-      'src/utils/export-markdown.ts',
-      'src/utils/side-question-helpers.ts',
-    ])
+  it('prevents src/utils/ from reverse-importing src/components/ or src/hooks/ (zero legacy exemptions)', () => {
+    const legacyReverseImports = new Set<string>()
     const violations: string[] = []
     const reverseImportPattern = /\bfrom\s+['"][^'"]*(?:components|hooks)\//
 
@@ -231,30 +227,8 @@ describe('Companion architecture guardrails (anti-rot & SSOT enforcement)', () =
     assert.deepEqual(violations, [], `Layer dependency guardrail failed:\n${violations.join('\n')}`)
   })
 
-  it('requires new full-screen fixed inset-0 modals to portal via createPortal or ModalPortal (ratcheting legacy modals)', () => {
-    const legacyUnportaledModals = new Set<string>([
-      'src/components/chat/ConfirmUndoModal.tsx',
-      'src/components/chat/NewProjectModal.tsx',
-      'src/components/chat/ProjectSettingsModal.tsx',
-      'src/components/chat/QueuedMessagesList.tsx',
-      'src/components/chat/SubagentTopologyInspector.tsx',
-      'src/components/common/CountdownConfirmDialog.tsx',
-      'src/components/diff/DiffSidebarDrawer.tsx',
-      'src/components/layout/BackendModePicker.tsx',
-      'src/components/layout/RelayCostAnalyticsModal.tsx',
-      'src/components/map/FloatingMapModal.tsx',
-      'src/components/map/canvas/BlueprintActionMenu.tsx',
-      'src/components/models/ManageModelsModal.tsx',
-      'src/components/router/FloatingModelRouter.tsx',
-      'src/components/search/FloatingSearchModal.tsx',
-      'src/components/settings/ColorThemeModal.tsx',
-      'src/components/settings/SettingsModal.tsx',
-      'src/components/swarm/SwarmDrawerModal.tsx',
-      'src/components/swarm/SwarmOverviewTab.tsx',
-      'src/components/swarm/SwarmSidePanelView.tsx',
-      'src/components/tasks/BackgroundTasksModal.tsx',
-      'src/components/tasks/ScheduledTasksModal.tsx',
-    ])
+  it('requires all full-screen fixed inset-0 modals to portal via createPortal or ModalPortal (zero legacy exemptions)', () => {
+    const legacyUnportaledModals = new Set<string>()
     const violations: string[] = []
 
     for (const absPath of sourceFiles) {

@@ -4,6 +4,7 @@ import type { ProviderInfo } from '../../types/opencode'
 import { usePreferences } from '../../utils/preferences'
 import { useI18n } from '../../utils/i18n'
 import { isModelVisible } from '../../utils/model-filter'
+import { ModalPortal } from '../common/ModalPortal'
 
 export interface ManageModelsContentProps {
   providers: ProviderInfo[]
@@ -339,22 +340,24 @@ export const ManageModelsModal: React.FC<ManageModelsModalProps> = ({
   if (!isOpen) return null
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      data-modal="manage-models"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs select-none"
-    >
-      <div className="w-[620px] max-h-[85vh] bg-[#14161c] border border-[#272a31] rounded-2xl shadow-2xl flex flex-col overflow-hidden text-xs">
-        <ManageModelsContent
-          providers={providers}
-          activeRoutingModelIds={activeRoutingModelIds}
-          onRefreshProviders={onRefreshProviders}
-          onConnectProvider={onConnectProvider}
-          showHeaderActions={true}
-          onClose={onClose}
-        />
+    <ModalPortal>
+      <div
+        role="dialog"
+        aria-modal="true"
+        data-modal="manage-models"
+        className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs select-none"
+      >
+        <div className="w-[620px] max-h-[85vh] bg-[#14161c] border border-[#272a31] rounded-2xl shadow-2xl flex flex-col overflow-hidden text-xs">
+          <ManageModelsContent
+            providers={providers}
+            activeRoutingModelIds={activeRoutingModelIds}
+            onRefreshProviders={onRefreshProviders}
+            onConnectProvider={onConnectProvider}
+            showHeaderActions={true}
+            onClose={onClose}
+          />
+        </div>
       </div>
-    </div>
+    </ModalPortal>
   )
 }

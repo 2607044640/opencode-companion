@@ -13,7 +13,8 @@ There is **no** `UnifiedDiffView.tsx`. Hunk rendering is `src/components/diff/Di
 | `src/hooks/empty-idle-fuse.ts` | `classifyEmptyIdleFuse`, `decideEmptyTurnAutoRetry`, `partHasVisibleContent` (pending empty tool check), fatal error gating | Direct HTTP |
 | `src/hooks/go-on-fuse.ts` | `decideGoOn`, silence threshold (`GO_ON_SILENCE_MS = 90s`), mid-turn auto-recovery activity classification | UI rendering |
 | `src/components/chat/TimelineQuickJump.tsx` | Left-side dialogue navigation rail (dots, viewport thumb, drag/click scroll, hover preview card) | Backend message mutation |
-| `src/components/chat/quick-jump.ts` | `findJumpTargetIndex`, `computeDialogueTicks`, `computeViewportThumb`, `formatUserPromptPreview`, `stripDispatchEnvelope` | React hooks |
+| `src/utils/text-slice.ts` | Pure UTF-16 surrogate-safe slicing (`safeSliceFront`, `safeSliceTail`) and `stripDispatchEnvelope` | React hooks, DOM |
+| `src/components/chat/quick-jump.ts` | `findJumpTargetIndex`, `computeDialogueTicks`, `computeViewportThumb`, `formatUserPromptPreview` (re-exports `safeSliceFront`/`safeSliceTail`/`stripDispatchEnvelope` from `text-slice.ts`) | React hooks |
 | `src/utils/timeline-grouping.ts` | Contiguous assistant turn fusion, completed empty assistant turn pruning (SSOT alignment) | Direct DOM rendering, fetch calls |
 | `src/utils/prompt-parts.ts` | `buildPromptParts`, `buildOptimisticMessage`, `reconcileHistoryWithOptimistic` | FileReader, HTTP |
 | `src/components/chat/ChatTimeline.tsx` | Scroll, 502/error banner, find-in-page host, revert confirm diffs | `sendPrompt` HTTP |

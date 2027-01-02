@@ -22,6 +22,7 @@ import {
 } from '../../utils/scheduler'
 import { matchCanonicalWorkspace } from '../../services/api'
 import { useI18n } from '../../utils/i18n'
+import { ModalPortal } from '../common/ModalPortal'
 
 interface ScheduledTasksModalProps {
   isOpen: boolean
@@ -169,6 +170,7 @@ export function ScheduledTasksModal({
   }
 
   return (
+    <ModalPortal>
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
       <div className="w-full max-w-3xl max-h-[85vh] flex flex-col rounded-xl border border-[#272a30] bg-[#111317] text-[#e6edf3] shadow-2xl overflow-hidden">
         {/* Header */}
@@ -545,5 +547,6 @@ export function ScheduledTasksModal({
         </div>
       </div>
     </div>
+    </ModalPortal>
   )
 }

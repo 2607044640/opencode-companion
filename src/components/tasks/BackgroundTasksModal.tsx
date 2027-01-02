@@ -21,6 +21,7 @@ import {
   formatTaskDuration,
 } from '../../utils/background-tasks'
 import { useI18n } from '../../utils/i18n'
+import { ModalPortal } from '../common/ModalPortal'
 
 export interface BackgroundTasksModalProps {
   isOpen: boolean
@@ -160,6 +161,7 @@ export function BackgroundTasksModal({
   if (!isOpen) return null
 
   return (
+    <ModalPortal>
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/75 backdrop-blur-md animate-in fade-in duration-150">
       <div
         className={`bg-[#0f1117] border border-[#232733] rounded-2xl shadow-2xl flex flex-col overflow-hidden transition-all duration-200 ${
@@ -495,5 +497,6 @@ export function BackgroundTasksModal({
         </div>
       </div>
     </div>
+    </ModalPortal>
   )
 }

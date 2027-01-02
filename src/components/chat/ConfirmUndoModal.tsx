@@ -13,14 +13,8 @@ import {
 } from 'lucide-react'
 import { useI18n } from '../../utils/i18n'
 import { FileTypeIcon } from '../common/FileTypeIcon'
+import { ModalPortal } from '../common/ModalPortal'
 import type { RevertMode, RevertConflictPolicy, RevertPlan } from '../../services/revert-api'
-
-export interface ConfirmUndoFileDiff {
-  file: string
-  status?: 'added' | 'deleted' | 'modified'
-  additions: number
-  deletions: number
-}
 
 export interface ConfirmUndoModalProps {
   isOpen: boolean
@@ -222,17 +216,18 @@ export function ConfirmUndoModal({
   if (!isOpen) return null
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      data-modal="confirm-undo"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-[2px] p-4 animate-in fade-in duration-150"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !busy) {
-          onClose()
-        }
-      }}
-    >
+    <ModalPortal>
+      <div
+        role="dialog"
+        aria-modal="true"
+        data-modal="confirm-undo"
+        className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-[2px] p-4 animate-in fade-in duration-150"
+        onClick={(e) => {
+          if (e.target === e.currentTarget && !busy) {
+            onClose()
+          }
+        }}
+      >
       <div
         ref={modalRef}
         className="w-full max-w-[540px] bg-[#15171e] border border-zinc-800 rounded-xl shadow-2xl flex flex-col max-h-[90vh] overflow-hidden select-none animate-in zoom-in-95 duration-150"
@@ -455,6 +450,7 @@ export function ConfirmUndoModal({
           </div>
         </div>
       </div>
-    </div>
+      </div>
+    </ModalPortal>
   )
 }

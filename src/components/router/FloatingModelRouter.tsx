@@ -1,25 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import {
-  buildCompositeChain,
-  clampPriority,
-  clampTimeout,
-  fetchRouterDocument,
-  getModelRemainingSeconds,
-  isModelCooling,
-  loadRouterSettings,
-  makePrimary,
-  parseSSOT,
-  putRouterDocument,
-  recordFailure,
-  resetAllCircuitBreakers,
-  saveRouterSettings,
-  type ModelGroup,
-  type ModelItem,
-  type RoutingSettings,
+  buildCompositeChain, clampPriority, clampTimeout, fetchRouterDocument,
+  getModelRemainingSeconds, isModelCooling, loadRouterSettings, makePrimary,
+  parseSSOT, putRouterDocument, recordFailure, resetAllCircuitBreakers,
+  saveRouterSettings, type ModelGroup, type ModelItem, type RoutingSettings,
   type SubagentBinding,
 } from '../../utils/model-router'
 import { RelayHubSettings } from '../settings/RelayHubSettings'
+import { ModalPortal } from '../common/ModalPortal'
 
 type TabId = 'workflow' | 'standalone' | 'subagents' | 'queue' | 'relay' | 'ssot'
 
@@ -141,6 +130,7 @@ export function FloatingModelRouter({ isOpen, onClose, initialTab = 'workflow' }
   if (!isOpen) return null
 
   return (
+    <ModalPortal>
     <div
       role="dialog"
       aria-modal="true"
@@ -224,6 +214,7 @@ export function FloatingModelRouter({ isOpen, onClose, initialTab = 'workflow' }
         )}
       </div>
     </div>
+    </ModalPortal>
   )
 }
 

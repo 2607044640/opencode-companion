@@ -24,8 +24,6 @@ src/utils/file-matcher.ts
 src/utils/file-matcher.test.ts
 src/utils/path-resolver.ts
 src/utils/path-resolver.test.ts
-src/utils/revert-engine.test.ts
-src/utils/revert-snapshot.test.ts
 src/utils/tab-persistence.test.ts
 src/utils/tool-diff.test.ts
 src/utils/worked-summary.test.ts

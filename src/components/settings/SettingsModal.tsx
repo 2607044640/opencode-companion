@@ -26,6 +26,7 @@ import { ToggleSwitch, TrustDurationCard } from './SettingsPrimitives'
 import { AppearanceSettingsTab } from './AppearanceSettingsTab'
 import { GeneralSettingsTab } from './GeneralSettingsTab'
 import { ShortcutsSettingsTab } from './ShortcutsSettingsTab'
+import { ModalPortal } from '../common/ModalPortal'
 
 export type SettingsTab =
   | 'general'
@@ -107,6 +108,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
   }
 
   return (
+    <ModalPortal>
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
       <div className="w-full max-w-4xl h-[640px] flex flex-col rounded-2xl border border-[#272a32] bg-[#111317] text-[#e6edf3] shadow-2xl overflow-hidden">
         {/* Modal Header Bar */}
@@ -449,5 +451,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
         </div>
       </div>
     </div>
+    </ModalPortal>
   )
 }

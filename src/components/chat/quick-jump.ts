@@ -1,3 +1,11 @@
+import {
+  safeSliceFront,
+  safeSliceTail,
+  stripDispatchEnvelope,
+} from '../../utils/text-slice'
+
+export { safeSliceFront, safeSliceTail, stripDispatchEnvelope }
+
 export interface UserMessageRect {
   index: number
   top: number
@@ -94,49 +102,6 @@ export function evaluatePromptCollapsing(
     isCollapsible,
     defaultCollapsed,
   }
-}
-
-/**
- * Safely slices string front without splitting high/low surrogate pairs (e.g. emojis).
- */
-export function safeSliceFront(str: string, maxLen: number): string {
-  if (str.length <= maxLen) return str
-  let len = maxLen
-  if (/[\uD800-\uDBFF]$/.test(str.slice(0, len))) {
-    len -= 1
-  }
-  return str.slice(0, len)
-}
-
-/**
- * Safely slices string tail without splitting high/low surrogate pairs.
- */
-export function safeSliceTail(str: string, tailLen: number): string {
-  if (str.length <= tailLen) return str
-  let start = str.length - tailLen
-  if (/^[\uDC00-\uDFFF]/.test(str.slice(start))) {
-    start += 1
-  }
-  return str.slice(start)
-}
-
-/**
- * Strips host dispatch metadata headers (`[CALLER=HOST ...]`) and extracts the
- * human prompt inside `<user_intent>...</user_intent>` envelopes if present.
- */
-export function stripDispatchEnvelope(text?: string | null): string {
-  if (!text) return ''
-  let clean = text.trim()
-  while (clean.startsWith('[CALLER=HOST')) {
-    const closeIdx = clean.indexOf(']')
-    if (closeIdx === -1) break
-    clean = clean.slice(closeIdx + 1).trimStart()
-  }
-  const intentMatch = clean.match(/<user_intent>\s*([\s\S]*?)\s*<\/user_intent>/i)
-  if (intentMatch && intentMatch[1]?.trim()) {
-    return intentMatch[1].trim()
-  }
-  return clean
 }
 
 /**

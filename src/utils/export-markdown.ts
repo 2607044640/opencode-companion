@@ -1,5 +1,5 @@
 import type { Message, Session, TextPart } from '../types/opencode'
-import { formatUserMessageTime } from '../components/chat/MessageBubble'
+import { formatUserMessageTime } from './time'
 
 export interface MarkdownExportOptions {
   includeReasoning?: boolean

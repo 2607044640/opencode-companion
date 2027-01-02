@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { Palette, RotateCcw, X, CheckCircle2, Circle } from 'lucide-react'
 import { usePreferences } from '../../utils/preferences'
 import { useI18n } from '../../utils/i18n'
+import { ModalPortal } from '../common/ModalPortal'
 import {
   DEFAULT_MARKDOWN_THEME,
   MARKDOWN_THEME_PRESETS,
@@ -284,6 +285,7 @@ export const ColorThemeModal: React.FC<ColorThemeModalProps> = ({ isOpen, onClos
   }
 
   return (
+    <ModalPortal>
     <div
       data-floating-modal="true"
       role="dialog"
@@ -773,5 +775,6 @@ export const ColorThemeModal: React.FC<ColorThemeModalProps> = ({ isOpen, onClos
         </div>
       </div>
     </div>
+    </ModalPortal>
   )
 }

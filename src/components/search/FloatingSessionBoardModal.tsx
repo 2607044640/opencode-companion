@@ -326,7 +326,7 @@ export function FloatingSessionBoardModal({ sessions, projects, initialSelectedP
         else onClose()
       }
       if (event.key === 'Tab') {
-        const focusRoot = root.current?.querySelector('.sb-editor, .sb-confirm-scope') || root.current
+        const focusRoot = (deleting ? document.querySelector('[data-countdown-confirm="true"]') : null) || root.current?.querySelector('.sb-editor, .sb-confirm-scope') || root.current
         const nodes = Array.from(focusRoot?.querySelectorAll<HTMLElement>('button:not([disabled]), input, select, [tabindex="0"]') || []).filter(node => node.getClientRects().length)
         const first = nodes[0], last = nodes.at(-1)
         if (document.activeElement === root.current || !focusRoot?.contains(document.activeElement)) { event.preventDefault(); (event.shiftKey ? last : first)?.focus() }

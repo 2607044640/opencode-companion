@@ -31,6 +31,7 @@ import {
 import { SwarmBoardTab } from './SwarmBoardTab'
 import { SwarmRosterTab } from './SwarmRosterTab'
 import { SwarmGraphTab } from './SwarmGraphTab'
+import { ModalPortal } from '../common/ModalPortal'
 
 export type SwarmSubTab = 'overview' | 'board' | 'members' | 'graph'
 
@@ -746,38 +747,40 @@ export function SwarmSidePanelView({
 
       {/* Screenshot Lightbox */}
       {zoomedShot && (
-        <div
-          className="fixed inset-0 z-[70] bg-black/80 backdrop-blur-sm flex items-center justify-center p-6"
-          onClick={() => setZoomedShot(null)}
-        >
+        <ModalPortal>
           <div
-            className="max-w-5xl w-full max-h-[90vh] rounded-2xl bg-[#13151d] border border-[#2d3346] overflow-hidden flex flex-col shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-[70] bg-black/80 backdrop-blur-sm flex items-center justify-center p-6"
+            onClick={() => setZoomedShot(null)}
           >
-            <div className="px-4 py-2.5 border-b border-[#242938] flex items-center justify-between gap-3">
-              <div className="text-xs text-zinc-200 truncate">
-                <span className="font-mono text-sky-300 mr-2">
-                  #{zoomedShot.seq} @{zoomedShot.agent}
-                </span>
-                <span>{zoomedShot.caption}</span>
+            <div
+              className="max-w-5xl w-full max-h-[90vh] rounded-2xl bg-[#13151d] border border-[#2d3346] overflow-hidden flex flex-col shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-4 py-2.5 border-b border-[#242938] flex items-center justify-between gap-3">
+                <div className="text-xs text-zinc-200 truncate">
+                  <span className="font-mono text-sky-300 mr-2">
+                    #{zoomedShot.seq} @{zoomedShot.agent}
+                  </span>
+                  <span>{zoomedShot.caption}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setZoomedShot(null)}
+                  className="p-1 rounded-lg text-zinc-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setZoomedShot(null)}
-                className="p-1 rounded-lg text-zinc-400 hover:text-white cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="flex-1 min-h-0 overflow-auto p-4 flex items-center justify-center bg-[#0b0d12]">
-              <img
-                src={swarmApi.getScreenshotUrl(zoomedShot.path)}
-                alt={zoomedShot.caption}
-                className="max-w-full max-h-[75vh] object-contain rounded-lg"
-              />
+              <div className="flex-1 min-h-0 overflow-auto p-4 flex items-center justify-center bg-[#0b0d12]">
+                <img
+                  src={swarmApi.getScreenshotUrl(zoomedShot.path)}
+                  alt={zoomedShot.caption}
+                  className="max-w-full max-h-[75vh] object-contain rounded-lg"
+                />
+              </div>
             </div>
           </div>
-        </div>
+        </ModalPortal>
       )}
     </div>
   )

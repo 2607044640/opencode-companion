@@ -1,5 +1,5 @@
 import type { Message, PermissionRule, SendPromptOptions, Session } from '../types/opencode'
-import { safeSliceFront, stripDispatchEnvelope } from '../components/chat/quick-jump'
+import { safeSliceFront, stripDispatchEnvelope } from './text-slice'
 
 export const PROMOTED_SIDE_QUESTION_SEED_PREFIX = '[Promoted from Side Question'
 export const SIDE_QUESTION_TITLE_PREFIX = '[Side Question]'

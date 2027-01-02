@@ -1,21 +1,9 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import {
-  LineChart,
-  X,
-  TrendingDown,
-  TrendingUp,
-  RefreshCw,
-  Trash2,
-  Calendar,
-  Layers,
-  Filter,
-  Eye,
-  EyeOff,
-  Coins,
-  Clock,
-  DollarSign,
-  RotateCcw,
+  LineChart, X, TrendingDown, TrendingUp, RefreshCw, Trash2, Calendar,
+  Layers, Filter, Eye, EyeOff, Coins, Clock, DollarSign, RotateCcw,
 } from 'lucide-react'
+import { ModalPortal } from '../common/ModalPortal'
 import {
   getRelayHistory,
   clearRelayHistory,
@@ -307,6 +295,7 @@ export const RelayCostAnalyticsModal: React.FC<RelayCostAnalyticsModalProps> = (
   if (!isOpen) return null
 
   return (
+    <ModalPortal>
     <div
       role="dialog"
       aria-modal="true"
@@ -974,5 +963,6 @@ export const RelayCostAnalyticsModal: React.FC<RelayCostAnalyticsModalProps> = (
         </div>
       </div>
     </div>
+    </ModalPortal>
   )
 }

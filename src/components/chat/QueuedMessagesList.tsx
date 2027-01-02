@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, Pencil, Send, Trash2 } from 'lucide-react'
 import type { QueuedMessage } from '../../utils/message-queue'
 import { queuedImageAttachments } from '../../utils/message-queue'
 import { useI18n } from '../../utils/i18n'
+import { ModalPortal } from '../common/ModalPortal'
 
 interface QueuedMessagesListProps {
   items: QueuedMessage[]
@@ -151,45 +152,47 @@ export function QueuedMessagesList({ items, isPaused = false, onSendNow, onEdit,
       )}
 
       {pendingItem && (
-        <div
-          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-4"
-          onClick={() => setPendingDeleteId(null)}
-        >
+        <ModalPortal>
           <div
-            role="dialog"
-            aria-modal="true"
-            className="w-full max-w-sm rounded-xl border border-[#2a2e37] bg-[#16181d] shadow-2xl p-4"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-4"
+            onClick={() => setPendingDeleteId(null)}
           >
-            <p className="text-sm text-zinc-100">
-              {tr('是否删除这个消息？', 'Delete this queued message?', 'Diese Nachricht löschen?')}
-            </p>
-            <p className="mt-1 text-[11px] text-zinc-500">
-              {tr('Enter 确认，Esc 取消', 'Enter to confirm, Esc to cancel', 'Enter bestätigt, Esc bricht ab')}
-            </p>
-            <div className="mt-4 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setPendingDeleteId(null)}
-                className="h-8 px-3 rounded-md text-xs text-zinc-300 hover:bg-[#2a2e37]"
-              >
-                {tr('取消', 'Cancel', 'Abbrechen')}
-              </button>
-              <button
-                type="button"
-                autoFocus
-                onClick={() => {
-                  const id = pendingItem.id
-                  setPendingDeleteId(null)
-                  onDelete(id)
-                }}
-                className="h-8 px-3 rounded-md text-xs bg-rose-600 hover:bg-rose-500 text-white"
-              >
-                {tr('删除', 'Delete', 'Löschen')}
-              </button>
+            <div
+              role="dialog"
+              aria-modal="true"
+              className="w-full max-w-sm rounded-xl border border-[#2a2e37] bg-[#16181d] shadow-2xl p-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <p className="text-sm text-zinc-100">
+                {tr('是否删除这个消息？', 'Delete this queued message?', 'Diese Nachricht löschen?')}
+              </p>
+              <p className="mt-1 text-[11px] text-zinc-500">
+                {tr('Enter 确认，Esc 取消', 'Enter to confirm, Esc to cancel', 'Enter bestätigt, Esc bricht ab')}
+              </p>
+              <div className="mt-4 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPendingDeleteId(null)}
+                  className="h-8 px-3 rounded-md text-xs text-zinc-300 hover:bg-[#2a2e37]"
+                >
+                  {tr('取消', 'Cancel', 'Abbrechen')}
+                </button>
+                <button
+                  type="button"
+                  autoFocus
+                  onClick={() => {
+                    const id = pendingItem.id
+                    setPendingDeleteId(null)
+                    onDelete(id)
+                  }}
+                  className="h-8 px-3 rounded-md text-xs bg-rose-600 hover:bg-rose-500 text-white"
+                >
+                  {tr('删除', 'Delete', 'Löschen')}
+                </button>
+              </div>
             </div>
           </div>
-        </div>
+        </ModalPortal>
       )}
     </div>
   )

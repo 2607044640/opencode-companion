@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { FolderPlus, X, Folder, AlertCircle } from 'lucide-react'
 import { useI18n } from '../../utils/i18n'
+import { ModalPortal } from '../common/ModalPortal'
 
 export interface NewProjectModalProps {
   isOpen: boolean
@@ -74,6 +75,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
   }
 
   return (
+    <ModalPortal>
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in duration-200">
       <div
         className="w-full max-w-md rounded-2xl bg-[#14161d] border border-[#272b36] shadow-2xl p-6 text-zinc-100 relative"
@@ -167,5 +169,6 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
         </form>
       </div>
     </div>
+    </ModalPortal>
   )
 }

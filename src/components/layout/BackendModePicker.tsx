@@ -1,5 +1,6 @@
 import { AlertTriangle, CheckCircle2, Loader2, Monitor, Shield, Zap } from 'lucide-react'
 import type { BackendMode } from '../../utils/backend-mode'
+import { ModalPortal } from '../common/ModalPortal'
 
 interface BackendModePickerProps {
   isOpen: boolean
@@ -25,6 +26,7 @@ export function BackendModePicker({
   if (!isOpen) return null
 
   return (
+    <ModalPortal>
     <div
       role="dialog"
       aria-modal="true"
@@ -200,5 +202,6 @@ export function BackendModePicker({
         </div>
       </div>
     </div>
+    </ModalPortal>
   )
 }

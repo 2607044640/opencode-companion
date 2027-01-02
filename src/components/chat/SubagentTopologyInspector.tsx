@@ -26,6 +26,7 @@ import {
   formatTopologyDuration,
 } from '../../utils/subagent-topology'
 import { SubagentSessionModal } from './SubagentSessionModal'
+import { ModalPortal } from '../common/ModalPortal'
 import { useI18n } from '../../utils/i18n'
 
 export interface SubagentTopologyInspectorProps {
@@ -619,30 +620,32 @@ export function SubagentTopologyInspector({
   if (isFloating) {
     return (
       <>
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
-          role="presentation"
-          onClick={(e) => {
-            if (e.target === e.currentTarget && !selectedModalNode) onClose()
-          }}
-        >
+        <ModalPortal>
           <div
-            className="flex flex-col bg-[#0c0d10] border border-[#272d3b] overflow-hidden min-w-0"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Subagent Topology Inspector"
-            style={{
-              width: 'min(90vw, 880px)',
-              height: 'min(86vh, 850px)',
-              borderRadius: '12px',
-              boxShadow: '0 20px 48px rgba(0, 0, 0, 0.55)',
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+            role="presentation"
+            onClick={(e) => {
+              if (e.target === e.currentTarget && !selectedModalNode) onClose()
             }}
           >
-            {header}
-            {controlsBar}
-            {content}
+            <div
+              className="flex flex-col bg-[#0c0d10] border border-[#272d3b] overflow-hidden min-w-0"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Subagent Topology Inspector"
+              style={{
+                width: 'min(90vw, 880px)',
+                height: 'min(86vh, 850px)',
+                borderRadius: '12px',
+                boxShadow: '0 20px 48px rgba(0, 0, 0, 0.55)',
+              }}
+            >
+              {header}
+              {controlsBar}
+              {content}
+            </div>
           </div>
-        </div>
+        </ModalPortal>
 
         {selectedModalNode && (
           <SubagentSessionModal
