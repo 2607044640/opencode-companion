@@ -18,7 +18,11 @@ There is **no** `UnifiedDiffView.tsx`. Hunk rendering is `src/components/diff/Di
 | `src/utils/timeline-grouping.ts` | Contiguous assistant turn fusion, completed empty assistant turn pruning (SSOT alignment) | Direct DOM rendering, fetch calls |
 | `src/utils/prompt-parts.ts` | `buildPromptParts`, `buildOptimisticMessage`, `reconcileHistoryWithOptimistic` | FileReader, HTTP |
 | `src/components/chat/ChatTimeline.tsx` | Scroll, 502/error banner, find-in-page host, revert confirm diffs | `sendPrompt` HTTP |
-| `MessageBubble.tsx` | Per-message agent badge, model pill, `react-markdown` + `remark-gfm` + `rehype-highlight`, `--md-*` theme vars | Prompt target dropdown (next-send, not author) |
+| `MessageBubble.tsx` | Assistant turn orchestration, agent/model header, half-line collapsible Markdown response, footer actions, file/lightbox modals (re-exports `getAgentBadge`, `createMarkdownComponents`, link/time helpers) | Prompt target dropdown (next-send, not author) |
+| `src/components/chat/MarkdownRenderers.tsx` | `createMarkdownComponents` (themed tables/headings/code blocks with copy/file/session/Swarm links), `getAgentBadge`, `groupMessageParts`, `parseThinkingFromText`, `formatTokens` | Message state, session CRUD |
+| `src/components/chat/UserMessageBubble.tsx` | User message bubble with half-line collapsing, pasted-snippet/quote/`@conversation` pills, image thumbnails, copy/revert footer, and viewer modals | Assistant turn partitioning, daemon writes |
+| `src/components/chat/AssistantEmptyStates.tsx` | Empty-shell assistant status cards (`confirming`/`loading`/`thinking`/`interrupted`) and terminal relay error callout | Auto-recovery retries, SSE |
+| `src/components/chat/AssistantFallbackParts.tsx` | Fallback ungrouped assistant tool/reasoning/file/inline-`<think>` part rendering when `WorkedSummaryCard` is inactive | Session CRUD, prompt send |
 | `src/utils/markdown-theme.ts` | Curated Markdown color presets (`Ice Blue (Soft Sky)` default), hex validation, `--md-*` CSS var mapping | React state, HTTP |
 | `src/components/settings/ColorThemeModal.tsx` | Floating Live-Preview Markdown `Color Theme` editor modal (opened via `···` `ShortcutMenu`) | Session CRUD, daemon writes |
 | `src/utils/worked-summary.ts` | `classifyTool`, `classifyToolError`, `isGuardrailInterception`, `partitionAssistantTurn`, `<think>` split, duration labels, diff line counts | HTTP |
