@@ -17,7 +17,10 @@ There is **no** `UnifiedDiffView.tsx`. Hunk rendering is `src/components/diff/Di
 | `src/components/chat/quick-jump.ts` | `findJumpTargetIndex`, `computeDialogueTicks`, `computeViewportThumb`, `formatUserPromptPreview` (re-exports `safeSliceFront`/`safeSliceTail`/`stripDispatchEnvelope` from `text-slice.ts`) | React hooks |
 | `src/utils/timeline-grouping.ts` | Contiguous assistant turn fusion, completed empty assistant turn pruning (SSOT alignment) | Direct DOM rendering, fetch calls |
 | `src/utils/prompt-parts.ts` | `buildPromptParts`, `buildOptimisticMessage`, `reconcileHistoryWithOptimistic` | FileReader, HTTP |
-| `src/components/chat/ChatTimeline.tsx` | Scroll, 502/error banner, find-in-page host, revert confirm diffs | `sendPrompt` HTTP |
+| `src/components/chat/ChatTimeline.tsx` | Timeline orchestration, message grouping, error/recovery banners, find-in-page/quick-jump/modal hosting | `sendPrompt` HTTP |
+| `src/components/chat/useTimelineNavigation.ts` | Scroll tracking, auto-scroll latch, quick-jump, Ctrl+Wheel zoom, center-dialogue toggle, and resize observers | Message CRUD, revert preview HTTP |
+| `src/components/chat/useTimelineRevertFlow.ts` | Revert preview loading, confirm-undo modal flow, draft injection, and file recovery callbacks | Scroll / DOM layout |
+| `src/components/chat/TimelineEmptyWorkspace.tsx` | `GeneratingBubble`, transcript `TimelineLoadingState`, and empty/draft workspace picker UI | Session mutation, scroll observers |
 | `MessageBubble.tsx` | Assistant turn orchestration, agent/model header, half-line collapsible Markdown response, footer actions, file/lightbox modals (re-exports `getAgentBadge`, `createMarkdownComponents`, link/time helpers) | Prompt target dropdown (next-send, not author) |
 | `src/components/chat/MarkdownRenderers.tsx` | `createMarkdownComponents` (themed tables/headings/code blocks with copy/file/session/Swarm links), `getAgentBadge`, `groupMessageParts`, `parseThinkingFromText`, `formatTokens` | Message state, session CRUD |
 | `src/components/chat/UserMessageBubble.tsx` | User message bubble with half-line collapsing, pasted-snippet/quote/`@conversation` pills, image thumbnails, copy/revert footer, and viewer modals | Assistant turn partitioning, daemon writes |
