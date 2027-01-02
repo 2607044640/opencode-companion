@@ -1,25 +1,8 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import type { Project, Session } from "../types/opencode";
-import {
-  api,
-  normalizeSession,
-  canonicalizeDirectory,
-  sanitizeSessionTitle,
-} from "../services/api";
+import { api, normalizeSession, sanitizeSessionTitle } from "../services/api";
 import { sseManager } from "../services/sse";
-import { findSelectedProject } from "../utils/app-helpers";
-import {
-  calculateCloseTabState,
-  closeOtherTabsState,
-  closeTabsToRightState,
-} from "../utils/tab-navigation";
-import {
-  resolveInitialTabsState,
-  saveStoredOpenTabs,
-  saveStoredActiveTab,
-  getStoredTabTitles,
-  saveStoredTabTitles,
-} from "../utils/tab-persistence";
+import { getStoredTabTitles } from "../utils/tab-persistence";
 import {
   getArchivedSessionIds,
   archiveSessionId,
@@ -38,133 +21,52 @@ import {
   shouldAcceptSessionActivation,
   upsertSessionFront,
 } from "../utils/session-workspace";
-import { isSameOrSubdirectory } from "../utils/sidebar-helpers";
+import { isWithinInFlightSideQuestionFork } from "../utils/side-question-helpers";
 import {
-  isUnpromotedSideQuestionSession,
-  isWithinInFlightSideQuestionFork,
-} from "../utils/side-question-helpers";
-import { isSwarmWorkerSession } from "../utils/swarm-helpers";
+  DRAFT_SESSION_ID,
+  appendFallbackCachedTabs,
+  buildDraftSessionPlaceholder,
+  closeArchivedTabsState,
+  filterVisibleSessions,
+  groupSessionsByDate,
+  isAbandonedEmptySession,
+  isHiddenInternalSession,
+  persistSessionTabMetadata,
+  removeStoredSessionTabMetadata,
+  resolveInitialActiveSessionId,
+  resolveInitialCachedSessions,
+  resolveInitialOpenTabIds,
+  resolveRefreshTargetSessionId,
+  syncStoredTabTitlesFromSessions,
+} from "./session-cache-helpers";
+import { useSessionTabActions } from "./useSessionTabActions";
+import {
+  readUrlSessionId,
+  useSessionWindowSync,
+  writeSessionUrl,
+} from "./useSessionWindowSync";
 
-export const DRAFT_SESSION_ID = "__draft__";
-
-export interface SessionGroup {
-  label: string;
-  sessions: Session[];
-}
-
-function buildCachedSessionFallback(
-  id: string,
-  info: {
-    title: string;
-    directory?: string;
-    projectID?: string;
-    model?: Session["model"];
-    agent?: string;
-    time?: Partial<Session["time"]>;
-  },
-): Session {
-  return {
-    id,
-    slug: id,
-    projectID: info.projectID || "global",
-    directory: info.directory || "",
-    title: info.title,
-    agent: info.agent || "Default Agent",
-    model: info.model || { id: "", providerID: "" },
-    tokens: {
-      input: 0,
-      output: 0,
-      reasoning: 0,
-      cache: { read: 0, write: 0 },
-    },
-    cost: 0,
-    time: {
-      created: info.time?.created || 0,
-      updated: info.time?.updated || 0,
-    },
-  };
-}
-
-function persistSessionTabMetadata(
-  sessionId: string,
-  incoming: Partial<Pick<Session, "title" | "directory" | "projectID" | "model" | "agent" | "time">>,
-  options?: { onlyIfPresentOrTitled?: boolean; fallback?: Session },
-): void {
-  if (!sessionId || sessionId === DRAFT_SESSION_ID) return;
-  try {
-    const stored = getStoredTabTitles();
-    const prev = stored[sessionId];
-    const fb = options?.fallback;
-    if (options?.onlyIfPresentOrTitled && !prev && !incoming.title) return;
-    stored[sessionId] = {
-      title: incoming.title || fb?.title || prev?.title || "",
-      directory: incoming.directory || fb?.directory || prev?.directory,
-      projectID: incoming.projectID || fb?.projectID || prev?.projectID,
-      model: incoming.model?.id ? incoming.model : fb?.model || prev?.model,
-      agent:
-        incoming.agent && incoming.agent !== "Default Agent"
-          ? incoming.agent
-          : fb?.agent || prev?.agent,
-      time: incoming.time || fb?.time || prev?.time,
-    };
-    saveStoredTabTitles(stored);
-  } catch {}
-}
+export { DRAFT_SESSION_ID } from "./session-cache-helpers";
+export type { SessionGroup } from "./session-cache-helpers";
 
 export function useSessions() {
   const [projects, setProjects] = useState<Project[]>([]);
-  const [sessions, setSessions] = useState<Session[]>(() => {
-    try {
-      const stored = getStoredTabTitles();
-      const { initialTabs } = resolveInitialTabsState({
-        draftSessionId: DRAFT_SESSION_ID,
-      });
-      const cachedSessions: Session[] = [];
-      for (const id of initialTabs) {
-        if (id === DRAFT_SESSION_ID) continue;
-        const info = stored[id];
-        if (info && info.title) {
-          cachedSessions.push(buildCachedSessionFallback(id, info));
-        }
-      }
-      return dedupeSessionsById(cachedSessions);
-    } catch {
-      return [];
-    }
-  });
-  const [archivedIds, setArchivedIds] = useState<string[]>(() =>
-    getArchivedSessionIds(),
-  );
-  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(
-    null,
-  );
+  const [sessions, setSessions] = useState<Session[]>(() => resolveInitialCachedSessions());
+  const [archivedIds, setArchivedIds] = useState<string[]>(() => getArchivedSessionIds());
+  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(() => {
     try {
-      const archivedSet = new Set(getArchivedSessionIds());
-      const { initialActiveId, initialTabs } = resolveInitialTabsState({
-        draftSessionId: DRAFT_SESSION_ID,
-      });
-      const candidate =
-        initialActiveId && !archivedSet.has(initialActiveId)
-          ? initialActiveId
-          : initialTabs.find((tid) => !archivedSet.has(tid)) ?? null;
-      if (candidate && candidate !== DRAFT_SESSION_ID) {
+      const candidate = resolveInitialActiveSessionId(getArchivedSessionIds());
+      if (candidate) {
         api.prefetchMessages(candidate);
         return candidate;
       }
     } catch {}
     return null;
   });
-  const [openTabIds, setOpenTabIds] = useState<string[]>(() => {
-    try {
-      const archivedSet = new Set(getArchivedSessionIds());
-      const { initialTabs } = resolveInitialTabsState({
-        draftSessionId: DRAFT_SESSION_ID,
-      });
-      return initialTabs.filter((id) => !archivedSet.has(id));
-    } catch {}
-    return [];
-  });
+  const [openTabIds, setOpenTabIds] = useState<string[]>(() =>
+    resolveInitialOpenTabIds(getArchivedSessionIds()),
+  );
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(true);
 
@@ -173,60 +75,19 @@ export function useSessions() {
   const activeSessionIdRef = useRef<string | null>(activeSessionId);
   const selectGenerationRef = useRef(0);
   const pinnedDeepLinkRef = useRef<string | null>(activeSessionId);
-  const navIntentReplayedRef = useRef(false);
   const openTabIdsRef = useRef<string[]>(openTabIds);
 
-  useEffect(() => {
-    sessionsRef.current = sessions;
-  }, [sessions]);
-  useEffect(() => {
-    projectsRef.current = projects;
-  }, [projects]);
-  useEffect(() => {
-    activeSessionIdRef.current = activeSessionId;
-  }, [activeSessionId]);
-
-  useEffect(() => {
-    openTabIdsRef.current = openTabIds;
-    saveStoredOpenTabs(openTabIds);
-  }, [openTabIds]);
-
-  useEffect(() => {
-    saveStoredActiveTab(activeSessionId);
-  }, [activeSessionId]);
-
-  useEffect(() => {
-    const handleBeforeUnload = () => {
-      openTabIdsRef.current = openTabIds;
-      saveStoredOpenTabs(openTabIds);
-      saveStoredActiveTab(activeSessionId);
-    };
-    window.addEventListener("beforeunload", handleBeforeUnload);
-    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
-  }, [openTabIds, activeSessionId]);
-
-  const writeSessionUrl = useCallback((sessionId: string | null) => {
-    try {
-      const url = new URL(window.location.href);
-      if (!sessionId || sessionId === DRAFT_SESSION_ID) {
-        url.searchParams.delete("session");
-      } else {
-        url.searchParams.set("session", sessionId);
-      }
-      window.history.replaceState({}, "", url.toString());
-    } catch {
-      // ignore in non-browser environments
-    }
-  }, []);
+  useEffect(() => { sessionsRef.current = sessions; }, [sessions]);
+  useEffect(() => { projectsRef.current = projects; }, [projects]);
+  useEffect(() => { activeSessionIdRef.current = activeSessionId; }, [activeSessionId]);
+  useEffect(() => { openTabIdsRef.current = openTabIds; }, [openTabIds]);
 
   const applySessionActivation = useCallback(
     (plan: ReturnType<typeof planSessionActivation>) => {
       if (!plan.session) return;
       const session = plan.session;
-      if (!shouldAcceptSessionActivation(pinnedDeepLinkRef.current, session.id))
-        return;
-      if (pinnedDeepLinkRef.current === session.id)
-        pinnedDeepLinkRef.current = null;
+      if (!shouldAcceptSessionActivation(pinnedDeepLinkRef.current, session.id)) return;
+      if (pinnedDeepLinkRef.current === session.id) pinnedDeepLinkRef.current = null;
       if (plan.shouldInsert) {
         setSessions((prev) => upsertSessionFront(prev, session));
       } else {
@@ -234,71 +95,37 @@ export function useSessions() {
       }
       persistSessionTabMetadata(session.id, session, { onlyIfPresentOrTitled: true });
       setActiveSessionId(session.id);
-      setOpenTabIds((prev) =>
-        prev.includes(session.id) ? prev : [...prev, session.id],
-      );
-      if (plan.projectId) {
-        setSelectedProjectId(plan.projectId);
-      }
+      setOpenTabIds((prev) => (prev.includes(session.id) ? prev : [...prev, session.id]));
+      if (plan.projectId) setSelectedProjectId(plan.projectId);
       writeSessionUrl(session.id);
     },
-    [writeSessionUrl],
+    [],
   );
 
   const refresh = useCallback(async () => {
     try {
-      const urlSessionIdEarly = new URLSearchParams(window.location.search).get(
-        "session",
-      );
-      const earlyTarget =
-        urlSessionIdEarly ||
-        (activeSessionIdRef.current &&
-        activeSessionIdRef.current !== DRAFT_SESSION_ID
-          ? activeSessionIdRef.current
-          : null);
+      const earlyTarget = resolveRefreshTargetSessionId(readUrlSessionId(), activeSessionIdRef.current);
       if (earlyTarget) api.prefetchMessages(earlyTarget);
 
-      const [projList, rawSessList] = await Promise.all([
-        api.getProjects(),
-        api.getSessions(),
-      ]);
+      const [projList, rawSessList] = await Promise.all([api.getProjects(), api.getSessions()]);
       if (typeof window !== "undefined") {
         try {
-          window.dispatchEvent(
-            new CustomEvent("opencode:daemon-sessions-refreshed", {
-              detail: rawSessList,
-            }),
-          );
+          window.dispatchEvent(new CustomEvent("opencode:daemon-sessions-refreshed", { detail: rawSessList }));
         } catch {}
       }
-      const sessList = rawSessList.filter(
-        (s) => !isUnpromotedSideQuestionSession(s) && !isSwarmWorkerSession(s),
-      );
+      const sessList = rawSessList.filter((s) => !isHiddenInternalSession(s));
       setProjects(projList);
 
-      const urlParams = new URLSearchParams(window.location.search);
-      const urlSessionId = urlParams.get("session");
-      const targetSessionId =
-        urlSessionId ||
-        (activeSessionIdRef.current &&
-        activeSessionIdRef.current !== DRAFT_SESSION_ID
-          ? activeSessionIdRef.current
-          : null);
+      const urlSessionId = readUrlSessionId();
+      const targetSessionId = resolveRefreshTargetSessionId(urlSessionId, activeSessionIdRef.current);
       let nextSessions = sessList;
       let fetchedMissing: Session | null = null;
 
       if (targetSessionId && !sessList.some((s) => s.id === targetSessionId)) {
         try {
           fetchedMissing = await api.getSession(targetSessionId);
-          if (
-            fetchedMissing &&
-            !isUnpromotedSideQuestionSession(fetchedMissing) &&
-            !isSwarmWorkerSession(fetchedMissing)
-          ) {
-            nextSessions = [
-              fetchedMissing,
-              ...sessList.filter((s) => s.id !== fetchedMissing?.id),
-            ];
+          if (fetchedMissing && !isHiddenInternalSession(fetchedMissing)) {
+            nextSessions = [fetchedMissing, ...sessList.filter((s) => s.id !== fetchedMissing?.id)];
           } else {
             fetchedMissing = null;
           }
@@ -307,90 +134,26 @@ export function useSessions() {
         }
       }
 
-      // Fetch session metadata for any open tabs that were not in default project's session list
+      // Fetch session metadata for any open tabs not in the default project's session list
       const currentTabs = openTabIdsRef.current;
       const missingTabIds = currentTabs.filter(
-        (id) =>
-          id !== DRAFT_SESSION_ID && !nextSessions.some((s) => s.id === id),
+        (id) => id !== DRAFT_SESSION_ID && !nextSessions.some((s) => s.id === id),
       );
-
       if (missingTabIds.length > 0) {
-        const settled = await Promise.allSettled(
-          missingTabIds.map((id) => api.getSession(id)),
-        );
+        const settled = await Promise.allSettled(missingTabIds.map((id) => api.getSession(id)));
         const newlyFetched: Session[] = [];
-        settled.forEach((res) => {
-          if (
-            res.status === "fulfilled" &&
-            res.value &&
-            res.value.id &&
-            !isUnpromotedSideQuestionSession(res.value) &&
-            !isSwarmWorkerSession(res.value)
-          ) {
+        for (const res of settled) {
+          if (res.status === "fulfilled" && res.value?.id && !isHiddenInternalSession(res.value)) {
             newlyFetched.push(res.value);
           }
-        });
-        if (newlyFetched.length > 0) {
-          nextSessions = [...nextSessions, ...newlyFetched];
         }
+        if (newlyFetched.length > 0) nextSessions = [...nextSessions, ...newlyFetched];
       }
 
-      // Preserve cached metadata for any open tabs that could not be resolved from daemon
+      // Preserve cached metadata for open tabs unresolved from daemon and sync title cache
       const storedCache = getStoredTabTitles();
-      const stillMissing = currentTabs.filter(
-        (id) =>
-          id !== DRAFT_SESSION_ID && !nextSessions.some((s) => s.id === id),
-      );
-      if (stillMissing.length > 0) {
-        const fallbacks: Session[] = [];
-        for (const id of stillMissing) {
-          const prev = sessionsRef.current.find((s) => s.id === id);
-          if (prev) {
-            fallbacks.push(prev);
-          } else if (storedCache[id]) {
-            fallbacks.push(buildCachedSessionFallback(id, storedCache[id]));
-          }
-        }
-        if (fallbacks.length > 0) {
-          nextSessions = [...nextSessions, ...fallbacks];
-        }
-      }
-
-      // Synchronize all known session titles into persistent localStorage cache (preserving saved model/agent)
-      const updatedTitlesToStore = { ...storedCache };
-      let titlesChanged = false;
-      for (const s of nextSessions) {
-        if (!s.id || s.id === DRAFT_SESSION_ID) continue;
-        const title = s.title?.trim();
-        const prev = updatedTitlesToStore[s.id];
-        const nextModel = s.model?.id ? s.model : prev?.model;
-        const nextAgent =
-          s.agent && s.agent !== "Default Agent" ? s.agent : prev?.agent;
-        if (
-          title &&
-          (!prev ||
-            prev.title !== title ||
-            prev.directory !== s.directory ||
-            prev.projectID !== s.projectID ||
-            prev.model?.id !== nextModel?.id ||
-            prev.agent !== nextAgent)
-        ) {
-          updatedTitlesToStore[s.id] = {
-            ...prev,
-            title,
-            directory: s.directory || prev?.directory,
-            projectID: s.projectID || prev?.projectID,
-            model: nextModel,
-            agent: nextAgent,
-            time: s.time || prev?.time,
-          };
-          titlesChanged = true;
-        }
-      }
-      if (titlesChanged) {
-        saveStoredTabTitles(updatedTitlesToStore);
-      }
-
+      nextSessions = appendFallbackCachedTabs(nextSessions, currentTabs, sessionsRef.current, storedCache);
+      syncStoredTabTitlesFromSessions(nextSessions, storedCache);
       setSessions(dedupeSessionsById(nextSessions));
 
       if (targetSessionId) {
@@ -406,28 +169,14 @@ export function useSessions() {
         }
       }
 
-      if (
-        nextSessions.length > 0 &&
-        !activeSessionIdRef.current &&
-        !urlSessionId
-      ) {
-        const validSessions = nextSessions.filter((s) => {
-          const isAbandoned =
-            Boolean(s.title?.startsWith("New session - ")) &&
-            (!s.tokens || (s.tokens.input === 0 && s.tokens.output === 0)) &&
-            (!s.summary || s.summary.files === 0);
-          return !isAbandoned;
-        });
+      if (nextSessions.length > 0 && !activeSessionIdRef.current && !urlSessionId) {
+        const validSessions = nextSessions.filter((s) => !isAbandonedEmptySession(s));
         if (validSessions.length > 0 && !pinnedDeepLinkRef.current) {
           const first = validSessions[0];
           api.prefetchMessages(first.id);
           setActiveSessionId(first.id);
           setOpenTabIds((prev) =>
-            prev.length > 0
-              ? prev.includes(first.id)
-                ? prev
-                : [...prev, first.id]
-              : [first.id],
+            prev.length > 0 ? (prev.includes(first.id) ? prev : [...prev, first.id]) : [first.id],
           );
           const pid = resolveCanonicalProjectId(first, projList);
           if (pid) setSelectedProjectId(pid);
@@ -442,8 +191,6 @@ export function useSessions() {
 
   useEffect(() => {
     refresh();
-
-    // Listen to session lifecycle events from SSE
     const pendingForkTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
     const handlePurgeSideQuestion = (e: Event) => {
@@ -460,14 +207,12 @@ export function useSessions() {
 
     const unsubCreated = sseManager.on("session.created", (rawSession: any) => {
       const session = normalizeSession(rawSession);
-      if (isUnpromotedSideQuestionSession(session) || isSwarmWorkerSession(session)) {
-        return;
-      }
+      if (isHiddenInternalSession(session)) return;
       // Guard against the async race window between POST /fork and PATCH metadata.sideQuestion=true
       if (!session.parentID && isWithinInFlightSideQuestionFork(session.directory)) {
         const timer = setTimeout(() => {
           pendingForkTimers.delete(session.id);
-          if (isUnpromotedSideQuestionSession(session) || isSwarmWorkerSession(session)) return;
+          if (isHiddenInternalSession(session)) return;
           setSessions((prev) => upsertSessionFront(prev, session));
         }, 1500);
         pendingForkTimers.set(session.id, timer);
@@ -476,24 +221,21 @@ export function useSessions() {
       setSessions((prev) => upsertSessionFront(prev, session));
     });
 
-    const unsubDeleted = sseManager.on(
-      "session.deleted",
-      (data: { id?: string; sessionID?: string }) => {
-        const targetId = data.id || data.sessionID;
-        if (!targetId) return;
-        setSessions((prev) => prev.filter((s) => s.id !== targetId));
-        const nextTabs = openTabIdsRef.current.filter((id) => id !== targetId);
-        openTabIdsRef.current = nextTabs;
-        setOpenTabIds(nextTabs);
-        if (activeSessionIdRef.current === targetId) {
-          const fallback = nextTabs.length > 0 ? nextTabs[nextTabs.length - 1] : null;
-          if (shouldAcceptSessionActivation(pinnedDeepLinkRef.current, fallback || "")) {
-            setActiveSessionId(fallback);
-            writeSessionUrl(fallback);
-          }
+    const unsubDeleted = sseManager.on("session.deleted", (data: { id?: string; sessionID?: string }) => {
+      const targetId = data.id || data.sessionID;
+      if (!targetId) return;
+      setSessions((prev) => prev.filter((s) => s.id !== targetId));
+      const nextTabs = openTabIdsRef.current.filter((id) => id !== targetId);
+      openTabIdsRef.current = nextTabs;
+      setOpenTabIds(nextTabs);
+      if (activeSessionIdRef.current === targetId) {
+        const fallback = nextTabs.length > 0 ? nextTabs[nextTabs.length - 1] : null;
+        if (shouldAcceptSessionActivation(pinnedDeepLinkRef.current, fallback || "")) {
+          setActiveSessionId(fallback);
+          writeSessionUrl(fallback);
         }
-      },
-    );
+      }
+    });
 
     const unsubUpdated = sseManager.on("session.updated", (rawSession: any) => {
       if (!rawSession || typeof rawSession !== "object") return;
@@ -501,33 +243,25 @@ export function useSessions() {
       if (!incomingId) return;
       const session = normalizeSession({ ...rawSession, id: incomingId });
       try {
-        window.dispatchEvent(
-          new CustomEvent("opencode:session-updated-raw", { detail: session }),
-        );
+        window.dispatchEvent(new CustomEvent("opencode:session-updated-raw", { detail: session }));
       } catch {}
-
-      if (isUnpromotedSideQuestionSession(session) || isSwarmWorkerSession(session)) {
+      if (isHiddenInternalSession(session)) {
         setSessions((prev) => prev.filter((s) => s.id !== session.id));
         return;
       }
-
       setSessions((prev) => applySessionUpdate(prev, session, rawSession));
-      if (session.id) {
-        persistSessionTabMetadata(session.id, session);
-      }
+      if (session.id) persistSessionTabMetadata(session.id, session);
     });
 
     return () => {
       window.removeEventListener("opencode:side-question-registered", handlePurgeSideQuestion);
-      for (const timer of pendingForkTimers.values()) {
-        clearTimeout(timer);
-      }
+      for (const timer of pendingForkTimers.values()) clearTimeout(timer);
       pendingForkTimers.clear();
       unsubCreated();
       unsubDeleted();
       unsubUpdated();
     };
-  }, [refresh, writeSessionUrl]);
+  }, [refresh]);
 
   const prevArchivedIdsRef = useRef<string[]>(archivedIds);
   useEffect(() => {
@@ -536,47 +270,15 @@ export function useSessions() {
     const newlyArchived = archivedIds.filter((id) => !prevSet.has(id));
     if (newlyArchived.length === 0) return;
 
-    const toClose = newlyArchived.filter((id) =>
-      openTabIdsRef.current.includes(id),
-    );
-    if (toClose.length === 0) return;
+    const closed = closeArchivedTabsState(openTabIdsRef.current, activeSessionIdRef.current, newlyArchived);
+    if (!closed.changed) return;
 
-    const archivedSet = new Set(toClose);
-    let nextActive = activeSessionIdRef.current;
-    let nextTabs = [...openTabIdsRef.current];
-    for (const targetId of toClose) {
-      const res = calculateCloseTabState(nextTabs, nextActive, targetId);
-      nextTabs = res.nextTabs;
-      nextActive = res.nextActiveId;
+    setOpenTabIds(closed.nextTabs);
+    if (closed.nextActiveId !== activeSessionIdRef.current) {
+      setActiveSessionId(closed.nextActiveId);
+      writeSessionUrl(closed.nextActiveId);
     }
-    nextTabs = nextTabs.filter((id) => !archivedSet.has(id));
-    setOpenTabIds(nextTabs);
-    if (nextActive !== activeSessionIdRef.current) {
-      setActiveSessionId(nextActive);
-      writeSessionUrl(nextActive);
-    }
-  }, [archivedIds, writeSessionUrl]);
-
-  useEffect(() => {
-    const handleStorage = (e: StorageEvent) => {
-      if (e.key === "opencode_archived_sessions") {
-        setArchivedIds(getArchivedSessionIds());
-      }
-    };
-    const handleArchivedUpdate = () => setArchivedIds(getArchivedSessionIds());
-    window.addEventListener("storage", handleStorage);
-    window.addEventListener(
-      "opencode_archived_sessions_updated",
-      handleArchivedUpdate,
-    );
-    return () => {
-      window.removeEventListener("storage", handleStorage);
-      window.removeEventListener(
-        "opencode_archived_sessions_updated",
-        handleArchivedUpdate,
-      );
-    };
-  }, []);
+  }, [archivedIds]);
 
   const selectSession = useCallback(
     (sessionId: string) => {
@@ -584,20 +286,15 @@ export function useSessions() {
       const generation = ++selectGenerationRef.current;
       if (sessionId === DRAFT_SESSION_ID) {
         setActiveSessionId(DRAFT_SESSION_ID);
-        setOpenTabIds((prev) =>
-          prev.includes(DRAFT_SESSION_ID) ? prev : [...prev, DRAFT_SESSION_ID],
-        );
+        setOpenTabIds((prev) => (prev.includes(DRAFT_SESSION_ID) ? prev : [...prev, DRAFT_SESSION_ID]));
         writeSessionUrl(DRAFT_SESSION_ID);
         return;
       }
 
       if (sessionId) api.prefetchMessages(sessionId);
-
       // Immediately activate tab and select session for 0-latency UI response
       setActiveSessionId(sessionId);
-      setOpenTabIds((prev) =>
-        prev.includes(sessionId) ? prev : [...prev, sessionId],
-      );
+      setOpenTabIds((prev) => (prev.includes(sessionId) ? prev : [...prev, sessionId]));
       writeSessionUrl(sessionId);
 
       const localPlan = planSessionActivation({
@@ -606,182 +303,68 @@ export function useSessions() {
         fetchedSession: null,
         projects: projectsRef.current,
       });
-      if (
-        localPlan.session &&
-        shouldAcceptSessionActivation(pinnedDeepLinkRef.current, sessionId)
-      ) {
+      if (localPlan.session && shouldAcceptSessionActivation(pinnedDeepLinkRef.current, sessionId)) {
         applySessionActivation(localPlan);
-        if (localPlan.session.model?.id) {
-          return;
-        }
+        if (localPlan.session.model?.id) return;
       }
 
       void api
         .getSession(sessionId)
         .then((fetched) => {
           if (generation !== selectGenerationRef.current) return;
-          const remotePlan = planSessionActivation({
-            sessionId,
-            localSessions: sessionsRef.current,
-            fetchedSession: fetched,
-            projects: projectsRef.current,
-          });
-          applySessionActivation(remotePlan);
+          applySessionActivation(
+            planSessionActivation({
+              sessionId,
+              localSessions: sessionsRef.current,
+              fetchedSession: fetched,
+              projects: projectsRef.current,
+            }),
+          );
         })
         .catch((err: unknown) => {
           if (generation !== selectGenerationRef.current) return;
-          if (
-            !shouldAcceptSessionActivation(pinnedDeepLinkRef.current, sessionId)
-          )
-            return;
+          if (!shouldAcceptSessionActivation(pinnedDeepLinkRef.current, sessionId)) return;
           console.error("Failed to fetch session for selection:", err);
-          if (pinnedDeepLinkRef.current === sessionId)
-            pinnedDeepLinkRef.current = null;
+          if (pinnedDeepLinkRef.current === sessionId) pinnedDeepLinkRef.current = null;
           setActiveSessionId(sessionId);
-          setOpenTabIds((prev) =>
-            prev.includes(sessionId) ? prev : [...prev, sessionId],
-          );
+          setOpenTabIds((prev) => (prev.includes(sessionId) ? prev : [...prev, sessionId]));
           writeSessionUrl(sessionId);
         });
     },
-    [applySessionActivation, writeSessionUrl],
+    [applySessionActivation],
   );
 
-  useEffect(() => {
-    const handleSwitchSession = (e: Event) => {
-      const customEvent = e as CustomEvent<{
-        sessionID?: string;
-        sessionId?: string;
-      }>;
-      const sid =
-        customEvent.detail?.sessionID || customEvent.detail?.sessionId;
-      if (sid) {
-        pinnedDeepLinkRef.current = null;
-        selectSession(sid);
-      }
-    };
-    const handlePopState = () => {
-      try {
-        const id = new URLSearchParams(window.location.search).get("session");
-        if (id) {
-          pinnedDeepLinkRef.current = null;
-          selectSession(id);
-        }
-      } catch {}
-    };
-    window.addEventListener("switch-session", handleSwitchSession);
-    window.addEventListener("popstate", handlePopState);
-    return () => {
-      window.removeEventListener("switch-session", handleSwitchSession);
-      window.removeEventListener("popstate", handlePopState);
-    };
-  }, [selectSession]);
+  useSessionWindowSync({
+    openTabIds,
+    activeSessionId,
+    openTabIdsRef,
+    pinnedDeepLinkRef,
+    selectSession,
+    onArchivedIdsChange: setArchivedIds,
+  });
 
-  const recentlyClosedRef = useRef<string[]>([]);
-  const [recentlyClosedTabIds, setRecentlyClosedTabIds] = useState<string[]>(
-    [],
-  );
+  const {
+    recentlyClosedTabIds,
+    closeTab,
+    reopenClosedTab,
+    closeOtherTabs,
+    closeTabsToRight,
+    startDraftSession,
+    promoteDraftTab,
+    reorderTabs,
+  } = useSessionTabActions({
+    sessions,
+    openTabIds,
+    archivedIds,
+    openTabIdsRef,
+    activeSessionIdRef,
+    pinnedDeepLinkRef,
+    setOpenTabIds,
+    setActiveSessionId,
+    selectSession,
+    writeSessionUrl,
+  });
 
-  const recordClosedTab = useCallback((tabId: string) => {
-    if (tabId === DRAFT_SESSION_ID) return;
-    recentlyClosedRef.current = [
-      tabId,
-      ...recentlyClosedRef.current.filter((id) => id !== tabId),
-    ].slice(0, 30);
-    setRecentlyClosedTabIds([...recentlyClosedRef.current]);
-  }, []);
-
-  // Close a tab (pure state transitions, side effects outside updater)
-  const closeTab = useCallback(
-    (sessionId?: string) => {
-      const targetId = sessionId ?? activeSessionIdRef.current;
-      if (!targetId) return;
-      recordClosedTab(targetId);
-      const result = calculateCloseTabState(
-        openTabIdsRef.current,
-        activeSessionIdRef.current,
-        targetId,
-      );
-      openTabIdsRef.current = result.nextTabs;
-      setOpenTabIds(result.nextTabs);
-      if (activeSessionIdRef.current === targetId) {
-        setActiveSessionId(result.nextActiveId);
-        if (
-          result.nextActiveId &&
-          shouldAcceptSessionActivation(pinnedDeepLinkRef.current, result.nextActiveId)
-        ) {
-          writeSessionUrl(result.nextActiveId);
-        } else if (!pinnedDeepLinkRef.current) {
-          writeSessionUrl(null);
-        }
-      }
-    },
-    [recordClosedTab, writeSessionUrl],
-  );
-
-  // Reopen the most recently closed session tab (Ctrl+Shift+T)
-  const reopenClosedTab = useCallback(() => {
-    const list = recentlyClosedRef.current;
-    const archivedSet = new Set(archivedIds);
-    const foundIdx = list.findIndex(
-      (id) =>
-        !archivedSet.has(id) &&
-        sessions.some((s) => s.id === id) &&
-        !openTabIds.includes(id),
-    );
-    if (foundIdx === -1) return false;
-    const targetId = list[foundIdx];
-    recentlyClosedRef.current = [
-      ...list.slice(0, foundIdx),
-      ...list.slice(foundIdx + 1),
-    ];
-    setRecentlyClosedTabIds([...recentlyClosedRef.current]);
-    selectSession(targetId);
-    return true;
-  }, [sessions, openTabIds, archivedIds, selectSession]);
-
-  // Close all tabs except the specified one
-  const closeOtherTabs = useCallback(
-    (keepId: string) => {
-      const { nextTabs, closedIds } = closeOtherTabsState(openTabIdsRef.current, keepId);
-      openTabIdsRef.current = nextTabs;
-      setOpenTabIds(nextTabs);
-      closedIds.forEach((id) => recordClosedTab(id));
-      if (activeSessionIdRef.current !== keepId) {
-        selectSession(keepId);
-      }
-    },
-    [recordClosedTab, selectSession],
-  );
-
-  // Close all tabs to the right of the specified one
-  const closeTabsToRight = useCallback(
-    (targetId: string) => {
-      const { nextTabs, closedIds } = closeTabsToRightState(openTabIdsRef.current, targetId);
-      openTabIdsRef.current = nextTabs;
-      setOpenTabIds(nextTabs);
-      closedIds.forEach((id) => recordClosedTab(id));
-      if (activeSessionIdRef.current && closedIds.includes(activeSessionIdRef.current)) {
-        selectSession(targetId);
-      }
-    },
-    [recordClosedTab, selectSession],
-  );
-
-  // Start draft session (does NOT call backend api.createSession)
-  const startDraftSession = useCallback(() => {
-    setActiveSessionId(DRAFT_SESSION_ID);
-    setOpenTabIds((prev) =>
-      prev.includes(DRAFT_SESSION_ID) ? prev : [...prev, DRAFT_SESSION_ID],
-    );
-    writeSessionUrl(null);
-  }, [writeSessionUrl]);
-
-  const reorderTabs = useCallback((newTabIds: string[]) => {
-    setOpenTabIds(newTabIds);
-  }, []);
-
-  // Create new session
   const createNewSession = useCallback(
     async (params?: {
       title?: string;
@@ -792,27 +375,16 @@ export function useSessions() {
       try {
         const newSession = await api.createSession(params);
         setSessions((prev) => upsertSessionFront(prev, newSession));
-        // Swap draft tab in-place if open, or select new session
-        setOpenTabIds((prev) => {
-          if (prev.includes(DRAFT_SESSION_ID)) {
-            return prev.map((id) =>
-              id === DRAFT_SESSION_ID ? newSession.id : id,
-            );
-          }
-          return prev.includes(newSession.id) ? prev : [...prev, newSession.id];
-        });
-        setActiveSessionId(newSession.id);
-        writeSessionUrl(newSession.id);
+        promoteDraftTab(newSession.id);
         return newSession;
       } catch (err) {
         console.error("Failed to create session:", err);
         throw err;
       }
     },
-    [writeSessionUrl],
+    [promoteDraftTab],
   );
 
-  // Delete session
   const deleteSession = useCallback(
     async (sessionId: string) => {
       if (sessionId === DRAFT_SESSION_ID) {
@@ -822,11 +394,7 @@ export function useSessions() {
       try {
         await api.deleteSession(sessionId);
         setSessions((prev) => prev.filter((s) => s.id !== sessionId));
-        try {
-          const stored = getStoredTabTitles();
-          delete stored[sessionId];
-          saveStoredTabTitles(stored);
-        } catch {}
+        removeStoredSessionTabMetadata(sessionId);
         closeTab(sessionId);
       } catch (err) {
         console.error("Failed to delete session:", err);
@@ -836,164 +404,49 @@ export function useSessions() {
     [closeTab],
   );
 
-  // Filter and group sessions with directory-based matching
-  const filteredSessions = useMemo(() => {
-    const selectedProject = findSelectedProject(projects, selectedProjectId);
+  const filteredSessions = useMemo(
+    () => filterVisibleSessions({ sessions, archivedIds, projects, selectedProjectId, searchQuery }),
+    [sessions, archivedIds, projects, selectedProjectId, searchQuery],
+  );
 
-    return sessions.filter((s) => {
-      // Never show draft session in history list
-      if (s.id === DRAFT_SESSION_ID) return false;
-
-      // Exclude archived sessions from active history list
-      if (archivedIds.includes(s.id)) return false;
-
-      // Exclude internal child/subagent and Swarm worker sessions spawned by daemon
-      if (s.parentID || isSwarmWorkerSession(s)) return false;
-
-      // Filter out abandoned empty sessions created by previous instant new-session clicks
-      const isAbandonedEmpty =
-        Boolean(s.title?.startsWith("New session - ")) &&
-        (!s.tokens || (s.tokens.input === 0 && s.tokens.output === 0)) &&
-        (!s.summary || s.summary.files === 0);
-      if (isAbandonedEmpty) return false;
-
-      let matchProject = true;
-      if (selectedProject) {
-        if (
-          selectedProject.id === "global" ||
-          selectedProject.worktree === "/"
-        ) {
-          matchProject = true;
-        } else {
-          const dirMatch = Boolean(
-            s.directory &&
-            selectedProject.worktree &&
-            isSameOrSubdirectory(selectedProject.worktree, s.directory),
-          );
-          const idMatch =
-            s.projectID === selectedProject.id ||
-            Boolean(
-              selectedProject.associatedIds &&
-              selectedProject.associatedIds.includes(s.projectID),
-            );
-          matchProject = dirMatch || idMatch;
-        }
-      }
-
-      const matchQuery = searchQuery
-        ? (s.title || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
-          s.id.toLowerCase().includes(searchQuery.toLowerCase())
-        : true;
-
-      return matchProject && matchQuery;
-    });
-  }, [sessions, archivedIds, projects, selectedProjectId, searchQuery]);
-
-  // Group sessions by date category (Today, Yesterday, Older)
-  const groupedSessions = useMemo((): SessionGroup[] => {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const yesterday = new Date(today);
-    yesterday.setDate(yesterday.getDate() - 1);
-
-    const groups: Record<string, Session[]> = {
-      Today: [],
-      Yesterday: [],
-      Older: [],
-    };
-
-    filteredSessions.forEach((session) => {
-      const time = session.time?.updated || session.time?.created || 0;
-      const date = new Date(time);
-
-      if (date >= today) {
-        groups.Today.push(session);
-      } else if (date >= yesterday) {
-        groups.Yesterday.push(session);
-      } else {
-        groups.Older.push(session);
-      }
-    });
-
-    const result: SessionGroup[] = [];
-    if (groups.Today.length > 0)
-      result.push({ label: "Today", sessions: groups.Today });
-    if (groups.Yesterday.length > 0)
-      result.push({ label: "Yesterday", sessions: groups.Yesterday });
-    if (groups.Older.length > 0)
-      result.push({ label: "Older", sessions: groups.Older });
-
-    return result;
-  }, [filteredSessions]);
+  const groupedSessions = useMemo(() => groupSessionsByDate(filteredSessions), [filteredSessions]);
 
   const activeSession = useMemo(() => {
     if (activeSessionId === DRAFT_SESSION_ID) {
-      const selectedProject = findSelectedProject(projects, selectedProjectId);
-      return {
-        id: DRAFT_SESSION_ID,
-        slug: "draft",
-        projectID: selectedProjectId || "global",
-        directory: selectedProject?.worktree
-          ? canonicalizeDirectory(selectedProject.worktree) || ""
-          : canonicalizeDirectory("APISpace") || "/home/developer/projects/APISpace",
-        title: "新会话",
-        agent: "build",
-        model: { id: "", providerID: "" },
-        tokens: {
-          input: 0,
-          output: 0,
-          reasoning: 0,
-          cache: { read: 0, write: 0 },
-        },
-        cost: 0,
-        time: { created: Date.now(), updated: Date.now() },
-      } as Session;
+      return buildDraftSessionPlaceholder(projects, selectedProjectId);
     }
     const found = sessions.find((s) => s.id === activeSessionId);
     if (found) return found;
-    if (activeSessionId)
-      return pendingSessionPlaceholder(
-        activeSessionId,
-        selectedProjectId || "global",
-      );
-    return null;
+    return activeSessionId ? pendingSessionPlaceholder(activeSessionId, selectedProjectId || "global") : null;
   }, [sessions, activeSessionId, selectedProjectId, projects]);
 
-  const updateSession = useCallback(
-    async (sessionId: string, patch: Partial<Session>) => {
-      if (sessionId === DRAFT_SESSION_ID) return;
-      const sanitizedPatch = { ...patch };
-      if (patch.title !== undefined) {
-        sanitizedPatch.title = sanitizeSessionTitle(patch.title);
-      }
-      // 1. Optimistic update in local state and persistent title cache
-      const currentSession = sessionsRef.current.find((s) => s.id === sessionId);
-      persistSessionTabMetadata(sessionId, sanitizedPatch, { fallback: currentSession });
+  const updateSession = useCallback(async (sessionId: string, patch: Partial<Session>) => {
+    if (sessionId === DRAFT_SESSION_ID) return;
+    const sanitizedPatch = { ...patch };
+    if (patch.title !== undefined) sanitizedPatch.title = sanitizeSessionTitle(patch.title);
 
-      setSessions((prev) => patchSessionInList(prev, sessionId, sanitizedPatch));
+    // 1. Optimistic update in local state and persistent title cache
+    const currentSession = sessionsRef.current.find((s) => s.id === sessionId);
+    persistSessionTabMetadata(sessionId, sanitizedPatch, { fallback: currentSession });
+    setSessions((prev) => patchSessionInList(prev, sessionId, sanitizedPatch));
 
-      // 2. Persist to backend if title, model, or metadata is being updated
-      if (patch.title !== undefined || patch.model !== undefined || patch.metadata !== undefined) {
-        try {
-          const current = sessionsRef.current.find((s) => s.id === sessionId);
-          await api.updateSession(sessionId, {
-            title: sanitizedPatch.title,
-            directory: current?.directory,
-            model: sanitizedPatch.model
-              ? {
-                  id: sanitizedPatch.model.id,
-                  providerID: sanitizedPatch.model.providerID,
-                }
-              : undefined,
-            ...(patch.metadata !== undefined ? { metadata: patch.metadata } : {}),
-          });
-        } catch (err) {
-          console.error("Failed to update session on server:", err);
-        }
+    // 2. Persist to backend if title, model, or metadata is being updated
+    if (patch.title !== undefined || patch.model !== undefined || patch.metadata !== undefined) {
+      try {
+        const current = sessionsRef.current.find((s) => s.id === sessionId);
+        await api.updateSession(sessionId, {
+          title: sanitizedPatch.title,
+          directory: current?.directory,
+          model: sanitizedPatch.model
+            ? { id: sanitizedPatch.model.id, providerID: sanitizedPatch.model.providerID }
+            : undefined,
+          ...(patch.metadata !== undefined ? { metadata: patch.metadata } : {}),
+        });
+      } catch (err) {
+        console.error("Failed to update session on server:", err);
       }
-    },
-    [],
-  );
+    }
+  }, []);
 
   const archivedSessions = useMemo(() => {
     const set = new Set(archivedIds);
@@ -1018,78 +471,6 @@ export function useSessions() {
     return res;
   }, []);
 
-  // Cross-window and PWA navigation synchronization
-  useEffect(() => {
-    // 1. PWA Launch Queue (when launched or focused via PWA Link Handling)
-    if (typeof window !== "undefined" && "launchQueue" in window) {
-      try {
-        (window as any).launchQueue.setConsumer((launchParams: any) => {
-          if (launchParams?.targetURL) {
-            try {
-              const u = new URL(launchParams.targetURL);
-              const sid = u.searchParams.get("session");
-              if (sid) {
-                selectSession(sid);
-              }
-            } catch {}
-          }
-        });
-      } catch {}
-    }
-
-    // 2. BroadcastChannel cross-window communication
-    let bc: BroadcastChannel | null = null;
-    try {
-      bc = new BroadcastChannel("opencode_session_nav");
-      bc.onmessage = (event) => {
-        if (event.data?.type === "NAVIGATE" && event.data?.sessionId) {
-          selectSession(String(event.data.sessionId));
-        }
-      };
-    } catch {}
-
-    // 3. Replay a boot-script intent that arrived before this listener existed.
-    // Once per mount: selectSession changes must not yank the user back to a stale intent.
-    // index.html is the only /api/active-session poller. This hook is the only selectSession writer.
-    if (!navIntentReplayedRef.current) {
-      navIntentReplayedRef.current = true;
-      const intent = (
-        window as Window & { __ocNavIntent?: { sessionId?: string } }
-      ).__ocNavIntent;
-      if (intent?.sessionId) selectSession(String(intent.sessionId));
-    }
-
-    // 4. If current window is opened in a normal browser tab with ?session=...
-    // automatically notify running PWA and trigger backend window activation
-    try {
-      const isStandalone = window.matchMedia(
-        "(display-mode: standalone)",
-      ).matches;
-      const params = new URLSearchParams(window.location.search);
-      const targetSession = params.get("session");
-
-      const isTopVisible =
-        window.self === window.top && document.visibilityState !== "hidden";
-      if (
-        !isStandalone &&
-        targetSession &&
-        isTopVisible &&
-        params.get("view") !== "web"
-      ) {
-        bc?.postMessage({ type: "NAVIGATE", sessionId: targetSession });
-        fetch(
-          `/api/focus-app?session=${encodeURIComponent(targetSession)}`,
-        ).catch(() => {});
-      }
-    } catch {}
-
-    return () => {
-      try {
-        bc?.close();
-      } catch {}
-    };
-  }, [selectSession]);
-
   const promoteSessionToMain = useCallback(
     (promoted: Session) => {
       setSessions((prev) => upsertSessionFront(prev, promoted));
@@ -1110,8 +491,7 @@ export function useSessions() {
     archiveSession,
     unarchiveSession,
     toggleArchiveSession,
-    isArchived: (sessionId: string) =>
-      isSessionArchived(sessionId, archivedIds),
+    isArchived: (sessionId: string) => isSessionArchived(sessionId, archivedIds),
     selectedProjectId,
     setSelectedProjectId,
     activeSessionId,

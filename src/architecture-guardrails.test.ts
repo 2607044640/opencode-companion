@@ -32,7 +32,6 @@ const LEGACY_LINE_CEILINGS: Readonly<Record<string, number>> = {
   'src/hooks/useChatStream.ts': 1538,
   'src/hooks/useGlobalShortcuts.ts': 842,
   'src/hooks/useRightSidePanel.ts': 858,
-  'src/hooks/useSessions.ts': 1145,
   'src/hooks/useSideQuestion.ts': 806,
   'src/services/api.ts': 1420,
   'src/services/v2-adapter.ts': 1190,

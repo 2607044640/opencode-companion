@@ -10,7 +10,10 @@ Tab chrome shows a 2-letter acronym (`ON`, `OD`, `AS`, `AI`, `NS`) from `getProj
 
 | Component | Responsible For | MUST NOT Contain |
 | :--- | :--- | :--- |
-| `src/hooks/useSessions.ts` | Project/session fetch, tab set, draft swap, date groups, archive filter, URL `?session=` | Message parts, SSE delta concat, prompt textarea |
+| `src/hooks/useSessions.ts` | Project/session fetch, SSE lifecycle, `setSessions` SSOT mutations, session CRUD | Message parts, SSE delta concat, prompt textarea |
+| `src/hooks/session-cache-helpers.ts` | Pure `opencode_tab_titles` cache merge/fallback, initial tab hydration, filter/date-group & draft-tab pure helpers | React hooks, daemon HTTP |
+| `src/hooks/useSessionTabActions.ts` | Tab close/other/right, 30-item `Ctrl+Shift+T` reopen stack, DnD reorder, `__draft__` open/promote | Daemon `POST/DELETE /session`, `setSessions` |
+| `src/hooks/useSessionWindowSync.ts` | `?session=` URL sync (`writeSessionUrl`), tab storage/`beforeunload`, `storage`/`popstate`, PWA `launchQueue`/`BroadcastChannel`/`__ocNavIntent` | `setSessions`, `/api/active-session` polling |
 | `src/services/api.ts` (`normalizeSession`, CRUD) | Ingress defaults, canonical 5-workspace filter, directory canonicalize, revert/unrevert HTTP | UI grouping, localStorage archive keys |
 | `src/utils/pinning.ts` | Pin ID set, `reorderPinnedSessionIds` move-to-index | Daemon DELETE |
 | `src/utils/session-unread.ts` | Human-pending + unread IDs; blue ring trigger | Automated `/RelayAPIVetting` runs |
